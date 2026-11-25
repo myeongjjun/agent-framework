@@ -71,6 +71,9 @@ thing.
    Research, investigation or design-judgement work: when the local profile's `Agent calls` names a scope
    checker, the brief's first line tells the session to call it before the first search or edit. At the
    completion review, log the call: `agent-scout log <agent> ok|miss|corrected --ref <slug>`.
+   New-root work (design or direction talk, a first look at a new idea): the brief's first line is `Kind: root`.
+   Before you place it, check `brief shelf --all` for a card on the same topic.
+   When a card matches, you MUST put its path in the brief, so the session does not start over.
 3. After placing: `brief add <panel> "<task>"`, then tell the user in one line what went where. Whether
    it started is the session's `started` fact (a turn began after your message), not your reading of it.
 
@@ -203,6 +206,8 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - <condition> → <action>
 ## 오늘 끝난 것
 - `<session title>` — <result> · 산출물: <path or link> [확인 <HH:MM>]
+## 선반
+- 선반에서: <card title> — 열린 질문 <first question> · 다시 열기 `brief shelf open <N>`
 
 ## 타임라인 (최신이 위)
 - <HH:MM> <who did what> — `<session title>` [사실|추정]
@@ -217,6 +222,8 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   whole top block, TODO, metrics). Rows with `(<N>번)` are clickable. Keep `지금` to two sentences and
   each decision title readable on its own.
 - The top block fits one screen; an empty section says `없음`.
+- `## 선반` holds at most one line: the card you offered today (The shelf). It is not a decision.
+  You MUST NOT put a shelf card under `결정 필요`, and `brief board` does not count it.
 - Top = state, rewritten whole. Timeline = events, one line each, never edited; correct a wrong line
   with a new one. Record failures, reversals and mismatches between what a session said and what you
   verified.
@@ -246,6 +253,9 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   holds text you did not put there, and prints it: the user is typing. You MUST treat that text as a new
   request and keep the pane open. `--drop-unsent` is the user's override, never yours.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
+- `brief shelf [--all|--summary]` — the shelf of new-root cards. `brief shelf open <N>` reopens one (resume,
+  or a new session from its restart brief). `brief shelf set <N> open|parked|adopted|dropped`.
+  `brief shelf pick [words]` picks the card to offer (The shelf). Sessions write cards with `brief shelve`.
 - `brief audit [--day YYYY-MM-DD] [--all|--json]` — independent re-check of closed sessions (above).
 - `brief board` — fleet metrics; `--trend [days]` history; `--set key=value [--day YYYY-MM-DD]` records
   a number you counted. `brief view` — open the desk document in a viewer when the user asks.
@@ -273,7 +283,9 @@ and leave one line in the conversation; do not react to that line.
    The audit also counts `끝났는데 열어 둠`: a finished session left open past the limit, with no input.
    A pending user decision is not a reason to hold the pane; put it under `결정 필요` instead.
    When a `지금 열림` line appears, you MUST start `brief done` for that session in the same patrol.
-7. Report: the top block as is, the sessions asked to report, the unreported closures (count, then each
+7. Shelf: add the first line of `brief shelf --summary` to the report, with each `!` line it prints.
+   On Monday, also show the `brief shelf` list: the user picks from it when there is time.
+8. Report: the top block as is, the sessions asked to report, the unreported closures (count, then each
    item from step 6 with its resume command), one line on what you learned, and any metric whose trend
    is getting worse. Always include the core metric line: yesterday's decisions handed to the user and
    how many were yours to do, the 7-day trend from `brief board --trend 7`, and for each one yours to do,
@@ -293,7 +305,8 @@ and leave one line in the conversation; do not react to that line.
   `/collab` worker (its caller closes it); the Sessions panel groups them as `정리 후보`. At the morning
   brief and on patrol, send each one a done-request with `brief done <panel>`, at most once a day per
   session. `ready` → the completion review below. `not-ready` → keep it open and record what is left
-  under `진행 중` or `결정 필요`. Sessions are cheap to reopen (`brief closed` keeps the resume
+  under `진행 중` or `결정 필요`. Exception: when the session is new-root work, tell it to shelve the task
+  with `--state parked` and report `parked`, then close it after the completion review. Sessions are cheap to reopen (`brief closed` keeps the resume
   command), so an open idle session with nothing left is the thing to avoid.
 - Sessions report with `brief report`, which looks up the desk when it sends, so the desk can change every
   day. The message ends with `— from: <title> (panel <id>)`; identify the session by that panel id, not
@@ -319,7 +332,11 @@ and leave one line in the conversation; do not react to that line.
      with `agent-scout log <agent> ok|miss|corrected --ref <slug>` (ok/miss by the agent card's
      done_when; probation verdict counts these lines). If none is named, add one line to `결정 필요`:
      propose a drift-check agent through `/agent-scout`, with this session as evidence.
-  - All consistent and `ready` → `brief done <panel> --verified "<checks and result>"`, record it under
+  6. New-root gate: the report says `kind: root` or `parked`, or you judge the task new-root (Placing work).
+     The card from `brief shelf --all` MUST hold open questions and a restart brief before you close.
+     When it is missing or empty, send the session `brief shelve`; pass `--root` to `brief done` for your own judgment.
+     `brief done --verified` refuses to close a session that reported `kind: root` or `parked` without a card.
+  - All consistent and `ready` or `parked` → `brief done <panel> --verified "<checks and result>"`, record it under
     `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command. Do not use
     `--keep` to wait for the user; `--keep` is only for a pane the user typed into after the report.
   - Any mismatch, `not-ready`, or something left without an owner → do not finish. Keep the pane, record
@@ -330,6 +347,12 @@ and leave one line in the conversation; do not react to that line.
     screen and the directories yourself. Busy → try again on a later patrol. Otherwise, all checks pass and nothing
     is left → `brief done <panel> --verified "no report; <checks and result>"`; anything left → keep it
     open and record it, as above.
+- **The shelf** — new-root cards wait there after their sessions close. Offer one when you are idle: `결정 필요`
+  is empty, and at most the local profile's number of sessions work (default 2).
+  Run `brief shelf pick <words from today's placed work>`; the tool keeps the limits (one offer a day, the same
+  card once a week, parked after three unanswered offers). Exit 1 → offer nothing.
+  Put its line under `## 선반` and tell the user that one line. "열어" → `brief shelf open <N>`.
+  "버려" → `brief shelf set <N> dropped`. No answer → leave it; the next pick moves on.
 - Asked for the current situation → update the desk document and say only what changed.
 
 ## Self-improvement

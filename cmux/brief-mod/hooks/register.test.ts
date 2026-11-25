@@ -165,3 +165,34 @@ test('a decision the user already answered in its pane is drawn as answered, not
   expect((await band.find({ type: 'Text', text: /TODO/ }))?.text).toBe('결정 2 · 답함 1 · 진행 0 · 예약 0 · 끝남 0 · TODO 2/2 · 갱신 14:20')
   await band.unmount()
 })
+
+test('the shelf line is drawn in the Desk pane and is not counted as a decision', async ($, on) => {
+  const doc = [
+    'Desk/261125.md',
+    '# Desk 11-25  ·  갱신 09:00',
+    '**지금**: 결정 없음.',
+    '## 결정 필요',
+    '없음',
+    '## 오늘 끝난 것',
+    '## 선반',
+    '- 선반에서: 아이디어 선반 — 열린 질문 A or B? · 다시 열기 `brief shelf open 2`',
+    '## 타임라인 (최신이 위)',
+    '\u001e',
+    JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }] }),
+  ].join('\n')
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: doc, stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const band = await $.ui.mount({
+    plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal',
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
+  } as any)
+  expect((await band.find({ type: 'Text', text: /TODO/ }))?.text).toMatch(/^결정 0 · /)
+  await band.unmount()
+
+  const pane = await $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
+  expect((await pane.find({ type: 'Text', text: /^선반 1$/ }))?.text).toBe('선반 1')
+  expect((await pane.find({ type: 'Text', text: /아이디어 선반/ }))?.text).toContain('brief shelf open 2')
+  await pane.unmount()
+})

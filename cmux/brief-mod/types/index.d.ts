@@ -9,6 +9,8 @@ export type DeskView = {
   running: string[]
   standing: string[]
   finished: string[]
+  // `## 선반`: 데스크가 다시 꺼내 보이는 새 뿌리 카드 줄(brief shelf). 결정으로 세지 않는다.
+  shelf: string[]
   todo: TodoItem[]
   // 에이전트 전체 지표(`brief board`): 세션, 오늘 완료, 개선 루프.
   board: { k: string; text: string; warn: boolean }[]

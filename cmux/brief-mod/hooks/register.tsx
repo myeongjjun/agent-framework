@@ -18,11 +18,13 @@ const SEP = '\u001e'
 // 문서 경로는 brief 에 묻는다: 세션의 cwd 가 바뀌어도(orch 가 cd 한 경우) 같은 문서를 읽어야 한다.
 const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null`
 
-const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished'> = {
+const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished' | 'shelf'> = {
   '결정 필요': 'decisions',
   '진행 중': 'running',
   '예약': 'standing',
   '오늘 끝난 것': 'finished',
+  // 데스크가 다시 꺼내 보이는 선반 카드 한 줄(새 뿌리 일). 결정이 아니라 `결정 필요` 수에 넣지 않는다.
+  '선반': 'shelf',
 }
 
 const plain = (line: string) =>
@@ -34,7 +36,7 @@ export function parseDesk(raw: string): DeskView {
   const lines = docPart.split('\n')
   const view: DeskView = {
     file: (lines.shift() ?? '').trim(), updated: '', now: '',
-    decisions: [], running: [], standing: [], finished: [], todo: [], board: [], answered: [],
+    decisions: [], running: [], standing: [], finished: [], shelf: [], todo: [], board: [], answered: [],
   }
   let section = ''
   for (const line of lines) {
@@ -285,6 +287,7 @@ export const register: Register = on => {
         {block('진행 중', view.running)}
         {block('예약', view.standing)}
         {block('오늘 끝난 것', view.finished)}
+        {view.shelf.length > 0 && block('선반', view.shelf)}
         <Box flexDirection="column" marginTop={1}>
           <Text bold>{`TODO ${view.todo.filter(it => !it.done).length}/${view.todo.length}`}</Text>
           <Text dimColor>줄을 누르면 그 세션으로 갑니다. 패널에 포커스가 있으면 숫자 키로도 갑니다.</Text>
