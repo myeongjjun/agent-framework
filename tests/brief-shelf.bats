@@ -112,6 +112,7 @@ Read the proposal first." "$@"
   [[ "$output" == *"새로 시작용 브리프로 새 세션"* ]]
   grep -qx spawn "$STUB/sib-args"
   grep -qx -- "--new-workspace" "$STUB/sib-args"
+  grep -qx -- "--root" "$STUB/sib-args"
   grep -q "Build the idea shelf." "$STUB/sib-args"
   grep -q "$SHELF/" "$STUB/sib-args"
 }
@@ -204,4 +205,12 @@ kind: root" >/dev/null
 - kind: work" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "report matches"
   [ "$status" -eq 0 ]
+}
+
+@test "shelve: a desk-placed session's card quotes the user's words from the brief's Context, not the preamble (11-25)" {
+  cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<'EOF2'
+{"type":"user","timestamp":"2037-11-19T01:00:01Z","message":{"content":"Before the first search or edit, call the scope checker with this brief. Context: 사용자의 말(11-25): '설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?' 지금 데스크는 바로 닫는다. Goal: 조사한다. --- completion contract (from sib) --- Scope: one task"}}
+EOF2
+  shelve
+  grep -q '^- 시작한 말 (사용자): "설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?"$' "$SHELF"/*.md
 }
