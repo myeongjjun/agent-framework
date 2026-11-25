@@ -5,7 +5,8 @@ The constraint `architecture-l1-environment-neutral` (R1-R4) says L1 holds no wo
 lower-layer agent, skill or repo name. A hand-made word list misses items, so this tool builds the
 list at run time from this machine's local profile and never stores it:
 
-  - Ask-first areas in the local profile: each area name and its backticked words
+  - Ask-first areas in the local profile: each area name and the backticked words of its scope
+    sentence (the first one; the procedure and quoted words after it are not read)
     (same rule as `brief` / `brief lead`), minus words the L1 desk definition already uses;
   - lower-layer repos: every backticked `~/...` git repo the profile names, other than this repo;
     each repo's name, its `agents/*.md` names and its `skills/*` names, minus names L1 also has.
@@ -47,6 +48,21 @@ def read(path):
         return ""
 
 
+def scope_part(desc):
+    """the first sentence of an Ask-first line (up to the first period outside parentheses): what the area is.
+    The procedure that follows ("ask the user in `<section>`") and quoted user words are not area words
+    (same rule as brief / brief lead)."""
+    depth = 0
+    for i, ch in enumerate(desc):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "." and depth == 0 and (i + 1 == len(desc) or desc[i + 1].isspace()):
+            return desc[:i]
+    return desc
+
+
 def ask_first(text):
     """[(area, [words])] from the `Ask-first areas` list."""
     out, on = [], False
@@ -62,7 +78,7 @@ def ask_first(text):
                 break
             continue
         name = m.group(1).strip()
-        words = {name} | {t.strip("*").rstrip("*-") for t in re.findall(r"`([^`]+)`", m.group(2))}
+        words = {name} | {t.strip("*").rstrip("*-") for t in re.findall(r"`([^`]+)`", scope_part(m.group(2)))}
         out.append((name, sorted(w for w in words if len(w) > 2)))
     return out
 

@@ -198,6 +198,18 @@ EOF
   grep -q "| doc-scope-checker | use | ref:t1 | ok" "$AGENT_SCOUT_ROSTER"
 }
 
+@test "new: ask_first reads only an area's scope sentence, not the procedure or quotes after it" {
+  cat >"$AGENT_SCOUT_LOCAL" <<'EOF'
+- Ask-first areas:
+  - WidgetDB: `widgetdb`, `wdb` (any `wdb` tool. still this area). Ask the user in `survey` first; the user said `doc`.
+EOF
+  "$AS" quorum >/dev/null
+  "$AS" new doc-scope-checker --from survey --area A --layer L2 --home "$T/l2" >/dev/null
+  grep -q "| ask_first | no |" "$AGENT_SCOUT_HR/agents/doc-scope-checker.md"
+  "$AS" new widgetdb-plan-reviewer --from db-upgrade --area A --home "$T/proj/.claude/agents" >/dev/null
+  grep -q "| ask_first | yes (WidgetDB) |" "$AGENT_SCOUT_HR/agents/widgetdb-plan-reviewer.md"
+}
+
 @test "install: a role in an ask-first area stays a draft until --user-approved" {
   "$AS" quorum >/dev/null
   "$AS" new widgetdb-plan-reviewer --from db-upgrade --area A --home "$T/proj/.claude/agents" >/dev/null

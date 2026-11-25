@@ -192,8 +192,23 @@ def load_config():
     return scouts, rule, kinds
 
 
+def scope_part(desc):
+    """the first sentence of an Ask-first line (up to the first period outside parentheses): what the area is.
+    The procedure that follows ("ask the user in `<section>`") and quoted user words are not area words
+    (same rule as brief / brief lead)."""
+    depth = 0
+    for i, ch in enumerate(desc):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "." and depth == 0 and (i + 1 == len(desc) or desc[i + 1].isspace()):
+            return desc[:i]
+    return desc
+
+
 def ask_first_words():
-    """the Ask-first areas of orch-local.md: names and backticked words (same rule as brief / brief lead)."""
+    """the Ask-first areas of orch-local.md: names and the backticked words of each scope sentence (same rule as brief / brief lead)."""
     out, on = [], False
     try:
         for line in open(LOCAL):
@@ -206,7 +221,7 @@ def ask_first_words():
                     if line.strip() and not line.startswith(" "):
                         break
                     continue
-                words = {m.group(1).strip().lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", m.group(2))}
+                words = {m.group(1).strip().lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", scope_part(m.group(2)))}
                 out.append((m.group(1).strip(), sorted(w for w in words if len(w) > 2)))
     except OSError:
         pass

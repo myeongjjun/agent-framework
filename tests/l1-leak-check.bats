@@ -67,6 +67,18 @@ commit() { # commit <file> <line> [message]
   [[ "$output" != *"README"* ]]
 }
 
+@test "words: only the scope sentence of an Ask-first line gives words; the procedure and quotes after it do not" {
+  cat >"$L1_LEAK_PROFILE" <<'EOF'
+- Ask-first areas (these override Do it, then report):
+  - Widgetdb: any task about Widgetdb (the skills `wdb-ops`. `widgetdb-*`). Ask the user in `intake-queue` first; the user said `spin-up`.
+EOF
+  run "$LC" --words
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'wdb-ops\task-first:Widgetdb'* ]]   # a period inside parentheses does not end the sentence
+  [[ "$output" != *"intake-queue"* ]]
+  [[ "$output" != *"spin-up"* ]]
+}
+
 @test "range: a leak in an added line fails with commit, file:line, word and the line" {
   commit README.md 'context'
   commit docs.md 'run /acme-reviewer on the diff'
