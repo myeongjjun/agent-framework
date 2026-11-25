@@ -98,4 +98,4 @@ One line per kind: `- <kind id>: `<regex>`` on `<cwd> <first prompt>`; first mat
 sessions fall back to `proj:<last folder of cwd>`. Keep company names in the local copy only.
 
 - agent-tooling: `agent-framework|/\.claude|/\.codex|cmux`
-- research: `/research\b`
+- review: `/code-review\b`

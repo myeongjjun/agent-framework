@@ -21,7 +21,7 @@ Two problems surfaced while using `/dispatch` in practice:
    them: dispatch and collab carry **no persona-specific dependency** (no
    issue-tracker/wiki/domain tooling) — they use only `sib` + `cmux` + `git`,
    exactly like the `sib` and `codex` assets that *are* L1. Their canonical
-   source had drifted to the `agent-workspace` (L2) repo, and a deployed
+   source had drifted to the L2 persona repo, and a deployed
    orphan copy lived under `~/.claude/skills/` and `~/.codex/skills/` with no
    tracked source. By the L1 in-scope rule ("active in every persona, not
    dependent on persona infrastructure"), both belong in L1 next to the
@@ -107,7 +107,7 @@ report cwd; tty→lsof and OSC-title parsing are unreliable (ttys are reused).
   guard, mutual exclusivity, and kill-time workspace-vs-surface teardown.
   cmux is stubbed via `tests/helpers/cmux-stub`, injected through the new
   `SIB_EXTRA_PATH` seam.
-- The agent-workspace (L2) copies of dispatch/collab/agent-promote and the
+- The L2 persona repo's copies of dispatch/collab/agent-promote and the
   two hooks are removed in the same change set; L2 inherits them from L1.
 
 ## References

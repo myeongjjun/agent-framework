@@ -29,7 +29,7 @@ EOF
   - WidgetDB: any task about WidgetDB (the skills `wdb-ops`, `widgetdb-*`).
 - Something else
 EOF
-  item() { printf '{"label":"%s","cwd":"%s","agents":[{"kind":"claude","state":"%s","session_id":"sid-%s","last_activity_at":"2026-11-23T10:00:00Z"}],"projections":[{"panel_id":"%s","workspace_id":"W1"}]}' "$@"; }
+  item() { printf '{"label":"%s","cwd":"%s","agents":[{"kind":"claude","state":"%s","session_id":"sid-%s","last_activity_at":"2037-11-23T10:00:00Z"}],"projections":[{"panel_id":"%s","workspace_id":"W1"}]}' "$@"; }
   printf '{"items":[%s,%s,%s,%s]}' \
     "$(item Desk "$HOME/desk" idle d $DESK)" \
     "$(item "Tool work" "$HOME/tools" working a $A)" \
@@ -313,11 +313,11 @@ PY
 
 @test "office archive: finished committee meetings stay listed with results and what became of each role" {
   hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents"
-  echo '{"date":"2026-11-23","period":["2026-11-03","2026-11-23"],"scouts":[{"name":"a","model":"opus","error":"spawn failed"}],"candidates":[]}' > "$hr/failed-convene-2026-11-23.json"
-  echo '{"date":"2026-11-24","period":["2026-11-04","2026-11-24"],"scouts":[{"name":"a","model":"opus","error":null}],"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["a","b"]},{"kind":"x","role":"gone","result":"watch","support":1,"backers":["a"]}]}' > "$hr/quorum-2026-11-24.json"
-  echo '{"id":"eval-2026-11-24-1","members":[{"name":"a","model":"opus"}],"results":{"rev":{"result":"revise","counts":{"hire":1,"revise":4,"reject":0}},"old":{"result":"approve","counts":{"hire":3}}}}' > "$hr/eval-2026-11-24-1.json"
-  echo '# 회의록' > "$hr/eval-2026-11-24-1.md"
-  touch -t 202611230900 "$hr/failed-convene-2026-11-23.json"; touch -t 202611240900 "$hr/quorum-2026-11-24.json"; touch -t 202611241000 "$hr/eval-2026-11-24-1.json"
+  echo '{"date":"2037-11-23","period":["2037-11-03","2037-11-23"],"scouts":[{"name":"a","model":"opus","error":"spawn failed"}],"candidates":[]}' > "$hr/failed-convene-2037-11-23.json"
+  echo '{"date":"2037-11-24","period":["2037-11-04","2037-11-24"],"scouts":[{"name":"a","model":"opus","error":null}],"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["a","b"]},{"kind":"x","role":"gone","result":"watch","support":1,"backers":["a"]}]}' > "$hr/quorum-2037-11-24.json"
+  echo '{"id":"eval-2037-11-24-1","members":[{"name":"a","model":"opus"}],"results":{"rev":{"result":"revise","counts":{"hire":1,"revise":2,"reject":0}},"old":{"result":"approve","counts":{"hire":3}}}}' > "$hr/eval-2037-11-24-1.json"
+  echo '# 회의록' > "$hr/eval-2037-11-24-1.md"
+  touch -t 203711230900 "$hr/failed-convene-2037-11-23.json"; touch -t 203711240900 "$hr/quorum-2037-11-24.json"; touch -t 203711241000 "$hr/eval-2037-11-24-1.json"
   echo x > "$hr/agents/rev.md"
   printf '## Roles\n- old | agent | L2 | A | 상태: 수습 | 시작 11-24\n## Log\n- 11-24 | gone | merged | into rev | by:user\n' > "$HOME/.config/cmux/orch-roster.md"
   port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
@@ -327,15 +327,15 @@ PY
   pid=$!
   for i in $(seq 50); do curl -s --noproxy '*' "127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done
   arc=$(curl -s --noproxy '*' "127.0.0.1:$port/archive")
-  md=$(curl -s --noproxy '*' "127.0.0.1:$port/archive/eval-2026-11-24-1.md")
+  md=$(curl -s --noproxy '*' "127.0.0.1:$port/archive/eval-2037-11-24-1.md")
   esc1=$(curl -s --noproxy '*' --path-as-is -o /dev/null -w '%{http_code}' "127.0.0.1:$port/archive/../../../.config/cmux/orch-roster.md")
-  esc2=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "127.0.0.1:$port/archive/quorum-2026-11-24.json")
+  esc2=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "127.0.0.1:$port/archive/quorum-2037-11-24.json")
   page=$(curl -s --noproxy '*' "127.0.0.1:$port/")
   kill $pid
   a() { echo "$arc" | python3 -c "import json,sys;d=[m for m in json.load(sys.stdin) if not m.get('record')];print($1)"; }
   [ "$(echo "$arc" | python3 -c "import json,sys;print([m['what']+' '+m['topic'] for m in json.load(sys.stdin) if m.get('record')])")" = "['합쳐짐 gone']" ]
   [ "$(a 'len(d)')" = "3" ]
-  [ "$(a 'd[0]["id"]')" = "eval-2026-11-24-1" ]                       # newest first
+  [ "$(a 'd[0]["id"]')" = "eval-2037-11-24-1" ]                       # newest first
   [ "$(a 'd[0]["items"][0]["result"]+"|"+d[0]["items"][0]["fate"]')" = "수정|초안 · 투입 전" ]
   [ "$(a 'd[0]["items"][1]["fate"]')" = "투입 · 수습" ]                 # roster Roles
   [ "$(a 'd[1]["items"][1]["fate"]')" = "합쳐짐 — into rev" ]           # roster Log
@@ -350,8 +350,8 @@ PY
   hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr"
   printf '## Members\n| member | runner | agent | model | approach | evidence | status | rounds |\n|---|---|---|---|---|---|---|---|\n| pstack | claude | scout-pstack | opus | slices | corrections | on | propose,evaluate |\n## Judge\n- judge: claude:fable   # blind\n' > "$HOME/.config/cmux/agent-committee.md"
   printf '## Committee\n- pstack | claude:opus | scout-pstack | 접근: slices | 상태: 수습 | 시작 11-23 | 판정 12-07\n' > "$HOME/.config/cmux/orch-roster.md"
-  echo '{"scouts":[{"name":"volume","model":"opus","error":null}],"proposals":{"volume":[{"kind":"ops","role":"rev"}]},"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["volume"]}],"judge":{"grades":[{"member":"volume","kind":"ops","evidence":2,"fit":1}]}}' > "$hr/pilot-panel-2026-11-23.json"
-  echo '{"id":"eval-2026-11-24-1","members":[{"name":"pstack","model":"opus"}],"results":{"rev":{"result":"revise","reviews":[{"member":"pstack","verdict":"hire","grounded":2}]}}}' > "$hr/eval-2026-11-24-1.json"
+  echo '{"scouts":[{"name":"volume","model":"opus","error":null}],"proposals":{"volume":[{"kind":"ops","role":"rev"}]},"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["volume"]}],"judge":{"grades":[{"member":"volume","kind":"ops","evidence":2,"fit":1}]}}' > "$hr/pilot-panel-2037-11-23.json"
+  echo '{"id":"eval-2037-11-24-1","members":[{"name":"pstack","model":"opus"}],"results":{"rev":{"result":"revise","reviews":[{"member":"pstack","verdict":"hire","grounded":2}]}}}' > "$hr/eval-2037-11-24-1.json"
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, importlib.util, sys, json
 l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
@@ -379,13 +379,13 @@ PY
 ## Committee
 - pstack | claude:opus | scout-pstack | 상태: 수습 | 시작 11-23 | 판정 12-07
 ## Log
-- 11-24 | rsc | hire | backers: a,b | quorum-2026-11-23 #5
+- 11-24 | rsc | hire | backers: a,b | quorum-2037-11-23 #1
 - 11-24 | old | merged | into rsc | by:user
 R
   printf -- '---\nname: rsc\ndescription: "scope"\nmodel: sonnet\n---\n' > "$HOME/.claude/agents/rsc.md"
   printf -- '---\nname: stray\ndescription: "x"\n---\n' > "$HOME/.claude/agents/stray.md"
   printf -- '---\nname: draft1\nmodel: opus\n---\n' > "$hr/agents/draft1.md"
-  echo '{"scouts":[{"name":"volume","model":"opus"}],"proposals":{},"candidates":[]}' > "$hr/pilot-panel-2026-11-23.json"
+  echo '{"scouts":[{"name":"volume","model":"opus"}],"proposals":{},"candidates":[]}' > "$hr/pilot-panel-2037-11-23.json"
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, importlib.util, sys
 l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
@@ -403,15 +403,15 @@ PY
   [[ "$output" == *"draft1 | 투입 전 초안 | 초안 |"* ]]
   [[ "$output" == *"stray | 명부에 없는 정의 |"* ]]
   [[ "$output" == *"old | 은퇴 | 합쳐짐 |"*"11-24 합쳐짐 — into rsc | by:user"* ]]
-  [[ "$output" == *"volume | 은퇴 | 예전 위원 |"*"마지막 회의 pilot-panel-2026-11-23"* ]]
+  [[ "$output" == *"volume | 은퇴 | 예전 위원 |"*"마지막 회의 pilot-panel-2037-11-23"* ]]
   [[ "$output" != *"M:volume"* && "$output" != *"M:old"* ]]               # retired: no metrics
 }
 
 @test "office archive: installs and clean-ups from the roster sit in the timeline, with the user's decision time when there is one" {
   hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents"
-  echo '{"id":"eval-2026-11-24-1","members":[],"results":{"rsc":{"result":"approve","counts":{"hire":4}}}}' > "$hr/eval-2026-11-24-1.json"
+  echo '{"id":"eval-2037-11-24-1","members":[],"results":{"rsc":{"result":"approve","counts":{"hire":4}}}}' > "$hr/eval-2037-11-24-1.json"
   printf '## A. Tools\n### Decision log\n- 11-24 11:12 | rules | by:user | rsc 를 투입 보고 뒤 설치 확인함 | ref:x\n' > "$HOME/.config/cmux/orch-areas.md"
-  printf '## Roles\n- rsc | agent | L2 | A | 상태: 수습\n## Log\n- 11-24 | rsc | hire | backers: a | eval-2026-11-24-1 approve\n- 11-24 | old | tool | becomes a script | by:desk\n' > "$HOME/.config/cmux/orch-roster.md"
+  printf '## Roles\n- rsc | agent | L2 | A | 상태: 수습\n## Log\n- 11-24 | rsc | hire | backers: a | eval-2037-11-24-1 approve\n- 11-24 | old | tool | becomes a script | by:desk\n' > "$HOME/.config/cmux/orch-roster.md"
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, importlib.util, sys
 l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)

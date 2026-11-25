@@ -63,5 +63,5 @@ imports @AGENTS.md".
 
 - [Claude Code docs — AGENTS.md](https://code.claude.com/docs/en/memory#agents-md)
 - [Remove an earlier AGENTS.md workaround](https://code.claude.com/docs/en/memory#remove-an-earlier-agents-md-workaround)
-- agent-workspace ADR-050 (`2026-11-09-native-agents-md-drop-claude-md-symlink.md`)
+- the L2 persona repo's matching ADR (`2026-11-09-native-agents-md-drop-claude-md-symlink.md`)
 - `skills/acp-init/SKILL.md` v1.5.0

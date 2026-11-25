@@ -30,7 +30,7 @@ set -uo pipefail
 BUDGET=15                       # seconds: spawn→submit ceiling before we flag
 AGENTS=(claude codex)
 DO_REPORT=1
-INBOX="${SIB_SMOKE_INBOX:-$HOME/agent-workspace/.agent/inbox}"
+INBOX="${SIB_SMOKE_INBOX:-${XDG_DATA_HOME:-$HOME/.local/share}/sib/inbox}"
 LOG_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sib"
 SOURCE_SLUG="${SIB_SMOKE_SLUG:-sib-live-smoke}"
 

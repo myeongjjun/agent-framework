@@ -922,7 +922,7 @@ def board(log=False):
         seen = bool(last.get("reviewed_at"))
         rows.append({"k": "개선: 차단 훅", "text": f"{last['id']} · 잘못 막음 {pct(vs[0], 'wrong_block_rate')}→{pct(vs[-1], 'wrong_block_rate')}"
                      f" · 놓침 {pct(vs[0], 'miss_rate')}→{pct(vs[-1], 'miss_rate')} · 우려 {len(cons)}(심각 {bad})"
-                     + (" · 멈춤" if st.get("paused") else "") + (" · 확인함" if seen else " · 리포트 미확인(/guard-review)"),
+                     + (" · 멈춤" if st.get("paused") else "") + (" · 확인함" if seen else " · 리포트 미확인"),
                      "warn": bad > 0 or not seen or bool(st.get("paused"))})
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         pass

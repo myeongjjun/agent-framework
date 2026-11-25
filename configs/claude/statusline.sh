@@ -12,11 +12,11 @@
 #   Non-in-house machines get a complete, working status line from this alone.
 #
 #   PRECEDENCE on in-house machines: BOTH L1 (this file, via agent-framework
-#   install.sh) and L2 (agent-workspace configs/claude/statusline.sh, via
+#   install.sh) and L2 (the persona repo's configs/claude/statusline.sh, via
 #   sync-hooks.sh) deploy to ~/.claude/statusline.sh. L2 MUST WIN. Because L1
 #   install.sh can run from cron, an L1 run may transiently overwrite the
 #   in-house L2 version with this baseline until the next sync-all. That is
-#   acceptable per ADR-043 — re-running agent-workspace sync-all restores L2.
+#   acceptable per ADR-043 — re-running the L2 sync restores L2.
 #
 # Data sources (all file-cache reads; statusline NEVER blocks on network):
 #   ~/.cache/claude/api-health.json    ← api-health-probe.sh (background)
