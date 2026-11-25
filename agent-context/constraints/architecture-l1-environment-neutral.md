@@ -5,7 +5,7 @@
 - **Status**: Active
 - **Scope**: `agent-framework` (L1, public) — every tracked file and every commit message
 - **Created**: 2026-11-24
-- **Last Verified**: 2026-11-24
+- **Last Verified**: 2026-11-25
 
 ## Description
 
@@ -56,8 +56,14 @@ messages.
 
 ## Verification
 
-Manual review checklist (before every push — see `git-workflow`):
-- [ ] `git log -p origin/main..HEAD`: no work domain, real lower-layer name, local number or work quote (R1–R3).
+Mechanical check (before every push — see `git-workflow`): `bin/l1-leak-check`
+scans the commit messages, file paths and added lines of `origin/main..HEAD`
+for words it builds at run time from the local profile: Ask-first area words
+and lower-layer repo, agent and skill names. The word list is never stored in
+L1. `bin/l1-leak-check --tree` scans every tracked file at HEAD.
+
+Manual review checklist (before every push):
+- [ ] `git log -p origin/main..HEAD`: no local number, case or work quote (R2), and no work domain the profile does not name (R1).
 - [ ] `agents/*.md` and code name lower-layer agents only through the local profile (R4).
 - [ ] New examples use fake names or generic roles (R5).
 
@@ -65,10 +71,10 @@ Manual review checklist (before every push — see `git-workflow`):
 
 | ID | Check |
 |---|---|
-| R1 | manual: pre-push review of `git log -p origin/main..HEAD` |
+| R1 | `tests/l1-leak-check.bats`; manual review for domains the profile does not name |
 | R2 | manual: pre-push review of `git log -p origin/main..HEAD` |
-| R3 | manual: pre-push review of `git log --format=%B origin/main..HEAD` |
-| R4 | manual: `agents/orch.md` names agents only via the local profile's `Agent calls` |
+| R3 | `tests/l1-leak-check.bats` |
+| R4 | `tests/l1-leak-check.bats`; manual: the desk definition reads agent names via the profile's Agent calls |
 | R5 | manual: review of new examples and fixtures |
 | R6 | manual: review of commit messages against the ACP records |
 | R7 | manual: permission, nothing to check |

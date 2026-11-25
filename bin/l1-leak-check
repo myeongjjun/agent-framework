@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""l1-leak-check — find this machine's own words in L1 before they go public.
+
+The constraint `architecture-l1-environment-neutral` (R1-R4) says L1 holds no work domain, no
+lower-layer agent, skill or repo name. A hand-made word list misses items, so this tool builds the
+list at run time from this machine's local profile and never stores it:
+
+  - Ask-first areas in the local profile: each area name and its backticked words
+    (same rule as `brief` / `brief lead`), minus words the L1 desk definition already uses;
+  - lower-layer repos: every backticked `~/...` git repo the profile names, other than this repo;
+    each repo's name, its `agents/*.md` names and its `skills/*` names, minus names L1 also has.
+
+  l1-leak-check [<range>]     scan commits in <range> (default origin/main..HEAD):
+                              messages, file paths and added lines
+  l1-leak-check --tree        scan every tracked file at HEAD
+  l1-leak-check --words       print the derived words and where each came from
+
+Exit 0 clean, 1 hits found, 2 usage or git error.
+Env: L1_LEAK_PROFILE (default ~/.config/cmux/orch-local.md), L1_LEAK_L2 (colon-separated repo
+dirs; replaces the repos read from the profile).
+"""
+import os
+import re
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+PROFILE = os.environ.get("L1_LEAK_PROFILE") or os.path.join(HOME, ".config/cmux/orch-local.md")
+
+
+def git(*args, check=True):
+    p = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+    if check and p.returncode != 0:
+        sys.stderr.write(f"l1-leak-check: git {' '.join(args)}: {p.stderr.strip()}\n")
+        sys.exit(2)
+    return p.stdout if p.returncode == 0 else ""
+
+
+ROOT = git("rev-parse", "--show-toplevel").strip()
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def ask_first(text):
+    """[(area, [words])] from the `Ask-first areas` list."""
+    out, on = [], False
+    for line in text.splitlines():
+        if "Ask-first areas" in line:
+            on = True
+            continue
+        if not on:
+            continue
+        m = re.match(r"^\s+-\s+([^:]+):(.*)$", line)
+        if not m:
+            if line.strip() and not line.startswith(" "):
+                break
+            continue
+        name = m.group(1).strip()
+        words = {name} | {t.strip("*").rstrip("*-") for t in re.findall(r"`([^`]+)`", m.group(2))}
+        out.append((name, sorted(w for w in words if len(w) > 2)))
+    return out
+
+
+def l1_vocab():
+    """Text of the L1 desk definition at the upstream base: words it uses are desk vocabulary."""
+    base = upstream() or "HEAD"
+    return git("show", f"{base}:agents/orch.md", check=False).lower()
+
+
+def upstream():
+    r = git("rev-parse", "--verify", "-q", "origin/main", check=False).strip()
+    return "origin/main" if r else ""
+
+
+def l2_repos(text):
+    env = os.environ.get("L1_LEAK_L2")
+    if env is not None:
+        return [d for d in env.split(":") if d]
+    seen = []
+    for p in re.findall(r"`(~/[^`\s]+)`", text):
+        d = os.path.realpath(os.path.expanduser(p))
+        if d != os.path.realpath(ROOT) and os.path.isdir(os.path.join(d, ".git")) and d not in seen:
+            seen.append(d)
+    return seen
+
+
+def names_in(repo, sub, md=False):
+    try:
+        entries = os.listdir(os.path.join(repo, sub))
+    except OSError:
+        return set()
+    out = set()
+    for e in entries:
+        if e.startswith(".") or e.lower().startswith("readme"):
+            continue
+        if md:
+            if e.endswith(".md"):
+                out.add(e[:-3])
+        elif os.path.isdir(os.path.join(repo, sub, e)):
+            out.add(e)
+    return out
+
+
+def words():
+    """[(word, source, pattern)]"""
+    text = read(PROFILE)
+    vocab = l1_vocab()
+    out, seen = [], set()
+
+    def add(w, src, pat):
+        if w.lower() not in seen:
+            seen.add(w.lower())
+            out.append((w, src, pat))
+
+    for area, ws in ask_first(text):
+        for w in ws:
+            if w.lower() in vocab:
+                continue
+            add(w, f"ask-first:{area}", re.compile(re.escape(w), re.I))
+    l1_names = names_in(ROOT, "agents", md=True) | names_in(ROOT, "skills")
+    for repo in l2_repos(text):
+        rname = os.path.basename(os.path.normpath(repo))
+        add(rname, f"l2-repo:{rname}", word_re(rname))
+        for kind, sub, md in (("agent", "agents", True), ("skill", "skills", False)):
+            for n in sorted(names_in(repo, sub, md) - l1_names):
+                add(n, f"l2-{kind}:{rname}", name_re(n))
+    return out
+
+
+def word_re(w):
+    return re.compile(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", re.I)
+
+
+def name_re(n):
+    """A compound name (`widget-tune`) counts anywhere as a whole token. A plain word (`standup`)
+    counts only where it is plainly a name: `/standup`, `` `standup` ``, `skills/standup`,
+    `agents/standup`, `subagent_type="standup"`."""
+    if re.search(r"[-_]", n):
+        return word_re(n)
+    e = re.escape(n)
+    return re.compile(
+        rf"(?:(?<![\w/.~-])/{e}|`/?{e}`|(?:skills|agents)/{e}|subagent_type=[\"']{e}[\"'])(?![\w-])", re.I)
+
+
+def hits_in(line, ws):
+    return [w for w, _, pat in ws if pat.search(line)]
+
+
+def report(where, line, found):
+    print(f"{where}: [{', '.join(found)}] {line.strip()[:200]}")
+
+
+def scan_range(rng, ws):
+    if ".." not in rng:
+        rng = f"{rng}..HEAD"
+    n = 0
+    commits = git("rev-list", "--reverse", rng).split()
+    for c in commits:
+        s = c[:9]
+        for line in git("show", "-s", "--format=%B", c).splitlines():
+            f = hits_in(line, ws)
+            if f:
+                report(f"{s} message", line, f)
+                n += 1
+        for path in git("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", c).splitlines():
+            f = hits_in(path, ws)
+            if f:
+                report(f"{s} path", path, f)
+                n += 1
+        path, ln = None, 0
+        diff = git("diff-tree", "-p", "-U0", "--root", "--no-commit-id", "--no-color", "--no-ext-diff", c)
+        for line in diff.splitlines():
+            if line.startswith("+++ "):
+                path = line[6:] if line.startswith("+++ b/") else line[4:]
+                continue
+            m = re.match(r"^@@ -\S+ \+(\d+)", line)
+            if m:
+                ln = int(m.group(1))
+                continue
+            if line.startswith("+"):
+                f = hits_in(line[1:], ws)
+                if f:
+                    report(f"{s} {path}:{ln}", line[1:], f)
+                    n += 1
+                ln += 1
+    return len(commits), n
+
+
+def scan_tree(ws):
+    n, files = 0, git("ls-files", "-z").split("\0")
+    for path in filter(None, files):
+        f = hits_in(path, ws)
+        if f:
+            report(f"{path} (path)", path, f)
+            n += 1
+        full = os.path.join(ROOT, path)
+        if os.path.islink(full) or not os.path.isfile(full):
+            continue
+        for i, line in enumerate(read(full).splitlines(), 1):
+            f = hits_in(line, ws)
+            if f:
+                report(f"{path}:{i}", line, f)
+                n += 1
+    return n
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    os.chdir(ROOT)
+    ws = words()
+    if argv and argv[0] == "--words":
+        for w, src, _ in ws:
+            print(f"{w}\t{src}")
+        return 0
+    if not ws:
+        sys.stderr.write(f"l1-leak-check: no words derived (profile: {PROFILE}); nothing to check\n")
+        return 0
+    if argv and argv[0] == "--tree":
+        n = scan_tree(ws)
+        print(f"l1-leak-check: tree HEAD: {n} hit(s), {len(ws)} words", file=sys.stderr)
+    else:
+        rng = argv[0] if argv else (f"{upstream()}..HEAD" if upstream() else "")
+        if not rng:
+            sys.stderr.write("l1-leak-check: no origin/main; give a range\n")
+            return 2
+        c, n = scan_range(rng, ws)
+        print(f"l1-leak-check: {rng}: {c} commit(s), {n} hit(s), {len(ws)} words", file=sys.stderr)
+    if n:
+        print("  → L1 must stay environment-neutral (architecture-l1-environment-neutral R1-R4).",
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
