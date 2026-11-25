@@ -73,6 +73,14 @@ import concurrent.futures, glob, threading, json, os, re, shlex, shutil, subproc
 
 HOME = os.path.expanduser("~")
 E = os.environ.get
+
+
+def nap(seconds):
+    """a pane poll wait. AGENT_SCOUT_POLL_SCALE (default 1) multiplies it; tests set 0, since their stub panes
+    answer during the spawn and real waits only slow the suite."""
+    time.sleep(seconds * float(E("AGENT_SCOUT_POLL_SCALE") or 1))
+
+
 CONFIG = E("AGENT_SCOUT_CONFIG") or os.path.join(HOME, ".config/cmux/agent-committee.md")
 AGENT_SRC = E("AGENT_SCOUT_AGENT_SRC") or os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "agents")
 ROSTER = E("AGENT_SCOUT_ROSTER") or os.path.join(HOME, ".config/cmux/orch-roster.md")
@@ -584,7 +592,7 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
                 PANES["made"] = [w for w in PANES["made"] if w not in made or w in left]
             if (p.stdout + p.stderr).strip():
                 break
-            time.sleep(3)
+            nap(3)
         if p.returncode == 0 and not PANES["workspace"]:
             m = re.search(r"workspace:(\d+)", p.stdout + p.stderr)
             PANES["workspace"] = (m and f"workspace:{m.group(1)}") or (made[0] if made else None)
@@ -597,11 +605,11 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
     deadline = time.time() + float(E("AGENT_SCOUT_TIMEOUT", "900"))
     while time.time() < deadline:
         if os.path.exists(out):
-            time.sleep(2)  # let the writer finish
+            nap(2)  # let the writer finish
             try:
                 ans = parse_reply(open(out).read(), key)
             except (RuntimeError, ValueError):
-                time.sleep(5)
+                nap(5)
                 continue
             keep = os.path.join(HR, "run", name)
             shutil.copytree(work, keep, dirs_exist_ok=True)
@@ -609,7 +617,7 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
             with PANES["lock"]:
                 PANES["done"].append(slug_)  # closed at the end of the meeting, not now (see close_panes)
             return ans
-        time.sleep(5)
+        nap(5)
     raise RuntimeError(f"{who}: no answer in {out} before the timeout; pane `{slug_}` left open for the desk")
 
 
