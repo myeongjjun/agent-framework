@@ -171,3 +171,79 @@ narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
   [ "$status" -eq 0 ]
   [[ "$output" == *DELIVERED* ]]
 }
+
+# --- approval screens vs. an answer that quotes one (11-25) -------------------
+# An idle pane whose last answer told the user to press "Yes, I trust this
+# folder" in another pane was refused twice as an approval screen. A dialog
+# replaces the input box, so the answer above a drawn box is not a dialog.
+RULE='──────────────────────────────────────────────'
+
+@test "an idle pane whose last answer quotes a trust dialog is not an approval screen (11-25)" {
+  export CMUX_STUB_SCREEN="스텁 시험 pane 은 지금 폴더의 신뢰 확인 창에서 멈춰 있습니다. 이 확인은 사용자가 할 일입니다.
+
+  - 그 pane에서 \"Yes, I trust this folder\"를 한 번 눌러 주세요.
+  - 이어서 서버 사용 여부를 묻는 창이 나오면 허용해 주세요. (Allow once / Enter to confirm)
+
+  누른 뒤 알려 주시면 승인 메시지를 보내 시험을 진행하겠습니다.
+
+✻ Cogitated for 8m 18s · done 9:04 PM
+$RULE
+❯ 
+$RULE
+  ⏵⏵ auto mode on · ← 5 agents"
+  run "$DELIVER" --surface surface:5 --workspace workspace:1 --dry-run -- "$MSG"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *DRY-RUN* ]]
+}
+
+@test "a real folder-trust dialog is still refused (exit 3)" {
+  export CMUX_STUB_SCREEN="$RULE
+ Accessing workspace:
+
+ /private/tmp/example
+
+ Quick safety check: Is this a project you created or one you trust?
+
+ ❯ 1. Yes, I trust this folder
+   2. No, exit
+
+ Enter to confirm · Esc to cancel"
+  deliver
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"approval prompt"* ]]
+  ! grep -q "^cmux send" "$CMUX_STUB_LOG"
+}
+
+@test "a permission dialog below earlier prompts in the history is still refused (exit 3)" {
+  export CMUX_STUB_SCREEN="❯ run the cleanup now
+
+⏺ Bash(rm -rf build)
+$RULE
+ Bash command
+
+   rm -rf build
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for rm commands in this project
+   3. No, and tell Claude what to do differently (esc)"
+  deliver
+  [ "$status" -eq 3 ]
+  ! grep -q "^cmux send" "$CMUX_STUB_LOG"
+}
+
+@test "a codex command approval (no ruled input box) is still refused (exit 3)" {
+  export CMUX_STUB_SCREEN="• I will remove the build folder.
+
+  Would you like to run the following command?
+
+  \$ rm -rf build
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel"
+  deliver
+  [ "$status" -eq 3 ]
+  ! grep -q "^cmux send" "$CMUX_STUB_LOG"
+}

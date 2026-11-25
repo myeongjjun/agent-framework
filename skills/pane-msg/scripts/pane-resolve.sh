@@ -54,18 +54,24 @@ busy_signal() {
 # the user — typed text would answer it — so /pane-msg never injects there.
 # Precedence: approval > busy > idle.
 pane_state() { # $1=surface $2=workspace
-  local screen tail_text
+  local screen tail_text area
   screen="$(cmux read-screen --surface "$1" --workspace "$2" --lines 40 2>/dev/null)" || { echo unknown; return; }
   tail_text="$(printf '%s\n' "${screen}" \
     | awk '/[^[:space:]]/ { last = NR } { buf[NR] = $0 } END { for (i = 1; i <= last; i++) print buf[i] }' \
     | tail -n 25)"
-  if [[ "${tail_text}" == *"Press enter to confirm"* \
-     || "${tail_text}" == *"Do you want to proceed?"* \
-     || "${tail_text}" == *"Would you like to run the following command?"* \
-     || "${tail_text}" == *"Allow once"* || "${tail_text}" == *"Allow always"* \
-     || "${tail_text}" == *"[y/N]"* || "${tail_text}" == *"[Y/n]"* \
-     || "${tail_text}" == *"Enter to confirm"* || "${tail_text}" == *"trust this folder"* ]] \
-     || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${tail_text}"; then
+  # Above a drawn Claude input box (rule, then a non-numbered '❯' line) is the
+  # conversation, not a dialog: look only from the box down (as pane-deliver).
+  area="$(awk '{ buf[NR] = $0 }
+       prev_rule && /^[[:space:]]*(❯|›)([[:space:]]|$)/ && !/^[[:space:]]*(❯|›)[[:space:]]*[0-9]+\./ { cut = NR - 1 }
+       { prev_rule = /^[[:space:]]*(─|━)(─|━)(─|━)/ }
+       END { for (i = (cut ? cut : 1); i <= NR; i++) print buf[i] }' <<<"${tail_text}")"
+  if [[ "${area}" == *"Press enter to confirm"* \
+     || "${area}" == *"Do you want to proceed?"* \
+     || "${area}" == *"Would you like to run the following command?"* \
+     || "${area}" == *"Allow once"* || "${area}" == *"Allow always"* \
+     || "${area}" == *"[y/N]"* || "${area}" == *"[Y/n]"* \
+     || "${area}" == *"Enter to confirm"* || "${area}" == *"trust this folder"* ]] \
+     || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${area}"; then
     echo approval; return
   fi
   if busy_signal "${tail_text}"; then echo busy; return; fi

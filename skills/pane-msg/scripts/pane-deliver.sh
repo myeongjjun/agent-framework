@@ -127,13 +127,26 @@ if [[ -n "${start_screen}" ]]; then
   exit 3
 fi
 
-if [[ "${tail_text}" == *"Press enter to confirm"* \
-   || "${tail_text}" == *"Do you want to proceed?"* \
-   || "${tail_text}" == *"Would you like to run the following command?"* \
-   || "${tail_text}" == *"Allow once"* || "${tail_text}" == *"Allow always"* \
-   || "${tail_text}" == *"[y/N]"* || "${tail_text}" == *"[Y/n]"* \
-     || "${tail_text}" == *"Enter to confirm"* || "${tail_text}" == *"trust this folder"* ]] \
-   || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${tail_text}"; then
+# An approval dialog replaces Claude's input box. When the box is drawn (a
+# rule line, then a '❯' line that is not a numbered option), the lines above
+# it are the conversation, not a dialog: look only from the box down.
+# 11-25: an idle pane whose last answer quoted "Yes, I trust this folder" was
+# refused twice as an approval screen.
+prompt_area() {
+  awk '{ buf[NR] = $0 }
+       prev_rule && /^[[:space:]]*(❯|›)([[:space:]]|$)/ && !/^[[:space:]]*(❯|›)[[:space:]]*[0-9]+\./ { cut = NR - 1 }
+       { prev_rule = /^[[:space:]]*(─|━)(─|━)(─|━)/ }
+       END { for (i = (cut ? cut : 1); i <= NR; i++) print buf[i] }' <<<"$1"
+}
+area="$(prompt_area "${tail_text}")"
+
+if [[ "${area}" == *"Press enter to confirm"* \
+   || "${area}" == *"Do you want to proceed?"* \
+   || "${area}" == *"Would you like to run the following command?"* \
+   || "${area}" == *"Allow once"* || "${area}" == *"Allow always"* \
+   || "${area}" == *"[y/N]"* || "${area}" == *"[Y/n]"* \
+     || "${area}" == *"Enter to confirm"* || "${area}" == *"trust this folder"* ]] \
+   || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${area}"; then
   echo "REFUSED: approval prompt on ${surface} — resolve it before messaging." >&2
   exit 3
 fi
