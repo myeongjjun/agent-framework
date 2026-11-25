@@ -787,3 +787,79 @@ keys_after_launch() { grep -E "^cmux (send|send-key) " "$CMUX_STUB_LOG" | grep -
   [ "$status" -eq 5 ]
   [[ "$output" == *"input box never appeared"* ]]
 }
+
+# --- pane width: no split leaves a pane too narrow to read ---------------------
+# 11-25: a pane-width check found 8 panes of 16-20 columns, pressed by spawns that
+# halved the focused pane again and again. Layouts use cmux's real shape:
+# 7 pt cells, 16 pt rows, a 1433 x 1050 window, and the surface-less pane cmux
+# lists in every workspace.
+
+# pane <ref> <surface> <x> <width_pt> [focused] [height_pt] [y]
+pane() {
+  printf '{"ref":"%s","selected_surface_ref":"%s","surface_count":1,"focused":%s,"cell_width_points":7,"cell_height_points":16,"columns":999,"pixel_frame":{"x":%s,"y":%s,"width":%s,"height":%s}}' \
+    "$1" "$2" "${5:-false}" "$3" "${7:-0}" "$4" "${6:-1050}"
+}
+ghost='{"ref":"pane:9","selected_surface_ref":null,"surface_count":0,"pixel_frame":null}'
+layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":1050},\"panes\":[$*,${ghost}]}"; }
+
+@test "a squeezed workspace: the wide pane is split, not the focused narrow one" {
+  # 11-25 shape: 20 | 18 | 164 cols, the 20-col pane focused.
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 143 true)" \
+    "$(pane pane:2 surface:12 143 129)" "$(pane pane:3 surface:13 272 1148)")"
+  run "$SIB" spawn wide-pick
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:1 --surface surface:13 --focus false" "$CMUX_STUB_LOG"
+  ! grep -q "cmux new-pane" "$CMUX_STUB_LOG"
+}
+
+@test "no pane wide enough to halve: a tall pane is split down" {
+  # 70 | 70 | 64 cols: halving any gives < 40 columns.
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 490 true)" \
+    "$(pane pane:2 surface:12 490 490)" "$(pane pane:3 surface:13 980 450)")"
+  run "$SIB" spawn tall-pick
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split down --workspace workspace:1 --surface surface:11 --focus false" "$CMUX_STUB_LOG"
+}
+
+@test "no room to split at all: the sibling gets a new workspace" {
+  # five panes, none wide enough to halve nor tall enough to split down.
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 126 true 525)" \
+    "$(pane pane:2 surface:12 126 140 false 525)" "$(pane pane:3 surface:13 266 112 false 525)" \
+    "$(pane pane:4 surface:14 378 500 false 300)" "$(pane pane:5 surface:15 378 500 false 300 300)")"
+  CMUX_STUB_WS="workspace:42" CMUX_STUB_SURFACE="surface:92" run "$SIB" spawn no-room
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no pane wide or tall enough to split"* ]]
+  ! grep -q "cmux new-split\|cmux new-pane" "$CMUX_STUB_LOG"
+  grep -q "cmux new-workspace --name sib-no-room" "$CMUX_STUB_LOG"
+  grep -qx "workspace=workspace:42" "$STATE/no-room.env"
+  grep -qx "workspace_managed=1" "$STATE/no-room.env"
+}
+
+@test "--workspace W with no room opens a new workspace in W's directory" {
+  export CMUX_STUB_WS_CWD="$WORKDIR"
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 140 false 525)" "$(pane pane:2 surface:12 140 140 false 525)")"
+  CMUX_STUB_WS="workspace:42" run "$SIB" spawn ws-no-room --workspace workspace:5
+  [ "$status" -eq 0 ]
+  grep -q "cmux --json list-panes --workspace workspace:5" "$CMUX_STUB_LOG"
+  grep -q "cmux new-workspace .* --cwd $WORKDIR" "$CMUX_STUB_LOG"
+  grep -qx "workspace=workspace:42" "$STATE/ws-no-room.env"
+}
+
+@test "SIB_MIN_COLS sets the width a split must leave" {
+  # one 100-col pane: halves of 50 pass at 40, fail at 60 (and too short to split down).
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 700 true 500)")"
+  run "$SIB" spawn min-40
+  grep -q "cmux new-split right .* --surface surface:11" "$CMUX_STUB_LOG"
+  : > "$CMUX_STUB_LOG"
+  SIB_MIN_COLS=60 CMUX_STUB_WS="workspace:42" run "$SIB" spawn min-60
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace" "$CMUX_STUB_LOG"
+}
+
+@test "a workspace never shown (no geometry) with one pane is split right" {
+  export CMUX_STUB_WS_CWD="$WORKDIR"
+  export CMUX_STUB_PANES_JSON='{"container_frame":{"width":0,"height":0},"panes":[{"ref":"pane:1","selected_surface_ref":"surface:11","surface_count":1,"pixel_frame":{"x":0,"y":0,"width":0,"height":0}},'"${ghost}"']}'
+  run "$SIB" spawn unseen-one --workspace workspace:5
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
+}

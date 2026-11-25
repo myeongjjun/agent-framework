@@ -36,6 +36,13 @@ fi
 [[ -n "${!out_var:-}" ]] && { echo "${!out_var}"; exit 0; }
 
 case "$sub" in
+  --json)
+    # `--json list-panes`: the layout sib reads before it splits.
+    # CMUX_STUB_PANES_JSON holds the answer; unset → no output (sib falls back
+    # to its legacy split).
+    [[ "${1:-}" == list-panes && -n "${CMUX_STUB_PANES_JSON:-}" ]] && printf '%s\n' "${CMUX_STUB_PANES_JSON}"
+    :
+    ;;
   new-pane)
     # real: "OK surface:N workspace:M" (varies); sib greps surface:
     echo "OK ${CMUX_STUB_SURFACE:-surface:90} ${CMUX_STUB_WS:-workspace:99}"

@@ -13,7 +13,10 @@
 # Placement: by default the sibling splits the caller's current workspace.
 # Use `--workdir <path>` to start it in a different directory, `--workspace
 # <id|ref>` to split a specific (already-open) workspace, or `--new-workspace`
-# to create a dedicated workspace rooted at the chosen workdir. These let a
+# to create a dedicated workspace rooted at the chosen workdir. A split halves
+# the widest pane, or splits a tall pane down, so no pane drops below
+# SIB_MIN_COLS (40) columns / SIB_MIN_ROWS (20) rows; with no such room the
+# sibling gets a new workspace. These let a
 # caller put work where it belongs instead of dumping every sibling into the
 # base session's pane (see /dispatch workspace targeting).
 #
@@ -46,6 +49,43 @@ die() { echo "sib: $*" >&2; exit 1; }
 # `set -euo pipefail` ended the script with exit 1 and no output when grep
 # found nothing (11-24: the silent "sib spawn failed (exit 1, no output)").
 first_ref() { { grep -oE "$1:[^[:space:]]+" || true; } | head -1; }
+
+# Where to split workspace $1 so that no pane ends up too narrow to read.
+# A split halves the pane it splits (and only that pane). 11-25: a pane-width
+# check found 8 panes of 16-20 columns, each pressed by spawns that halved
+# the focused pane again and again. Prints one of:
+#   "right <surface>"  split that pane right: both halves keep >= SIB_MIN_COLS
+#   "down <surface>"   no pane is wide enough to halve, but this one is tall
+#                      enough to halve: both halves keep >= SIB_MIN_ROWS
+#   "none"             no room: the caller opens a new workspace instead
+#   ""                 the layout cannot be read (no jq, cmux error): legacy split
+# Columns = on-screen width / cell width (`columns` is the pty size and stays
+# stale in a background workspace). Panes with no surface are
+# skipped (cmux lists one such pane in every workspace). A workspace never
+# shown has no geometry: one pane is split right, more go to a new workspace.
+pick_split() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local js
+  js="$(cmux --json list-panes --workspace "$1" 2>/dev/null)" || return 0
+  jq -r --argjson mc "${SIB_MIN_COLS:-40}" --argjson mr "${SIB_MIN_ROWS:-20}" '
+    [ .panes[]? | select((.surface_count // 0) > 0 and .selected_surface_ref != null) ] as $p
+    | if ($p | length) == 0 then ""
+      else
+        [ $p[] | . as $x
+          | ($x.cell_width_points // 0) as $cw | ($x.cell_height_points // 0) as $ch
+          | select($cw > 0 and $ch > 0 and (($x.pixel_frame.width // 0) > 0))
+          | { s: $x.selected_surface_ref, f: ($x.focused // false),
+              c: (($x.pixel_frame.width / $cw) | floor),
+              r: (($x.pixel_frame.height / $ch) | floor) } ] as $g
+        | if ($g | length) < ($p | length) then
+            (if ($p | length) == 1 then "right \($p[0].selected_surface_ref)" else "none" end)
+          else
+            ([ $g[] | select((.c / 2 | floor) >= $mc) ] | sort_by(-.c, (if .f then 0 else 1 end)) | first) as $w
+            | ([ $g[] | select(.c >= $mc and (.r / 2 | floor) >= $mr) ] | sort_by(-.r, -.c) | first) as $t
+            | if $w then "right \($w.s)" elif $t then "down \($t.s)" else "none" end
+          end
+      end' <<<"${js}" 2>/dev/null || true
+}
 
 # The one deliverer of text to an agent pane: /pane-msg's pane-deliver.sh
 # (docs/agent-control-one-path.md §5 step 3). sib, `brief send` and /pane-msg
@@ -299,6 +339,17 @@ ${prompt}"
   #   default        — split the caller's current workspace
   #   --workspace W  — split an already-open workspace W
   #   --new-workspace— create a dedicated workspace rooted at start_dir
+  # In the first two, pick_split chooses which pane to halve; when every
+  # pane is too small to halve, the sibling gets a new workspace instead.
+  slot=""
+  if (( ! new_ws )); then
+    ws="${target_ws:-${CMUX_WORKSPACE_ID}}"
+    slot="$(pick_split "${ws}")"
+    if [[ "${slot}" == none ]]; then
+      echo "  workspace ${ws} has no pane wide or tall enough to split (min ${SIB_MIN_COLS:-40} cols, ${SIB_MIN_ROWS:-20} rows) — opening a new workspace" >&2
+      new_ws=1 slot=""
+    fi
+  fi
   if (( new_ws )); then
     # cmux new-workspace --cwd boots a shell in start_dir; we then grab its
     # surface so the agent launch + later `sib send`/`kill` can target it.
@@ -317,6 +368,11 @@ ${prompt}"
       sleep 0.25
     done
     [[ -n "${surface}" ]] || { echo "${lsout}" >&2; die "created workspace ${ws} but found no surface in it"; }
+  elif [[ -n "${slot}" ]]; then
+    out="$(cmux new-split "${slot%% *}" --workspace "${ws}" --surface "${slot#* }" --focus false 2>&1)" || split_failed "${ws}" "${out}"
+    surface="$(first_ref surface <<<"${out}")"
+    [[ -n "${surface}" ]] || split_failed "${ws}" "${out}"
+    cleanup_surface="${surface}"
   elif [[ -n "${target_ws}" ]]; then
     ws="${target_ws}"
     out="$(cmux new-split right --workspace "${ws}" --focus false 2>&1)" || split_failed "${ws}" "${out}"
