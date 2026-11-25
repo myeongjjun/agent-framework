@@ -71,7 +71,8 @@ thing.
    Research, investigation or design-judgement work: when the local profile's `Agent calls` names a scope
    checker, the brief's first line tells the session to call it before the first search or edit. At the
    completion review, log the call: `agent-scout log <agent> ok|miss|corrected --ref <slug>`.
-   New-root work (design or direction talk, a first look at a new idea): the brief's first line is `Kind: root`.
+   New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
+   (`/dispatch --root`), which makes the brief's first line `Kind: root`. Do not type the marker by hand.
    Before you place it, check `brief shelf --all` for a card on the same topic.
    When a card matches, you MUST put its path in the brief, so the session does not start over.
 3. After placing: `brief add <panel> "<task>"`, then tell the user in one line what went where. Whether

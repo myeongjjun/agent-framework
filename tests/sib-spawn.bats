@@ -354,6 +354,44 @@ CONTRACT_SCREEN=$'❯\n──────────\ndothething---comple … t
   ! grep -q "completion contract" "$CMUX_STUB_LOG"
 }
 
+# --- --root: new-root marker (idea shelf ADR, spec §7 #6) --------------------
+
+ROOT_SCREEN=$'❯\n──────────\nKind:rootdothething … report`done-report:parked`.\nworking (esc to interrupt)'
+
+@test "--root puts Kind: root on the brief's first line" {
+  CMUX_STUB_PROMPT_ECHO="Kind: root do the thing" run "$SIB" spawn root-first --root --no-report -- "do the thing"
+  [ "$status" -eq 0 ]
+  # newlines are flattened, so the first line arrives as the prompt's head
+  grep -q "cmux send .* Kind: root do the thing$" "$CMUX_STUB_LOG"
+  ! grep -q "cmux send .*do the thing.*Kind: root" "$CMUX_STUB_LOG"
+}
+
+@test "--root adds the shelf card rule to the completion contract" {
+  CMUX_STUB_SCREEN="$ROOT_SCREEN" run "$SIB" spawn root-contract --root -- "do the thing"
+  [ "$status" -eq 0 ]
+  grep -q "cmux send .*Kind: root do the thing.*completion contract.*brief shelve.*kind: root.*--state parked.*done-report: parked" "$CMUX_STUB_LOG"
+}
+
+@test "--root does not mark a brief that already starts with Kind: root" {
+  CMUX_STUB_PROMPT_ECHO="Kind: root. resume the card" run "$SIB" spawn root-once --root --no-report -- "Kind: root. resume the card"
+  [ "$status" -eq 0 ]
+  grep -q "cmux send .*Kind: root. resume the card" "$CMUX_STUB_LOG"
+  ! grep -q "Kind: root Kind: root" "$CMUX_STUB_LOG"
+}
+
+@test "without --root the brief carries no Kind marker" {
+  CMUX_STUB_SCREEN="$CONTRACT_SCREEN" run "$SIB" spawn root-off -- "do the thing"
+  [ "$status" -eq 0 ]
+  ! grep -q "Kind: root" "$CMUX_STUB_LOG"
+}
+
+@test "--root without a prompt fails before creating state" {
+  run "$SIB" spawn root-empty --root
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--root needs a prompt"* ]]
+  [ ! -f "$STATE/root-empty.env" ]
+}
+
 # --- folded paste + fast turn (2026-11-18 incident) --------------------------
 # A long prompt arrives in chunks; claude folds a big chunk into
 # "[Pasted text #N]", so the head is never drawn. Stage the screens: boot box

@@ -100,7 +100,8 @@ Do not use this skill for:
 - Accept free-form input: `/dispatch <description>`
 - Optional explicit overrides: `--slug <slug>`, `--worker claude|codex`,
   `--workspace <id|ref>` (target an open workspace directly),
-  `--workdir <path>` (force the working directory). Mode is advisory
+  `--workdir <path>` (force the working directory), `--root` (new-root
+  task, Step 4 Kind). Mode is advisory
   only (interactive by default; `keep_alive: false` / "ff" selects
   fire-and-forget) — it is not a sib flag, just how the pane is used.
 - Any of these explicit targets — `--workspace`, `--workdir`, or a
@@ -252,6 +253,15 @@ report that was sent, a PR that is open. Derive it from the request;
 never ask. If the request names several outcomes, name all of them in
 that one line; anything beyond it is a new task for the desk.
 
+**Kind derivation** — `work` by default. Pick `root` only on an explicit
+new-root signal: the `--root` flag, `Kind: root` / `kind: root` in the
+input, or the words "new-root" or "새 뿌리". New-root work is design or
+direction talk, or a first look at a new idea (idea shelf ADR). Do not
+infer `root` from task-shape keywords. `root` passes `sib spawn --root`:
+sib puts `Kind: root` on the brief's first line and adds the shelf card
+rule (`brief shelve`) to the completion contract. Do not type `Kind: root`
+into the description by hand.
+
 Mode is **always derived, never prompted** — proceed immediately with a
 one-line status update before the request:
 
@@ -259,6 +269,7 @@ one-line status update before the request:
 Proceeding interactive (default).
 - Slug: {slug}
 - Worker: {claude|codex}
+- Kind: {work | root}
 - Placement: {workspace 재사용 workspace:N | 전용 워크스페이스 신규 | 현재 워크스페이스 split}
 ```
 
@@ -272,6 +283,10 @@ WORKER_FLAG=""
 # mode (e.g., a long batch task with no user supervision)
 YOLO_FLAG=""
 [[ "$yolo" == "true" ]] && YOLO_FLAG="--yolo"
+
+# Kind flag from Step 4 — sib marks the brief's first line `Kind: root`.
+ROOT_FLAG=""
+[[ "$kind" == "root" ]] && ROOT_FLAG="--root"
 
 # Placement flags from Step 3c (exactly one of the three). An array so
 # paths with spaces survive:
@@ -294,7 +309,7 @@ if [[ "$description" == *$'\n'* ]] || (( $(printf '%s' "$description" | wc -c) >
 fi
 
 # The completion contract is sib's default; never pass --no-report here.
-sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG "${PLACEMENT[@]}" -- "$first_msg"
+sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" -- "$first_msg"
 rc=$?
 ```
 
@@ -343,6 +358,7 @@ On success, surface sib's `✓` line verbatim plus a short note:
 - Slug: {slug}
 - Worker: {claude|codex}
 - Mode: {interactive | fire-and-forget}
+- Kind: {work | root}
 - Workdir: {workdir}
 - Placement: {workspace:N 재사용 | 전용 워크스페이스 신규 | 현재 split}
 - Surface: {surface from sib output}
