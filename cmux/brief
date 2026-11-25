@@ -1153,7 +1153,7 @@ def _patrol(read, inp=None):
                 continue
             out.append({k: v for k, v in {"ev": "report", "panel": r.get("panel"), "title": r.get("title"),
                                           "cwd": r.get("cwd"), "report": r.get("text"),
-                                          "kind": "root" if ROOT_REPORT.search(r.get("text") or "") else None}.items() if v})
+                                          "kind": report_kind(r.get("text"))}.items() if v})
         if reports:
             with open(REPORTS, "w") as f:
                 f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in keep)
@@ -3560,7 +3560,10 @@ SHELF_DIR = local_env("BRIEF_SHELF_DIR", os.path.join(HOME, ".local/share/cmux/s
 ROOTS = os.path.join(HOME, ".cache/cmux/brief-roots.json")  # kind: root·parked 로 보고한 pane → 보고 시각(닫기 관문)
 SHELF_STATES = ("open", "parked", "adopted", "dropped")
 SHELF_META = re.compile(r"^<!-- shelf: (\{.*\}) -->$", re.M)
-ROOT_REPORT = re.compile(r"\bkind:\s*\**\s*root\b|done-report:?\s*\**\s*parked\b")
+# 보고의 머리만 본다: 줄 맨 앞의 `kind:` 줄과 글 맨 앞의 `done-report:` 상태. 본문(did: 등)에 인용된 낱말은 판정에 쓰지
+# 않는다(11-25: did 줄에 'kind: root·parked' 를 설명한 보고가 새 뿌리로 잡혀 닫기가 거부됨).
+REPORT_KIND = re.compile(r"^[\s\-*`]*kind:\s*\**\s*(root|work)\b", re.M)
+REPORT_STATE = re.compile(r"^[\s*`]*done-report:?\s*\**\s*(not-ready|ready|parked)\b")
 OFFER_MAX = 3  # 데스크가 제안해도 답이 없으면 이 횟수에서 parked 로 내린다(월요일 목록에만 보인다)
 OFFER_GAP = 7 * 86400  # 같은 카드는 이 간격 안에 다시 제안하지 않는다
 
@@ -3843,16 +3846,30 @@ def shelf_open(c):
     print(f"다시 엶: {c['title']} — {how}\n카드: {c['path']}")
 
 
+def report_kind(text):
+    """보고의 종류: "root"(머리의 `kind: root` 줄이나 `done-report: parked`), "work"(그 밖의 done-report), 보고가
+    아니면 None. 본문에 인용된 `kind: root`·`parked` 는 보지 않는다."""
+    k = REPORT_KIND.search(text or "")
+    st = REPORT_STATE.match(text or "")
+    if (k and k.group(1) == "root") or (st and st.group(1) == "parked"):
+        return "root"
+    return "work" if k or st else None
+
+
 def mark_root(panel, text):
-    """보고가 새 뿌리(kind: root) 또는 parked 면 그 pane 을 닫기 관문에 올린다."""
-    if not panel or not ROOT_REPORT.search(text):
+    """보고가 새 뿌리면 그 pane 을 닫기 관문에 올리고, 새 뿌리가 아닌 완료 보고면 내린다(마지막 보고가 정한다)."""
+    kind = report_kind(text)
+    if not panel or not kind:
         return
     try:
         roots = json.load(open(ROOTS))
     except (OSError, ValueError):
         roots = {}
     roots = {k: v for k, v in roots.items() if v >= time.time() - 7 * 86400}
-    roots[panel.lower()] = int(time.time())
+    if kind == "root":
+        roots[panel.lower()] = int(time.time())
+    else:
+        roots.pop(panel.lower(), None)
     os.makedirs(os.path.dirname(ROOTS), exist_ok=True)
     with open(ROOTS, "w") as f:
         json.dump(roots, f)

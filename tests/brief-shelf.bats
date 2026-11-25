@@ -186,3 +186,22 @@ EOF
   run python3 "$BRIEF" shelf --summary
   [[ "$output" == "선반 1개(이번 주 새로 1) · 가장 오래된 것: Idea shelf for design talks (brief shelf open 1)" ]]
 }
+
+@test "close gate: kind: root or parked quoted in the report body is not a root report (11-25)" {
+  python3 "$BRIEF" report "done-report: ready
+kind: work
+did: close gate (kind: root·parked 보고는 카드 없으면 거부), done-report: parked 로 보고하게 함" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  grep -q close-surface "$STUB/calls"
+  ! grep -q '"kind"' "$HOME/.cache/cmux/brief-closed.jsonl"
+}
+
+@test "close gate: a later kind: work report clears an earlier root mark" {
+  python3 "$BRIEF" report "done-report: ready
+kind: root" >/dev/null
+  python3 "$BRIEF" report "done-report: ready
+- kind: work" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+}
