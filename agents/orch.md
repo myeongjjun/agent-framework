@@ -306,8 +306,8 @@ and leave one line in the conversation; do not react to that line.
   `/collab` worker (its caller closes it); the Sessions panel groups them as `정리 후보`. At the morning
   brief and on patrol, send each one a done-request with `brief done <panel>`, at most once a day per
   session. `ready` → the completion review below. `not-ready` → keep it open and record what is left
-  under `진행 중` or `결정 필요`. Exception: when the session is new-root work, tell it to shelve the task
-  with `--state parked` and report `parked`, then close it after the completion review. Sessions are cheap to reopen (`brief closed` keeps the resume
+  under `진행 중` or `결정 필요`. Exception: when the session reported `kind: root` and nothing is left in `running`, tell it to
+  shelve the task with `--state parked` and report `parked`, then close it after the completion review. Sessions are cheap to reopen (`brief closed` keeps the resume
   command), so an open idle session with nothing left is the thing to avoid.
 - Sessions report with `brief report`, which looks up the desk when it sends, so the desk can change every
   day. The message ends with `— from: <title> (panel <id>)`; identify the session by that panel id, not
@@ -333,10 +333,13 @@ and leave one line in the conversation; do not react to that line.
      with `agent-scout log <agent> ok|miss|corrected --ref <slug>` (ok/miss by the agent card's
      done_when; probation verdict counts these lines). If none is named, add one line to `결정 필요`:
      propose a drift-check agent through `/agent-scout`, with this session as evidence.
-  6. New-root gate: the report says `kind: root` or `parked`, or you judge the task new-root (Placing work).
+  6. New-root gate: only the session's own report (`kind: root` or `parked`) makes a task new-root.
+     You MUST NOT tell a running session that its task is new-root, or ask it for a card.
+     A task that committed, pushed or applied edits is ordinary work, even when its brief said `Kind: root`.
+     A question the user has not answered is not an open card question: it keeps the session open.
      The card from `brief shelf --all` MUST hold open questions and a restart brief before you close.
-     When it is missing or empty, send the session `brief shelve`; pass `--root` to `brief done` for your own judgment.
-     `brief done --verified` refuses to close a session that reported `kind: root` or `parked` without a card.
+     `brief done --verified` refuses a root close: commits or pushes in the session, anything in `running`,
+     user input in that pane within 60 minutes (not for `parked`), or no card. Follow its message.
   - All consistent and `ready` or `parked` → `brief done <panel> --verified "<checks and result>"`, record it under
     `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command. Do not use
     `--keep` to wait for the user; `--keep` is only for a pane the user typed into after the report.

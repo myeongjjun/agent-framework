@@ -35,15 +35,20 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
 
 ## New-root tasks: the shelf
 
-A new-root task opens a new direction instead of continuing existing work:
-design or direction talk, a first look at a new concept or tool, an idea the
-user raised on the spot, or a task whose main result is open questions.
+A new-root task opens a new direction and changes nothing: its result is
+proposals and open questions only (design or direction talk, a first look at a
+new concept or tool, an idea the user raised on the spot).
 
+- When the session committed, pushed or applied edits, the task is ordinary work, not new-root.
+- When the user told the session to apply its proposal, the task is ordinary work, not new-root.
+- This holds even when the brief said `Kind: root` or the desk called the task new-root.
+- When unsure whether a task is new-root, the session MUST report `kind: work` and write no card.
 - When the task is a new-root task, the report MUST include a line `kind: root`.
 - Before a `kind: root` report, the session MUST write its card with `brief shelve`.
 - The card MUST hold the open questions (`--ask`) and a 3-5 line restart brief (`--brief`).
 - The restart brief MUST let a new session start from the card alone.
 - When the user puts the task off midway, the session MUST shelve it with `--state parked`.
 - Then the session MUST report `done-report: parked` instead of `not-ready`.
-- When unsure whether a task is new-root, the session MUST shelve it: a card costs little.
+- When the user has not answered a question from the session, the question MUST stay in `running`.
+- The session MUST NOT move an unanswered question into the card to make the task closable.
 - `brief shelve` again rewrites the same card; it fills cwd, resume command and first request.

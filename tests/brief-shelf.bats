@@ -39,8 +39,8 @@ EOF
   chmod +x "$BRIEF_CMUX" "$BRIEF_SIB"
   # The session's transcript: its first user request, then a meta line that is not a request.
   cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<'EOF'
-{"type":"user","isMeta":true,"timestamp":"2037-11-19T01:00:00Z","message":{"content":"<command-name>/clear</command-name>"}}
-{"type":"user","timestamp":"2037-11-19T01:00:01Z","message":{"content":"설계 논의 세션을 따로 보관하고 싶어"}}
+{"type":"user","isMeta":true,"timestamp":"2025-11-19T01:00:00Z","message":{"content":"<command-name>/clear</command-name>"}}
+{"type":"user","timestamp":"2025-11-19T01:00:01Z","message":{"content":"설계 논의 세션을 따로 보관하고 싶어"}}
 EOF
 }
 
@@ -134,9 +134,7 @@ did: compared options" >/dev/null
   [[ "$output" == "🌱 "*"Idea talk"*"선반: $SHELF/"* ]]
 }
 
-@test "close gate: a work session closes as before; --root asks for the card; a parked report counts as root" {
-  run python3 "$BRIEF" done "$A" --verified "work task" --root
-  [ "$status" -eq 1 ]
+@test "close gate: a work session closes as before; a parked report counts as root" {
   run python3 "$BRIEF" done "$A" --verified "work task"
   [ "$status" -eq 0 ]
   ! grep -q '"kind"' "$HOME/.cache/cmux/brief-closed.jsonl"
@@ -209,8 +207,90 @@ kind: root" >/dev/null
 
 @test "shelve: a desk-placed session's card quotes the user's words from the brief's Context, not the preamble (11-25)" {
   cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<'EOF2'
-{"type":"user","timestamp":"2037-11-19T01:00:01Z","message":{"content":"Before the first search or edit, call the scope checker with this brief. Context: 사용자의 말(11-25): '설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?' 지금 데스크는 바로 닫는다. Goal: 조사한다. --- completion contract (from sib) --- Scope: one task"}}
+{"type":"user","timestamp":"2025-11-19T01:00:01Z","message":{"content":"Before the first search or edit, call the scope checker with this brief. Context: 사용자의 말(11-25): '설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?' 지금 데스크는 바로 닫는다. Goal: 조사한다. --- completion contract (from sib) --- Scope: one task"}}
 EOF2
   shelve
   grep -q '^- 시작한 말 (사용자): "설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?"$' "$SHELF"/*.md
+}
+
+# 11-25 (ADR-010): placed as research, the user approved applying in the pane, the session committed and pushed and
+# asked the user where to run the sync. The desk then told it the task was new-root; it wrote a card with the
+# pending question as an open question, reported kind: root, and the desk closed it 12 minutes after the user's input.
+ago() { date -u -r $(( $(date -u +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ; }
+
+applied_session() {
+  local in asked
+  in=$(ago 720); asked=$(ago 540)
+  cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<JSONL
+{"type":"user","timestamp":"2025-11-25T01:47:17Z","message":{"content":"Context: 사용자의 말(11-25): '문서가 너무 많아, 정리 방안을 찾아봐'. 조사와 제안까지다.  --- completion contract (from sib) --- Scope: ..."}}
+{"type":"user","timestamp":"2025-11-25T02:00:34Z","message":{"content":"좋아 이대로 적용해줘"}}
+{"type":"assistant","timestamp":"2025-11-25T02:05:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"cd ~/work && git add index.html && git commit -q -F - <<'X'\nindex\nX\ngit pull -q --rebase && git push -q origin main"}}]}}
+{"type":"user","timestamp":"$in","message":{"content":"아니 폴더를 repo 단위로 먼저 나누고 시간으로"}}
+{"type":"assistant","timestamp":"$asked","message":{"content":[{"type":"text","text":"자동으로 돌리려면 실행할 곳을 정해 주세요."}]}}
+JSONL
+}
+
+applied_root_report() {
+  python3 "$BRIEF" report "done-report: ready
+kind: root
+did: 문서 정리 조사 후 적용 — 목차 묶음
+artifacts: docs repo aaa1111·bbb2222 (main push)
+running: 없음. 사용자에게 물은 것 1건: 동기화 자동 실행처 — 카드 --ask 에 기록
+remaining: none" >/dev/null
+}
+
+@test "applied-work replay (11-25): an applied session cannot write a shelf card" {
+  applied_session
+  run shelve
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"선반에 올리지 않음"*"git commit"*"kind: work"* ]]
+  [ -z "$(ls "$SHELF" 2>/dev/null)" ]
+}
+
+@test "applied-work replay (11-25): a kind: root report from an applied session does not close, even with a card" {
+  applied_session
+  mkdir -p "$SHELF"
+  printf '<!-- shelf: {"session": "sid-a"} -->\n# docs\n- 새로 시작용 브리프:\n  restart here\n' > "$SHELF/251125-docs.md"
+  applied_root_report
+  run python3 "$BRIEF" done "$A" --verified "card has 4 open questions and a brief"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"닫지 않음"*"적용까지 간 일"*"kind: work"* ]]
+  ! grep -q close-surface "$STUB/calls"
+  [ ! -f "$HOME/.cache/cmux/brief-closed.jsonl" ]
+}
+
+@test "close gate: a root report with a pending question in running does not close until running is none" {
+  shelve
+  python3 "$BRIEF" report "done-report: ready
+kind: root
+running: pending user answer in this pane: option A or B" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "card ok"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"남은 것이 있습니다"*"option A or B"* ]]
+  python3 "$BRIEF" report "done-report: ready
+kind: root
+running: none" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "card ok"
+  [ "$status" -eq 0 ]
+}
+
+@test "close gate: a root session the user typed into within 60 minutes stays open; parked is exempt" {
+  printf '{"type":"user","timestamp":"%s","message":{"content":"B 안으로 하자"}}\n' "$(ago 600)" >> "$HOME/.claude/projects/p/sid-a.jsonl"
+  shelve
+  python3 "$BRIEF" report "done-report: ready
+kind: root
+running: none" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "card ok"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"60분"* ]]
+  python3 "$BRIEF" report "done-report: parked
+running: none" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "user put it off"
+  [ "$status" -eq 0 ]
+}
+
+@test "done-request: kind: root only for a task that changed nothing; unsure means ordinary work" {
+  run python3 "$BRIEF" done "$A"
+  [[ "$output" == *"kind: root\` only when this task changed nothing"* ]]
+  [[ "$output" == *"when unsure, the task is ordinary work: no card"* ]]
 }
