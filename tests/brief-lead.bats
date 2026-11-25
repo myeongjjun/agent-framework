@@ -139,6 +139,29 @@ lead_lines() { grep -c '| by:lead |' "$BRIEF_AREAS" || true; }
   [ "$(lead_lines)" = 0 ]
 }
 
+@test "Ask-first area: only the scope sentence gives boundary words, not the procedure or the quote" {
+  cat >"$BRIEF_LOCAL" <<'EOF'
+## Approvals
+- Approval rule:
+- Ask-first areas (these override Do it, then report):
+  - WidgetDB: any task about WidgetDB (the skills `wdb-ops`, `widgetdb-*`; also `위젯디비`). Before you start or brief a session for it, ask the user in `결정 필요` with your recommended session and brief. User's words (11-23): "`세션 정리` 도 먼저 물어봐".
+
+## Other
+EOF
+  for q in "이 질문을 결정 필요 목록에서 빼고 답할까요?" "세션 정리 문구를 고칠까요?"; do
+    rm -f "$CALLED"
+    run "$LEAD" A "$q"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"ask-first"* ]]
+    [ -e "$CALLED" ]
+  done
+  rm -f "$CALLED"
+  run "$LEAD" A "wdb-ops 스킬 출력 형식을 바꿀까요?"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"ask-first:WidgetDB"* ]]
+  [ ! -e "$CALLED" ]
+}
+
 @test "Never / outward-facing: push, PR, tickets, wiki, messages escalate without the model" {
   for q in "main 에 push 할까요?" "PR 을 열까요?" "Jira 티켓 상태를 바꿀까요?" "위키에 올릴까요?" "슬랙으로 팀에 알릴까요?"; do
     rm -f "$CALLED"

@@ -43,6 +43,20 @@ BOUNDARY = {
 }
 
 
+def scope_part(desc):
+    """영역 줄에서 "무엇이 그 영역인가" 를 적은 첫 문장(괄호 밖 첫 마침표까지).
+    뒤따르는 절차("ask the user in `결정 필요`")와 사용자 인용은 경계 낱말이 아니다."""
+    depth = 0
+    for i, ch in enumerate(desc):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "." and depth == 0 and (i + 1 == len(desc) or desc[i + 1].isspace()):
+            return desc[:i]
+    return desc
+
+
 def ask_first_words(path):
     """orch-local.md 의 Ask-first areas: 이름과 백틱 낱말(brief 의 load_areas 와 같은 규칙)."""
     out, on = [], False
@@ -58,7 +72,7 @@ def ask_first_words(path):
                         break
                     continue
                 name = m.group(1).strip()
-                words = {name.lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", m.group(2))}
+                words = {name.lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", scope_part(m.group(2)))}
                 out.append((name, sorted(w for w in words if len(w) > 2)))
     except OSError:
         pass

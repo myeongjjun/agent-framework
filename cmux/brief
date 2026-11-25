@@ -2065,6 +2065,20 @@ def meeting_topic(member, rnd, run, workdir=""):
 MEETING = re.compile(r"^scout-([a-z0-9]+)-([a-z]+)-(\d+)$")  # agent-scout 의 위원·심판 pane slug
 
 
+def scope_part(desc):
+    """Ask-first 영역 줄에서 "무엇이 그 영역인가" 를 적은 첫 문장(괄호 밖 첫 마침표까지).
+    뒤따르는 절차("ask the user in `결정 필요`")와 사용자 인용은 영역 낱말이 아니다(brief lead 와 같은 규칙)."""
+    depth = 0
+    for i, ch in enumerate(desc):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif ch == "." and depth == 0 and (i + 1 == len(desc) or desc[i + 1].isspace()):
+            return desc[:i]
+    return desc
+
+
 def load_areas():
     """영역 프로파일(orch-areas.md 의 `## 영역`)과 먼저 묻는 영역(orch-local.md 의 Ask-first areas).
     [{"name", "kind": "profile"|"ask", "decides": 설명, "paths": [...], "words": [...]}] — ask 가 앞에 온다."""
@@ -2109,7 +2123,7 @@ def load_areas():
                     if line.strip() and not line.startswith(" "):
                         break
                     continue
-                words = {m.group(1).strip().lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", m.group(2))}
+                words = {m.group(1).strip().lower()} | {t.strip("*").lower() for t in re.findall(r"`([^`]+)`", scope_part(m.group(2)))}
                 ask.append({"name": m.group(1).strip(), "kind": "ask", "decides": "먼저 묻기 · 사용자가 결정",
                             "words": sorted(w for w in words if len(w) > 2), "paths": []})
     except OSError:
