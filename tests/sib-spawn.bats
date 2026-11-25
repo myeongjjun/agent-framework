@@ -15,6 +15,7 @@ setup() {
   mkdir -p "$STUBDIR"
   cp "$BATS_TEST_DIRNAME/helpers/cmux-stub" "$STUBDIR/cmux"
   chmod +x "$STUBDIR/cmux"
+  cp "$BATS_TEST_DIRNAME/helpers/sleep-stub" "$STUBDIR/sleep"
   export SIB_EXTRA_PATH="$STUBDIR"
 
   export CMUX_STUB_LOG="$BATS_TEST_TMPDIR/cmux.log"

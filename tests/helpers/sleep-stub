@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Test stand-in for sleep(1). bin/sib and pane-deliver.sh poll a stubbed cmux
+# whose screens change by call count, not by time, so the real waits only
+# slow the suite (a 30s delivery timeout per failing case). Copied into the
+# SIB_EXTRA_PATH stub dir as `sleep`; production waits are unchanged.
+# SLEEP_STUB_SCALE (default 0) multiplies each wait, e.g. 1 for real time.
+scale="${SLEEP_STUB_SCALE:-0}"
+[[ "${scale}" == 0 ]] && exit 0
+exec /bin/sleep "$(awk -v s="$1" -v k="${scale}" 'BEGIN { print s * k }')"
