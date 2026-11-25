@@ -5,7 +5,7 @@
 - **Status**: Active
 - **Scope**: All personas, every model (Codex, Claude, later ones), every use (solo, collab, committee)
 - **Created**: 2026-11-23
-- **Last Verified**: 2026-11-23
+- **Last Verified**: 2026-11-25
 
 ## Description
 
@@ -31,8 +31,8 @@ becomes the one way, and the old way goes away with it.
 - **R8** A subagent inside a session MAY run when that session starts, shows and stops it.
 - **R10** A sandboxed measurement session MAY run headless under the Exceptions conditions.
 
-The user ruled R7, R8 and R10 as the only three exceptions (2026-11-23):
-"3개 예외로해 그럼". The reasoning for each is in
+The user ruled R7, R8 and R10 as the only three exceptions (2026-11-23).
+The reasoning for each is in
 [`docs/agent-control-one-path.md`](../../docs/agent-control-one-path.md) §4.
 
 ## Scope
@@ -78,8 +78,8 @@ Manual review checklist:
 
 | ID | Check |
 |---|---|
-| R1 | manual: grep above; inventory in `docs/agent-control-one-path.md` |
-| R2 | manual: each path row in the inventory names its start/watch/message/stop/report |
+| R1 | manual: grep above; classify each path by the kinds in `docs/agent-control-one-path.md` §3 |
+| R2 | manual: each path kind in the doc §3 table names its start/watch/message/stop/report |
 | R3 | manual: same-group members (committee, `/collab`) start through the same command |
 | R4 | manual: review of any new launcher, skill or script that runs a model |
 | R5 | manual: migration plan when the control tool changes |
@@ -90,7 +90,7 @@ Manual review checklist:
 | R10 | manual: each measurement site runs in the OS sandbox with stub CLIs and a temp workdir |
 | R11 | manual: the table in "Review of the exceptions" has a row for every exception |
 | R12 | manual: weekly measure (plan step 1a) reports a fired trigger as a `brief note` |
-| R13 | manual: decision log in `docs/agent-control-one-path.md` §7 shows the pause and the ruling |
+| R13 | manual: the machine's exception log (format in `docs/agent-control-one-path.md` §7) shows the pause and the ruling |
 
 ## Exceptions
 
@@ -130,10 +130,11 @@ measured and judged on a date (user, 2026-11-23: "이 결정 역시 예전처럼
 | R8 subagent | times the user or desk had to stop a session because of its subagents; subagent work the desk missed when it judged or closed a session | 2 such cases in 7 days; or 1 mixed-model group (R9) |
 | R10 measurement | probe runs; writes outside the temp dir; network attempts; verdicts that differ on a re-run of the same input | 1 write outside the temp dir or 1 network attempt |
 
-Review date: 2026-11-30, together with the area A trial. Then every 4 weeks.
+Review date: 2026-11-30, together with the first area trial. Then every 4 weeks.
 At review: no trigger and no reversal → keep; a trigger fired → the user
 chooses between fixing the conditions and removing the exception.
-Each review adds one line to the decision log in `docs/agent-control-one-path.md` §7.
+Each review adds one line to the machine's exception log, kept in the lower layer
+(format in `docs/agent-control-one-path.md` §7).
 
 ## Examples
 
