@@ -198,7 +198,12 @@ function play(e){
 }
 function send(a,b,kind){if(a&&b) fly.push({a,b,kind,t0:performance.now(),dur:1500,trail:[]})}
 function puff(x,y){puffs.push({x,y,t0:performance.now()})}
-function pop(a,icon){floats.push({a,icon,t0:performance.now()})}
+function pop(a,icon){floats=floats.filter(f=>f.a!==a);floats.push({a,icon,t0:performance.now()})}  // one icon per worker: the newest replaces the last
+function floatAt(a){ // beside the avatar, inside its own cell: never up into the name tags, room headers or the fixed panels
+  if(a.id==="user") return [a.x+44,a.y+4];
+  if(a===at(deskId)) return [a.x+8,a.y-12];
+  if(a.kind==="h"&&a.host) return [a.x+20,a.y+6];
+  return [a.x-36,a.y-12]}
 function logLine(e,isNew){
   const L=document.getElementById("log"), div=document.createElement("div");
   const x=e.text||e.note||"";
@@ -323,7 +328,7 @@ function draw(now){
     if(k>=1){puff(bx,by+10);pop(o.b,ICON[o.kind]);return false}return true});
   puffs=puffs.filter(p=>{const k=(now-p.t0)/500;g.globalAlpha=1-k;g.strokeStyle=INK;g.lineWidth=2.5;
     g.beginPath();g.arc(p.x,p.y,10+k*26,0,6.29);g.stroke();g.globalAlpha=1;return k<1});
-  floats=floats.filter(f=>{const k=(now-f.t0)/1500;g.globalAlpha=Math.max(0,1-k);text(f.icon,f.a.x+26,f.a.y-62-k*34,20);g.globalAlpha=1;return k<1});
+  floats=floats.filter(f=>{const k=(now-f.t0)/1500,[fx,fy]=floatAt(f.a);g.globalAlpha=Math.max(0,1-k);text(f.icon,fx,fy-k*10,20);g.globalAlpha=1;return k<1});
   document.getElementById("clock").textContent=kHMS(Date.now());
   requestAnimationFrame(draw);
 }
