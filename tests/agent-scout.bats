@@ -79,7 +79,7 @@ EOF
 #!/usr/bin/env bash
 cat >"$CALLS.$SCOUT_NAME.$SCOUT_ROUND"
 echo "$SCOUT_NAME $SCOUT_ROUND" >>"$CALLS"
-cand() { printf '{"kind":"%s","role":"%s","title":"%s","why":"w","evidence":["e1"],"form":"agent","strength":%s}' "$1" "$2" "$3" "$4"; }
+cand() { printf '{"kind":"%s","role":"%s","title":"%s","why":"w","evidence":["e1"],"form":"%s","strength":%s}' "$1" "$2" "$3" "${5:-agent}" "$4"; }
 case "$SCOUT_NAME/$SCOUT_ROUND" in
   volume/propose)   echo "{\"candidates\":[$(cand survey doc-scope-checker 'Checks survey scope' 2),$(cand chart-review chart-pr-reviewer 'Reviews chart PRs' 1)]}" ;;
   friction/propose) echo "{\"candidates\":[$(cand survey scope-checker 'Scope check' 3),$(cand db-upgrade widgetdb-plan-reviewer 'Reviews widgetdb plans' 3)]}" ;;
@@ -790,4 +790,85 @@ EOF
   echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["overruled"]==1 and d["reversed"]>=1, d'
   run "$AS" measure handoff
   [[ "$output" == *"거절했는데 사용자가 들인 역할 1"* && "$output" == *"evaluate --replacing handoff"* ]]
+}
+
+forms_config() {  # the config names a builder for tool candidates
+  printf '\n## Forms\n- tool: /make-lint   # builds lint/check candidates\n- skill:\n' >>"$AGENT_SCOUT_CONFIG"
+}
+
+@test "forms: each candidate leaves the meeting with one form — the majority, a tie goes to the lighter form" {
+  forms_config
+  # survey: volume says tool, friction says agent (tie → tool); db-upgrade: friction alone says agent
+  sed -i.bak "s/cand survey doc-scope-checker 'Checks survey scope' 2)/cand survey doc-scope-checker 'Checks survey scope' 2 tool)/" "$AGENT_SCOUT_CMD"
+  run "$AS" quorum --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+c={g["kind"]:g for g in d["candidates"]}
+assert c["survey"]["form"]=="tool" and c["survey"]["forms"]==["agent","tool"], c["survey"]
+assert c["db-upgrade"]["form"]=="agent"
+assert c["survey"]["result"]=="pass"          # the form does not touch the quorum
+'
+  md="$AGENT_SCOUT_HR/quorum-2037-11-23.md"
+  grep -q "| 형태 | 넘김 |" "$md"
+  grep -q "| scope-checker | tool | /make-lint |" "$md"
+  grep -q "| widgetdb-plan-reviewer | agent | agent-scout new |" "$md"
+  run "$AS" candidates
+  [[ "$output" == *"form tool → /make-lint (proposed agent/tool)"* ]]
+}
+
+@test "forms: a tool candidate goes to its builder with handoff; new refuses it unless the user wants an agent" {
+  forms_config
+  sed -i.bak "s/cand survey doc-scope-checker 'Checks survey scope' 2)/cand survey doc-scope-checker 'Checks survey scope' 2 tool)/; s/cand survey scope-checker 'Scope check' 3)/cand survey scope-checker 'Scope check' 3 tool)/" "$AGENT_SCOUT_CMD"
+  "$AS" quorum >/dev/null
+  run "$AS" new scope-checker --from survey --area A --layer L2 --home "$T/l2"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"as a \`tool\`, not an agent"*"agent-scout handoff 1"* ]]
+  [ ! -e "$AGENT_SCOUT_HR/agents/scope-checker.md" ]
+  run "$AS" handoff widgetdb-plan-reviewer            # an agent candidate is not handed off
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"agent-scout new widgetdb-plan-reviewer"* ]]
+  run "$AS" handoff survey --target /home/u/survey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"next: a session runs \`/make-lint $AGENT_SCOUT_HR/handoff/scope-checker.md\`"* ]]
+  j="$AGENT_SCOUT_HR/handoff/scope-checker.md"
+  grep -q "^# 넘김: scope-checker → /make-lint" "$j"
+  grep -q "^| candidate | $AGENT_SCOUT_HR/quorum-2037-11-23.json #1 — " "$j"
+  grep -q "^| target | /home/u/survey |" "$j"
+  grep -q "^| home | the builder default |" "$j"
+  grep -q "^- e1" "$j"
+  grep -q "^- 11-23 | scope-checker | handoff | tool → /make-lint | ref:quorum-2037-11-23 #1" "$AGENT_SCOUT_ROSTER"
+  # the user still wants an agent: the draft is made and the form change is on the record
+  run "$AS" new scope-checker --from survey --area A --layer L2 --home "$T/l2" --form agent
+  [ "$status" -eq 0 ]
+  grep -q "| scope-checker | reform | tool → agent | .* | by:user | ref:quorum-2037-11-23 #1" "$AGENT_SCOUT_ROSTER"
+}
+
+@test "forms: with no builder for the form, handoff still writes the job and says so" {
+  sed -i.bak "s/cand survey doc-scope-checker 'Checks survey scope' 2)/cand survey doc-scope-checker 'Checks survey scope' 2 skill)/; s/cand survey scope-checker 'Scope check' 3)/cand survey scope-checker 'Scope check' 3 skill)/" "$AGENT_SCOUT_CMD"
+  "$AS" quorum >/dev/null
+  run "$AS" handoff survey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"names no builder for \`skill\`"* ]]
+  grep -q "| scope-checker | handoff | skill → none |" "$AGENT_SCOUT_ROSTER"
+}
+
+@test "reform: a draft that became a skill is marked on its card and the roster; install and the board skip it" {
+  "$AS" new tool-maker --by-user --title "Builds tools" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
+  d="$AGENT_SCOUT_HR/agents/tool-maker.md"; fill "$d"
+  run "$AS" reform tool-maker --to skill
+  [ "$status" -eq 2 ]                                     # the why is required
+  run "$AS" reform tool-maker --to skill --why "the user chose a skill" --ref "l2 abc123"
+  [ "$status" -eq 0 ]
+  grep -q "^| form | skill |" "$d"
+  grep -q "^- 11-23 | tool-maker | reform | agent → skill | the user chose a skill | by:user | ref:l2 abc123" "$AGENT_SCOUT_ROSTER"
+  run "$AS" reform tool-maker --to skill --why again
+  [ "$status" -eq 2 ]
+  run "$AS" install tool-maker --user-approved
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"is a \`skill\` now"* ]]
+  [ ! -e "$AGENT_SCOUT_AGENTS/tool-maker.md" ]
+  run "$AS" board
+  [[ "$output" != *"tool-maker"* ]]
 }

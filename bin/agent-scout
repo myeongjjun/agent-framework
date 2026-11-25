@@ -30,6 +30,14 @@ Who sits on the committee, the quorum, the judge, the review rule and the schedu
                                                    a draft the user asked for, not mined: install needs an approving
                                                    `evaluate` (or --user-approved)
                                                    write a draft definition to ~/.local/share/cmux/hr/agents/<role>.md
+  agent-scout handoff <n|kind> [--run FILE] [--target P] [--home D] [--user-approved]
+                                                   a candidate whose form is not `agent` (tool, skill, ...) goes to the
+                                                   builder its form names in the config `## Forms` (e.g. a tool skill):
+                                                   writes the job to ~/.local/share/cmux/hr/handoff/<role>.md and logs it
+  agent-scout reform <role> --to agent|skill|tool|lead|loop --why W [--ref R]
+                                                   a draft became another form (the user chose a skill, not an agent):
+                                                   rewrites the card's `form` and logs a `reform` roster line; install
+                                                   takes agent drafts only
   agent-scout check <role|path>                    is the draft complete (role card filled, no TODO)?
   agent-scout report <role|path>                   the report the user reads before an agent goes in: role,
                                                    metrics, keep/remove rule, evidence (with the committee's verdict)
@@ -94,6 +102,7 @@ AREAS = E("AGENT_SCOUT_AREAS") or os.path.join(HOME, ".config/cmux/orch-areas.md
 LOCAL = E("AGENT_SCOUT_LOCAL") or os.path.join(HOME, ".config/cmux/orch-local.md")
 CARD_FIELDS = ("name", "form", "layer", "home", "area", "ask_first", "triggers", "not_mine", "tools", "model", "done_when",
                "metrics", "evidence", "contract")
+FORMS = ("tool", "skill", "loop", "lead", "agent")  # the /correct order: the lightest form that does the job wins
 CORRECTION = re.compile(r"^(아니|아닌|왜|다시|그게 아니|그거 말고|말고|틀렸|잘못|이상하|하지 ?마|그만|멈춰|no\b|nope|wrong|not that|stop|why\b)", re.I)
 NOISE = ("<command-", "<local-command", "<system-reminder", "Caveat:", "[Request interrupted", "<task-notification",
          "# AGENTS.md instructions", "<environment_context", "<user_instructions", "<INSTRUCTIONS>", "<turn_aborted")
@@ -171,6 +180,7 @@ def load_config():
     rule["review"] = settings(sec.get("review", []), {"min_runs": 2, "pass_rate_min": 0.2, "judge_min": 0.5,
                                                       "reversed_max": 2, "on_fail": "bench"})
     rule["evaluate"] = settings(sec.get("evaluate", []), {"approve": 4, "reject": 2, "ground_min": 1})
+    rule["forms"] = {k: v for k, v in settings(sec.get("forms", []), {}).items() if k in FORMS and v}  # form → builder
     kinds = []
     for l in sec.get("kinds", []):
         m = re.match(r"^\s*-\s*([\w:.-]+)\s*:\s*`(.+)`\s*$", l)
@@ -756,12 +766,39 @@ def apply_quorum(proposals, scouts, rule, data, vote_fn):
         g["title"] = next(p["title"] for p in g["proposals"] if p["role"] == g["role"])
         g["strength"] = sum(int(p.get("strength") or 1) for p in g["proposals"])
         g["forms"] = sorted({p.get("form", "agent") for p in g["proposals"]})
+        g["form"] = form_vote(g["proposals"])
         g["volume"] = kinds.get(g["kind"], {}).get("corrections", 0)
     order = {"pass": 0, "watch": 1, "drop": 2}
     ranked = sorted(groups.values(), key=lambda g: (order[g["result"]], -g["support"], -g["strength"], -g["volume"], g["idea"]))
     for i, g in enumerate(ranked, 1):
         g["n"] = i
     return ranked, votes_log
+
+
+def form_vote(proposals):
+    """the form a candidate leaves the meeting with: the form most of its proposals named; a tie goes to the
+    lighter form in the /correct order (FORMS). Votes do not name a form, so only proposals count."""
+    n = {}
+    for p in proposals:
+        f = p.get("form") if p.get("form") in FORMS else "agent"
+        n[f] = n.get(f, 0) + 1
+    return min(n, key=lambda f: (-n[f], FORMS.index(f))) if n else "agent"
+
+
+def form_of(g):
+    """a candidate's form; a run saved before forms were decided has only `forms` (one of them: that one)."""
+    return g.get("form") or (g["forms"][0] if len(g.get("forms") or []) == 1 else "agent")
+
+
+def route(run, g):
+    """where the candidate goes next: `agent-scout new` for an agent, else the builder of its form (config `## Forms`)."""
+    f = form_of(g)
+    if f == "agent":
+        return "agent-scout new"
+    forms = (run.get("rule") or {}).get("forms")
+    if forms is None:  # a run saved before `## Forms` existed: today's config names the builder
+        forms = load_config()[1]["forms"]
+    return forms.get(f) or f"({f}: 빌더 없음)"
 
 
 def roster_lines():
@@ -930,9 +967,12 @@ def write_md(run, path):
     if j.get("error"):
         out.append(f"- 오류: {j['error']}")
     out += [f"- {g['id']} [{g['member']}] `{g['kind']}` 근거 {g['evidence']} · 적합 {g['fit']} — {g['why']}" for g in j.get("grades") or []]
-    out += ["", "## 쿼럼 결과", "", "| # | 결과 | kind | 역할 | 지지 | 제안 | 표결 찬성 | 표결 반대 |", "|---|---|---|---|---|---|---|---|"]
+    out += ["", "## 쿼럼 결과", "", "형태: 제안의 다수 형태, 같으면 가벼운 형태(tool, skill, loop, lead, agent 순). "
+            "agent 가 아닌 후보는 `agent-scout handoff <#>` 로 넘김 칸의 빌더에 넘긴다.", "",
+            "| # | 결과 | kind | 역할 | 형태 | 넘김 | 지지 | 제안 | 표결 찬성 | 표결 반대 |", "|---|---|---|---|---|---|---|---|---|---|"]
     for g in run["candidates"]:
-        out.append(f"| {g['n']} | {g['result']} | {g['kind']} | {g['role']} | {g['support']} | {', '.join(g['backers'])} | "
+        out.append(f"| {g['n']} | {g['result']} | {g['kind']} | {g['role']} | {form_of(g)} | {route(run, g)} | {g['support']} | "
+                   f"{', '.join(g['backers'])} | "
                    f"{', '.join(v['scout'] for v in g['voted']) or '-'} | {', '.join(v['scout'] for v in g['against']) or '-'} |")
     open(path, "w").write("\n".join(out) + "\n")
 
@@ -952,7 +992,8 @@ def show_run(run):
         votes = "".join(f" +{v['scout']}" for v in g["voted"]) + "".join(f" -{v['scout']}" for v in g["against"])
         jf = "" if g.get("judge_fit") is None else f" judge-fit {g['judge_fit']}"
         print(f"{g['n']:>2}. [{g['result']:<5}] {g['role']:<28} kind={g['kind']:<26} support {g['support']}{jf} "
-              f"({', '.join(g['backers'])}{votes}) form {'/'.join(g['forms'])}")
+              f"({', '.join(g['backers'])}{votes}) form {form_of(g)} → {route(run, g)}"
+              + (f" (proposed {'/'.join(g['forms'])})" if len(g.get("forms") or []) > 1 else ""))
         print(f"      {g['title']}")
 
 
@@ -1003,6 +1044,10 @@ def cmd_new(args):
     path = draft_path(role)
     if g["result"] not in ("pass",) and "--user-approved" not in args:
         die(f"candidate {g['role']} is `{g['result']}`, not passed; the user must lift it (--user-approved)", 3)
+    form = "agent" if by_user else form_of(g)
+    if form != "agent" and opt(args, "--form") != "agent":
+        die(f"candidate {g['role']} left the meeting as a `{form}`, not an agent: hand it to its builder with "
+            f"`agent-scout handoff {g['n']}`, or pass --form agent when the user wants an agent", 3)
     if os.path.exists(path) and "--force" not in args:
         die(f"{path} exists (use --force to overwrite)")
     # what the role is about, not the quotes it cites (a scope checker may quote sessions from an ask-first area)
@@ -1064,9 +1109,79 @@ TODO: the system prompt — written from the evidence above, operational, short.
     if g["result"] != "pass":
         roster_add("Log", f"- {mmdd(today())} | committee | lifted | kind {g['kind']} was `{g['result']}` | by:user | "
                    f"role {role} | ref:quorum-{run['date']}")
+    if form != "agent":
+        roster_add("Log", f"- {mmdd(today())} | {role} | reform | {form} → agent | the committee said {form}; the user "
+                   f"wants an agent | by:user | ref:quorum-{run['date']} #{g['n']}")
     print(path)
     if hit:
         print(f"note: the card touches the ask-first area '{hit}' — draft only; install needs the user's OK (--user-approved).")
+    return 0
+
+
+def cmd_handoff(args):
+    """a candidate of another form than agent goes to its builder (config `## Forms`). The job file carries the four
+    things a builder asks for: candidate, evidence, target, home."""
+    if not args or args[0].startswith("-"):
+        die("usage: agent-scout handoff <n|kind> [--run FILE] [--target P] [--home D] [--user-approved]", 2)
+    run_file = os.path.expanduser(opt(args, "--run")) if opt(args, "--run") else None
+    run = json.load(open(run_file)) if run_file else latest_run()
+    g = find_candidate(run, args[0])
+    form = form_of(g)
+    if form == "agent":
+        die(f"candidate {g['role']} is an agent: draft it with `agent-scout new {g['role']} --from {g['n']}`", 3)
+    if g["result"] != "pass" and "--user-approved" not in args:
+        die(f"candidate {g['role']} is `{g['result']}`, not passed; the user must lift it (--user-approved)", 3)
+    _, rule, _ = load_config()
+    builder = rule["forms"].get(form)
+    ref = f"quorum-{run['date']} #{g['n']}"
+    record = run_file or os.path.join(HR, f"quorum-{run['date']}.json")
+    evidence = [f"{p['scout']}: {p.get('why', '')}" for p in g["proposals"]] + \
+               [ev for p in g["proposals"] for ev in (p.get("evidence") or [])]
+    hit = ask_first_hit(" ".join([g["role"], g["kind"], g["title"]]))
+    body = "\n".join([
+        f"# 넘김: {g['role']} → {builder or '(빌더 없음)'}", "",
+        f"발굴 위원회가 이 후보의 형태를 `{form}` 로 판정했다. 에이전트가 아니므로 `agent-scout new` 대신 이 일감으로 만든다.", "",
+        "| field | value |", "|---|---|",
+        f"| candidate | {record} #{g['n']} — {g['title']} (kind `{g['kind']}`, {g['result']}, support {g['support']}, "
+        f"backers {','.join(g['backers'] + [v['scout'] for v in g['voted']])}) |",
+        f"| form | {form} (proposed {'/'.join(g.get('forms') or [form])}) |",
+        f"| target | {opt(args, '--target') or 'TODO: the path the tool checks (ask the user)'} |",
+        f"| home | {opt(args, '--home') or 'the builder default'} |",
+        f"| ask_first | {('yes (' + hit + ') — the builder asks the user before it starts') if hit else 'no'} |", "",
+        "## Evidence", *[f"- {e}" for e in evidence], ""])
+    out = os.path.join(HR, "handoff", f"{g['role']}.md")
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    open(out, "w").write(body)
+    if g["result"] != "pass":
+        roster_add("Log", f"- {mmdd(today())} | committee | lifted | kind {g['kind']} was `{g['result']}` | by:user | "
+                   f"role {g['role']} | ref:quorum-{run['date']}")
+    roster_add("Log", f"- {mmdd(today())} | {g['role']} | handoff | {form} → {builder or 'none'} | ref:{ref}")
+    print(out)
+    if builder:
+        print(f"next: a session runs `{builder} {out}` (the desk places it)")
+    else:
+        print(f"note: the config `## Forms` names no builder for `{form}`; build it by hand from {out}")
+    return 0
+
+
+def cmd_reform(args):
+    """a draft became another form: the card's `form` cell changes and a roster `reform` line records who and why."""
+    to = opt(args, "--to")
+    if not args or args[0].startswith("-") or to not in FORMS or not opt(args, "--why"):
+        die(f"usage: agent-scout reform <role> --to {'|'.join(FORMS)} --why W [--ref R]", 2)
+    path = draft_path(args[0])
+    text, _, card, _ = read_card(path)
+    old = card.get("form") or "agent"
+    if old == to:
+        die(f"{path} is already a `{to}`", 2)
+    text, n = re.subn(r"^\| form \| [^|\n]*\|", f"| form | {to} |", text, count=1, flags=re.M)
+    if not n:
+        die(f"{path} has no `form` row in its role card", 1)
+    open(path, "w").write(text)
+    name = os.path.basename(path)[:-3]
+    roster_add("Log", f"- {mmdd(today())} | {name} | reform | {old} → {to} | {opt(args, '--why').replace('|', '/')} | "
+               f"by:user | ref:{opt(args, '--ref') or '-'}")
+    print(f"{path}: form {old} → {to}")
     return 0
 
 
@@ -1212,6 +1327,10 @@ def cmd_install(args):
         print(f"{path}: not ready — run `agent-scout check {args[0]}`", file=sys.stderr)
         return 3
     name = os.path.basename(path)[:-3]
+    if card.get("form", "agent") != "agent":
+        print(f"refused: {name} is a `{card['form']}` now (roster `reform` line), not an agent; install takes agents only. "
+              f"Build it as a {card['form']}.", file=sys.stderr)
+        return 3
     ok_user = "--user-approved" in args
     ev, er = latest_eval(name)
     by_user = card.get("evidence", "").startswith("made by:user")
@@ -2433,6 +2552,8 @@ def board_text(now=None):
         role = os.path.basename(p)[:-3]
         if role in installed or os.path.exists(os.path.join(AGENTS, f"{role}.md")):
             continue
+        if read_card(p)[2].get("form", "agent") != "agent":  # reformed (a skill or tool now): not an install decision
+            continue
         r = seen.get(role, (None, None))[1]
         what = ("승인됨 — 보고서 읽고 OK 하면 설치 (install --user-approved)" if r and r["result"] == "approve" else
                 f"{RESULT_KO.get(r['result'], r['result'])} 판정 — 고친 뒤 다시 평가하거나 사용자가 뒤집기" if r else
@@ -2529,6 +2650,10 @@ def main(argv):
         return 0
     if cmd == "new":
         return cmd_new(args)
+    if cmd == "handoff":
+        return cmd_handoff(args)
+    if cmd == "reform":
+        return cmd_reform(args)
     if cmd == "check":
         return cmd_check(args)
     if cmd == "install":

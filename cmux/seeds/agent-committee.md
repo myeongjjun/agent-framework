@@ -55,6 +55,14 @@ shows role, metrics, keep/remove rule and evidence, and `--user-approved` follow
 - reject: 2      # counted `reject` reviews for reject (checked first); anything else is revise
 - ground_min: 1  # judge's grounding grade (0-2) a review needs to count
 
+## Forms
+Every candidate leaves a meeting with one form: the form most of its proposals named. A tie goes to the
+lighter form in the `/correct` order: tool, skill, loop, lead, agent. The form does not change the quorum.
+`agent-scout new` drafts agents only. `agent-scout handoff <n>` sends any other form to the builder named
+here and logs it. A draft that became another form is marked with `agent-scout reform`.
+- tool:          # the skill that builds a tool candidate (lint, check, small script), set in the local copy
+- skill:         # the skill that writes a skill candidate, set in the local copy
+
 ## Judge
 - judge: claude:fable   # runner:model outside the committee (a member's runner:model is refused); grades blind
 The judge is under contract too (`agent-scout measure judge`): its only record is the holds the user

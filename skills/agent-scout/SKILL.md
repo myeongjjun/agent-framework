@@ -65,9 +65,17 @@ If the user already named a candidate, skip the question.
 
 ### 3. Choose the form
 
-Follow the `/correct` order: a script, lint or test first. When the scouts say `tool` or
-`skill`, say so and stop unless the user still wants an agent. An agent is for judgment at a
-known moment with narrow tools.
+The meeting already decided each candidate's form (the `형태` column): the majority of its
+proposals, a tie to the lighter form in the `/correct` order (tool, skill, loop, lead, agent).
+An agent is for judgment at a known moment with narrow tools.
+
+- For a candidate whose form is not `agent`, run `agent-scout handoff <n>` (add `--target` when known).
+  It writes the job file and the roster line. A session then runs the builder from the config `## Forms`
+  (for a tool, the tool-building skill) on that job file.
+- `agent-scout new` refuses such a candidate (exit 3).
+- When the user still wants an agent, pass `--form agent`; the roster records the change.
+- When a draft becomes another form later, run `agent-scout reform <role> --to <form> --why '<words>' --ref <R>`.
+- You MUST NOT change a candidate's form by hand in the run record.
 
 ### 4. Draft the definition
 
