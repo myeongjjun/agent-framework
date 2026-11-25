@@ -23,7 +23,16 @@
 # Subcommands:
 #   sib spawn <slug> [--codex] [--model <m>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
+#             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
 #             [--no-report] [--root] [-- <prompt...>]
+#     --agent <name>      claude only: run with that agent definition
+#                         (`claude --agent <name>`, e.g. the desk: orch).
+#                         Codex has no agent definitions: put the role in the brief.
+#     --plugin-dir <dir>  claude only: load that plugin dir (the desk's /go /ping ...).
+#     --name <title>      with --new-workspace: the workspace title (default
+#                         `sib-<slug>`; the desk uses its "☀ Desk" title).
+#     --new-workspace needs no caller pane, so a non-pane caller (the morning
+#     brief automation) starts its agent through sib too.
 #     --root  marks a new-root task (design or direction talk, a first look at a
 #             new idea): the brief's first line becomes `Kind: root`, and the
 #             completion contract asks for a shelf card (`brief shelve`).
@@ -201,15 +210,18 @@ case "${cmd}" in
 spawn)
   slug="${1:?sib spawn <slug> ...}"; shift
   [[ "${slug}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "slug must be lowercase-kebab (and not start with '-'): ${slug}"
-  need_cmux
   # Default: normal permission gates (interactive sibling you supervise in the pane).
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; root=0
+  agent_def=""; plugin_dir=""; ws_name=""
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
+    --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
+    --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
+    --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
     --yolo)             yolo=1 ;;
     --base)             shift; base="${1:?--base needs branch}" ;;
     --worktree)         do_worktree=1 ;;
@@ -223,6 +235,15 @@ spawn)
     *)                  die "unknown spawn arg: $1" ;;
   esac; shift || true; done
   [[ -n "${target_ws}" ]] && (( new_ws )) && die "--workspace and --new-workspace are mutually exclusive"
+  [[ -n "${ws_name}" ]] && (( ! new_ws )) && die "--name titles a new workspace; use it with --new-workspace"
+  # Every placement but --new-workspace splits a pane of the caller's
+  # workspace (or adopts one), so it needs the caller to be a cmux pane.
+  (( new_ws )) || need_cmux
+  if [[ "${agent}" == "codex" ]]; then
+    [[ -n "${agent_def}" ]] && die "--agent is claude-only: codex has no agent definitions (put the role in the brief)"
+    [[ -n "${plugin_dir}" ]] && die "--plugin-dir is claude-only"
+  fi
+  [[ -z "${agent_def}" || "${agent_def}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--agent must be a plain agent name: ${agent_def}"
   if [[ "${agent}" == "codex" ]]; then
     # --approve-for-me (approvals_reviewer=auto_review): Codex's sandbox blocks
     # network, so every kubectl/gh/database read escalates; without this each
@@ -241,6 +262,11 @@ spawn)
   if [[ -n "${model}" ]]; then
     [[ "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
     if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -m ${model}"; else agent_cmd+=" --model ${model}"; fi
+  fi
+  [[ -n "${agent_def}" ]] && agent_cmd+=" --agent ${agent_def}"
+  if [[ -n "${plugin_dir}" ]]; then
+    [[ -d "${plugin_dir}" ]] || die "--plugin-dir does not exist: ${plugin_dir}"
+    agent_cmd+=" --plugin-dir $(printf %q "${plugin_dir}")"
   fi
 
   if [[ -f "${STATE_DIR}/state/${slug}.env" ]]; then
@@ -353,7 +379,7 @@ ${prompt}"
   if (( new_ws )); then
     # cmux new-workspace --cwd boots a shell in start_dir; we then grab its
     # surface so the agent launch + later `sib send`/`kill` can target it.
-    wsout="$(cmux new-workspace --name "sib-${slug}" --cwd "${start_dir}" --focus false 2>&1)" \
+    wsout="$(cmux new-workspace --name "${ws_name:-sib-${slug}}" --cwd "${start_dir}" --focus false 2>&1)" \
       || { echo "${wsout}" >&2; die "failed to create workspace"; }
     ws="$(first_ref workspace <<<"${wsout}")"
     [[ -n "${ws}" ]] || { echo "${wsout}" >&2; die "failed to create workspace"; }

@@ -36,7 +36,8 @@
 |---|---|---|---|
 | `sib spawn` (claude · `--codex`) | `bin/sib` | **맞음** | 기준 경로 |
 | `sib` 위의 배치 규칙 | `skills/dispatch`, `skills/collab` | **맞음** | 같은 명령으로 두 모델이 뜬다 |
-| `sib` 를 거치지 않고 pane 을 여는 기동 | `cmux/morning-brief.sh` 의 데스크 기동 | **어긋남(경미)** | 보이지만 `sib` 의 다섯 단계를 거치지 않는다 |
+| 데스크 기동 | `cmux/morning-brief.sh` → `sib spawn --agent orch --new-workspace` | **맞음** | 4단계에서 옮김. 아침 정리가 지난 데스크를 "☀" 제목으로 닫는 것은 `brief done` 과 같은 cmux 닫기다(5절 5단계에서 본다) |
+| 위원회 위원 기동 | `bin/agent-scout` `run_pane()` → `sib spawn [--codex]` | **맞음** | Claude·Codex 위원이 같은 명령으로 뜬다(4단계) |
 | 일 보내기의 여러 이름 | `sib send` · `brief send` · `/pane-msg` | **맞음** | 셋 다 `pane-deliver.sh` 하나를 부른다(5절 3단계) |
 | 쓰임마다 다른 "끝났다" 신호 | `/collab` 워커 폴링, `agent-scout` 의 답 파일 폴링 | **어긋남(경미)** | 결과 파일은 괜찮지만 완료 신호가 갈린다 |
 | 헤드리스 Codex | `codex exec` | **어긋남** | ADR-008. 가드가 막는다 |
@@ -107,6 +108,14 @@
 4. **위원회를 한 길로** — `agent-scout` 의 claude 위원도 `run_pane()` 으로(`sib spawn` + 결과 파일).
    `sib spawn` 에 `--agent <name>` 을 더해 에이전트 정의를 pane 에서 쓰게 하고, 안내 문구도 그것으로 바꾼다.
    같은 `--agent` 로 **데스크 기동**도 `sib spawn --agent orch` 로 옮긴다.
+   **완료**: 위원은 Claude·Codex 모두 `run_pane()` 의 `sib spawn [--codex] [--model]` 하나로 뜬다(처음부터 그랬다).
+   `sib spawn` 에 `--agent <name>`·`--plugin-dir <dir>`(Claude 전용, Codex 에 주면 pane 을 열기 전에 거절)과
+   `--name <title>`(새 워크스페이스 제목)을 더했고, `--new-workspace` 는 pane 밖 호출자에게도 열었다(분할은 여전히 pane 안에서만).
+   데스크는 `morning-brief.sh` 가 `sib spawn desk-<MM-DD-HHMMSS> --agent orch --plugin-dir … --new-workspace --name "☀ Desk MM-DD" --no-report -- <아침 글>`
+   로 띄운다. sib 가 입력창을 기다리므로 뒤에서 돌려 자동화의 30초 제한과 데스크가 뜨는 시점을 그대로 둔다.
+   **위원에게는 `--agent` 를 쓰지 않는다**: 위원 정의의 도구가 `Read, Grep, Glob` 라 `--agent` 로 띄우면 답 파일을 못 쓰고,
+   Codex 에는 에이전트 정의가 없어 Claude 위원만 `--agent` 를 쓰면 같은 묶음이 다르게 뜬다(R3·R9). 그래서 두 모델 모두
+   정의 본문을 과제 파일에 넣는 지금 방식을 유지한다. 예외가 아니라 같은 길로 보내는 *내용*의 차이다.
 5. **보고 한 갈래로** — 결과는 파일로 두되 "끝남" 신호는 모두 `brief report`(또는 그 한 함수)로.
    `/collab` 워커와 위원회 pane 도 같은 완료 계약을 받는다.
 6. **파일을 고치는 예약 작업** — 권고: *도구 없는 호출*로 바꿔 diff 를 데이터로 받고, 스크립트가

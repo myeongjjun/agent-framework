@@ -864,3 +864,46 @@ layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":10
   [ "$status" -eq 0 ]
   grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
 }
+
+# --- one control path: agent definitions and non-pane callers (one-path step 4) ---
+
+@test "--agent runs claude with that agent definition" {
+  run "$SIB" spawn agent-def --agent orch --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude --agent orch" "$CMUX_STUB_LOG"
+}
+
+@test "--agent is refused for codex (no agent definitions) before any pane opens" {
+  run "$SIB" spawn agent-codex --codex --agent orch --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"claude-only"* ]]
+  ! grep -q "new-pane\|new-split\|new-workspace" "$CMUX_STUB_LOG"
+}
+
+@test "--plugin-dir loads that dir; a missing dir is refused" {
+  mkdir -p "$BATS_TEST_TMPDIR/my mod"
+  run "$SIB" spawn plug --agent orch --plugin-dir "$BATS_TEST_TMPDIR/my mod" --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qF "exec claude --agent orch --plugin-dir $BATS_TEST_TMPDIR/my\\ mod" "$CMUX_STUB_LOG"
+  run "$SIB" spawn plug-missing --plugin-dir "$BATS_TEST_TMPDIR/nope" --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+}
+
+@test "--name titles a new workspace and needs --new-workspace" {
+  CMUX_STUB_WS="workspace:42" run "$SIB" spawn named --name "☀ Desk 11-25" --new-workspace --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace --name ☀ Desk 11-25 --cwd $WORKDIR" "$CMUX_STUB_LOG"
+  run "$SIB" spawn named-split --name x --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--new-workspace"* ]]
+}
+
+@test "--new-workspace works from a non-pane caller; a split still needs a pane" {
+  unset CMUX_WORKSPACE_ID
+  CMUX_STUB_WS="workspace:42" run "$SIB" spawn no-pane --new-workspace --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qx "workspace=workspace:42" "$STATE/no-pane.env"
+  run "$SIB" spawn no-pane-split --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"CMUX_WORKSPACE_ID unset"* ]]
+}

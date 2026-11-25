@@ -1,0 +1,65 @@
+#!/usr/bin/env bats
+# The desk starts through the one control path (docs/agent-control-one-path.md
+# §5 step 4): morning-brief.sh calls `sib spawn --agent orch`, never cmux
+# new-workspace --command. sib, cmux and brief are stubs; HOME is a temp dir.
+
+setup() {
+  REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.config/cmux/brief-mod" "$HOME/.local/bin" "$BATS_TEST_TMPDIR/bin"
+  printf 'desk brief\nsecond line\n' >"$HOME/.config/cmux/morning-brief.md"
+  export LOG="$BATS_TEST_TMPDIR/calls"
+  : >"$LOG"
+  # sib stub: records argv one per line; the prompt is the last arg
+  cat >"$HOME/.local/bin/sib" <<STUB
+#!/bin/bash
+{ echo "sib-env ws=\${CMUX_WORKSPACE_ID:-} surface=\${CMUX_SURFACE_ID:-}"; printf 'sib-arg %s\n' "\$@"; } >>"$LOG"
+STUB
+  printf '#!/bin/bash\necho "brief $*" >>"%s"; echo "[]"\n' "$LOG" >"$HOME/.local/bin/brief"
+  # cmux stub: no desk is open; every other call is only logged
+  cat >"$BATS_TEST_TMPDIR/bin/cmux" <<STUB
+#!/bin/bash
+echo "cmux \$*" >>"$LOG"
+[ "\$1" = rpc ] && echo '{"workspaces":[]}'
+exit 0
+STUB
+  chmod +x "$HOME/.local/bin/sib" "$HOME/.local/bin/brief" "$BATS_TEST_TMPDIR/bin/cmux"
+  # morning-brief.sh sets its own PATH: put the stub dir where that PATH looks first
+  sed "s#^PATH=.*#PATH=$BATS_TEST_TMPDIR/bin:/usr/bin:/bin#" "$REPO_ROOT/cmux/morning-brief.sh" >"$BATS_TEST_TMPDIR/mb.sh"
+  export MORNING_BRIEF_WAIT=1 MORNING_BRIEF_CWD="$BATS_TEST_TMPDIR/desk"
+}
+
+@test "the desk starts through sib spawn --agent orch, not cmux new-workspace" {
+  CMUX_WORKSPACE_ID=workspace:9 CMUX_SURFACE_ID=surface:9 run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  grep -qx "sib-arg spawn" "$LOG"
+  grep -qx "sib-arg --agent" "$LOG" && grep -qx "sib-arg orch" "$LOG"
+  grep -qx "sib-arg --plugin-dir" "$LOG" && grep -qx "sib-arg $HOME/.config/cmux/brief-mod" "$LOG"
+  grep -qx "sib-arg --new-workspace" "$LOG"
+  grep -qx "sib-arg ☀ Desk $(date -v-5H +%m-%d)" "$LOG"
+  grep -qx "sib-arg $BATS_TEST_TMPDIR/desk" "$LOG"
+  grep -qx "sib-arg --no-report" "$LOG"
+  grep -qx "sib-arg desk brief" "$LOG"           # the prompt file goes in as the first message
+  grep -qE "^sib-arg desk-[0-9]{2}-[0-9]{2}-[0-9]{6}$" "$LOG"
+  grep -qx "sib-env ws= surface=" "$LOG"         # the desk is nobody's child pane
+  ! grep -q "cmux new-workspace" "$LOG"
+}
+
+@test "the desk starts once a day: a second run the same day starts nothing" {
+  run bash "$BATS_TEST_TMPDIR/mb.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx 'sib-arg spawn' "$LOG")" -eq 1 ]
+  run bash "$BATS_TEST_TMPDIR/mb.sh"
+  [ "$status" -eq 0 ]
+  [ "$(grep -cx 'sib-arg spawn' "$LOG")" -eq 1 ]
+}
+
+@test "a failed sib spawn is logged and does not stop the persona extensions" {
+  printf '#!/bin/bash\necho boom >&2; exit 4\n' >"$HOME/.local/bin/sib"
+  mkdir -p "$HOME/.config/cmux/morning-brief.d"
+  printf 'echo "ext ran $TODAY" >>"%s"\n' "$LOG" >"$HOME/.config/cmux/morning-brief.d/a.sh"
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  grep -q "ext ran" "$LOG"
+  grep -q "sib spawn desk-.* failed (exit 4)" "$HOME/.cache/cmux/morning-brief.log"
+}

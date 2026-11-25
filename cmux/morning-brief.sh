@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 하루 첫 cmux 진입(window.keyed) 때 데스크(오케스트레이터) 세션을 새로 띄운다.
-# 역할은 지시문이 아니라 에이전트 정의로 준다: `claude --agent orch` (orch-agent.md).
+# 역할은 지시문이 아니라 에이전트 정의로 준다: `sib spawn --agent orch` → `claude --agent orch` (orch-agent.md).
 # 데스크는 항상 하나만 둔다: 새로 띄우기 전에 이전 데스크를 닫는다. 데스크의 상태는 대화가 아니라
 # 데스크 문서에 있으므로 닫아도 잃는 것이 없다(대화는 `claude --resume` 로 되살릴 수 있다).
 # 닫지 않으려면 MORNING_BRIEF_KEEP_OLD=1.
@@ -52,8 +52,20 @@ if [ "${MORNING_BRIEF_KEEP_OLD:-}" != "1" ]; then
 fi
 
 # Sessions 패널은 "☀" 로 시작하는 워크스페이스를 데스크로 보고 맨 위에 고정한다.
-cmux new-workspace --name "☀ Desk ${today#*-}" --cwd "$BRIEF_CWD" \
-  --command "claude --agent orch --plugin-dir '$MOD' \"\$(cat '$PROMPT')\"" --focus false >/dev/null
+# 데스크도 다른 에이전트처럼 sib 로 띄운다(제약 architecture-one-agent-control-path, 설계 §5 4단계):
+# 띄우기·보기(sib list)·보내기·멈추기(sib kill)가 같은 길이다. --no-report: 데스크는 자기 정의를 따른다.
+# sib 는 에이전트 입력창이 뜰 때까지 기다렸다가 첫 글을 보내므로(최대 30초 남짓) 뒤에서 돌린다:
+# 자동화의 30초 제한에 걸리지 않고, 데스크가 뜨는 시점과 아래 확장 실행 시점도 전과 같다.
+# 자동화가 pane 안에서 돌더라도 데스크를 그 pane 의 자식으로 기록하지 않게 pane 변수를 지운다.
+SIB="${MORNING_BRIEF_SIB:-$HOME/.local/bin/sib}"
+LOG="$HOME/.cache/cmux/morning-brief.log"
+desk_slug="desk-${today#*-}-$(date +%H%M%S)"
+( unset CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_PANEL_ID CMUX_TAB_ID
+  echo "[$(date '+%F %T')] sib spawn $desk_slug"
+  "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "☀ Desk ${today#*-}" \
+    --workdir "$BRIEF_CWD" --no-report -- "$(cat "$PROMPT")" \
+    || echo "[morning-brief] sib spawn $desk_slug failed (exit $?)" ) >>"$LOG" 2>&1 </dev/null &
+[ -n "${MORNING_BRIEF_WAIT:-}" ] && wait   # 테스트: 띄우기가 끝날 때까지 기다린다
 
 # 페르소나(L2)가 덧붙이는 아침 작업: ~/.config/cmux/morning-brief.d/*.sh 를 이름순으로 실행한다.
 # L1 은 데스크만 띄운다. 각 스크립트는 TODAY 를 받고, 실패해도 다른 스크립트는 계속 돈다.
