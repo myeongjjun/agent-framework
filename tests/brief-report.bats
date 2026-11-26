@@ -171,3 +171,33 @@ EOF2
   run python3 "$BRIEF" desk
   [ "$output" = "FIRST" ]
 }
+
+started() {  # $1 session id, $2 ISO time of its first transcript line
+  mkdir -p "$HOME/.claude/projects/desk"
+  echo "{\"type\":\"user\",\"timestamp\":\"$2\"}" > "$HOME/.claude/projects/desk/$1.jsonl"
+}
+
+@test "desk: with two desks and no patrol owner yet, the desk that started first is the desk" {
+  two_desks  # SECOND has the more recent activity, so sessions() lists it first
+  started sid-1 2026-11-26T00:00:00Z
+  started sid-2 2026-11-26T00:00:02Z
+  run python3 "$BRIEF" desk
+  [ "$output" = "FIRST" ]
+  CMUX_PANEL_ID=SECOND run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"panel FIRST"* ]]
+  # the rule is start time, not activity or panel id: when SECOND started first, SECOND is the desk
+  started sid-1 2026-11-26T00:00:03Z
+  run python3 "$BRIEF" desk
+  [ "$output" = "SECOND" ]
+}
+
+@test "note: a note longer than 100 characters reaches the desk and the event log whole" {
+  long="brief desk_candidates: with two desks and no patrol owner yet, the pick falls to the most recently active one (sessions() order), not the older desk"
+  [ ${#long} -gt 100 ]
+  run python3 "$BRIEF" note "$long"
+  [ "$status" -eq 0 ]
+  grep -qF "\"text\": \"$long\"" "$HOME/.cache/cmux/brief-events.jsonl"
+  CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" patrol --read
+  [[ "$output" == *"\"note\":\"$long\""* ]]
+}

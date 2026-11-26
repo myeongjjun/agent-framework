@@ -1676,7 +1676,9 @@ def desk_candidates():
     """☀ 워크스페이스의 세션 panel 들, 데스크로 고를 순서대로. 맨 앞이 데스크다.
     순찰을 읽어 온 데스크(순찰 기록의 desk)가 살아 있으면 그것이 맨 앞이다: 그 사이 두 번째 데스크가 떠도
     (11-26: 기동 경로 시험) 살아 있는 데스크의 순찰 줄과 보고를 가져가지 못한다. 그다음은 데일리 폴더의
-    세션(데스크 워크스페이스에 다른 세션이 섞여 있어도 orch 를 고른다), 그다음은 나머지."""
+    세션(데스크 워크스페이스에 다른 세션이 섞여 있어도 orch 를 고른다), 그다음은 나머지.
+    같은 순위 안에서는 먼저 뜬 세션(대화 기록의 첫 시각)이 앞이고, 같으면 panel id 순이다: 순찰 주인이 아직
+    없을 때 두 데스크가 거의 같이 떠도 최근 활동 순(sessions() 의 순서)에 따라 데스크가 바뀌지 않는다."""
     try:
         wss = all_workspaces()
     except (ValueError, KeyError):
@@ -1688,8 +1690,22 @@ def desk_candidates():
     except (OSError, ValueError, AttributeError):
         owner = ""
     home = DESK_DIR.replace(HOME, "~")
-    cand.sort(key=lambda x: (x["panel"].lower() != owner, x["cwd"] != home))  # 안정 정렬: 같은 순위는 원래 순서
+    cand.sort(key=lambda x: (x["panel"].lower() != owner, x["cwd"] != home, started_at(x), x["panel"].lower()))
     return [x["panel"] for x in cand]
+
+
+def started_at(x):
+    """세션이 뜬 시각: 대화 기록에서 처음 나오는 timestamp(epoch 초). 기록이 없거나 못 읽으면 inf(맨 뒤)."""
+    path = transcript(x)
+    try:
+        with open(path or "", errors="ignore") as f:
+            for _, line in zip(range(50), f):
+                m = re.search(r'"timestamp"\s*:\s*"([^"]+)"', line)
+                if m and epoch(m.group(1)):
+                    return epoch(m.group(1))
+    except OSError:
+        pass
+    return float("inf")
 
 
 def desk_panel():
@@ -4114,7 +4130,7 @@ def main(argv):
             f.write(json.dumps({"at": int(time.time()), "panel": s.get("panel") or me, "title": s.get("title", ""),
                                 "cwd": s.get("cwd") or os.getcwd().replace(HOME, "~"), "text": text},
                                ensure_ascii=False) + "\n")
-        log_event("note", s.get("panel") or me, s.get("title", ""), text=text[:100])
+        log_event("note", s.get("panel") or me, s.get("title", ""), text=text)  # 전문: 보여 줄 때 폭에 맞춰 자른다
         patrol(False)
         print("데스크에 넘김: " + text + " (이 세션은 본래 일을 계속하세요)")
     elif cmd == "report" and len(argv) > 2:  # 데스크에 보고. 주소는 지금 찾고, 못 보내도 기록이 남는다
