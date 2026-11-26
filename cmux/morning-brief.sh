@@ -57,14 +57,38 @@ fi
 # sib 는 에이전트 입력창이 뜰 때까지 기다렸다가 첫 글을 보내므로(최대 30초 남짓) 뒤에서 돌린다:
 # 자동화의 30초 제한에 걸리지 않고, 데스크가 뜨는 시점과 아래 확장 실행 시점도 전과 같다.
 # 자동화가 pane 안에서 돌더라도 데스크를 그 pane 의 자식으로 기록하지 않게 pane 변수를 지운다.
+# cmux 자동화는 명령이 끝나면 그 프로세스 그룹 전체를 SIGHUP→SIGTERM→SIGKILL 로 정리한다.
+# 그냥 & 로 띄우면 sib 가 워크스페이스만 만들고 함께 죽는다(로그에 시작 줄만 남는다).
+# 그래서 띄우기를 새 세션(setsid)에서 돌린다. macOS 에는 setsid 명령이 없어 perl 의 POSIX::setsid 를 쓴다.
+# 그래도 신호로 죽으면 그 이유를 로그에 남긴다(SIGKILL 은 잡을 수 없다).
 SIB="${MORNING_BRIEF_SIB:-$HOME/.local/bin/sib}"
 LOG="$HOME/.cache/cmux/morning-brief.log"
 desk_slug="desk-${today#*-}-$(date +%H%M%S)"
-( unset CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_PANEL_ID CMUX_TAB_ID
+desk_title="☀ Desk ${today#*-}"
+desk_spawn() {
+  for sig in HUP INT TERM; do
+    # shellcheck disable=SC2064
+    trap "echo \"[\$(date '+%F %T')] [morning-brief] sib spawn $desk_slug killed by SIG$sig\"; exit 1" "$sig"
+  done
+  unset CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_PANEL_ID CMUX_TAB_ID
   echo "[$(date '+%F %T')] sib spawn $desk_slug"
-  "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "☀ Desk ${today#*-}" \
+  "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "$desk_title" \
     --workdir "$BRIEF_CWD" --no-report -- "$(cat "$PROMPT")" \
-    || echo "[morning-brief] sib spawn $desk_slug failed (exit $?)" ) >>"$LOG" 2>&1 </dev/null &
+    || { rc=$?; echo "[$(date '+%F %T')] [morning-brief] sib spawn $desk_slug failed (exit $rc)"; }
+}
+export -f desk_spawn
+export SIB MOD PROMPT BRIEF_CWD desk_slug desk_title
+perl -MPOSIX -e 'POSIX::setsid() > 0 or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' \
+  "$BASH" -c desk_spawn >>"$LOG" 2>&1 </dev/null &
+# 자식이 setsid 로 그룹을 떠나기 전에 이 스크립트가 끝나면 그룹 정리에 같이 걸린다(실제로 걸렸다).
+# 떠난 것을 확인할 때까지(최대 2초) 기다린다.
+spawn_pid=$! my_pgid=$(ps -o pgid= -p $$ | tr -d ' ')
+for _ in $(seq 40); do
+  child_pgid=$(ps -o pgid= -p "$spawn_pid" 2>/dev/null | tr -d ' ') || true
+  { [ -z "$child_pgid" ] || [ "$child_pgid" != "$my_pgid" ]; } && break
+  sleep 0.05
+done
+[ "${child_pgid:-}" = "$my_pgid" ] && echo "[$(date '+%F %T')] [morning-brief] $desk_slug still in the automation's process group after 2s; it may be killed" >>"$LOG"
 [ -n "${MORNING_BRIEF_WAIT:-}" ] && wait   # 테스트: 띄우기가 끝날 때까지 기다린다
 
 # 페르소나(L2)가 덧붙이는 아침 작업: ~/.config/cmux/morning-brief.d/*.sh 를 이름순으로 실행한다.

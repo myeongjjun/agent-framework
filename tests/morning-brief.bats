@@ -63,3 +63,23 @@ STUB
   grep -q "ext ran" "$LOG"
   grep -q "sib spawn desk-.* failed (exit 4)" "$HOME/.cache/cmux/morning-brief.log"
 }
+
+@test "the desk spawn leaves the caller's process group, so the automation's group kill misses it" {
+  # cmux ends an automation by signalling its whole process group
+  cat >"$HOME/.local/bin/sib" <<STUB
+#!/bin/bash
+echo "sib-pgid \$(ps -o pgid= \$\$ | tr -d ' ')" >>"$LOG"
+STUB
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  mine=$(ps -o pgid= $$ | tr -d ' ')
+  sib=$(sed -n 's/^sib-pgid //p' "$LOG")
+  [ -n "$sib" ] && [ "$sib" != "$mine" ]
+}
+
+@test "a desk spawn killed by a signal says so in the log" {
+  printf '#!/bin/bash\nkill -TERM $PPID\n' >"$HOME/.local/bin/sib"
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  grep -q "sib spawn desk-.* killed by SIGTERM" "$HOME/.cache/cmux/morning-brief.log"
+}
