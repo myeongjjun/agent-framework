@@ -315,3 +315,21 @@ TR
   [[ "$output" == *'"ev":"input"'* ]]
   [[ "$output" != *decision* ]]
 }
+
+@test "renders running at once all finish: each writes its own temp file (11-24 sessions.js.tmp rename died)" {
+  pids=()
+  for i in $(seq 1 8); do python3 "$BRIEF" render 2>"$HOME/err$i" & pids+=($!); done
+  rc=0
+  for p in "${pids[@]}"; do wait "$p" || rc=1; done
+  cat "$HOME"/err* >&2
+  [ "$rc" -eq 0 ]
+  [ -s "$HOME/.config/cmux/sidebars/sessions.js" ]
+  [ -z "$(ls -A "$HOME/.config/cmux/sidebars" | grep tmp)" ]
+}
+
+@test "render does not depend on the one shared temp name another render may hold or move" {
+  mkdir -p "$HOME/.config/cmux/sidebars/sessions.js.tmp"   # the old fixed name, taken
+  run python3 "$BRIEF" render
+  [ "$status" -eq 0 ]
+  [ -s "$HOME/.config/cmux/sidebars/sessions.js" ]
+}

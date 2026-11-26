@@ -132,7 +132,7 @@
   brief render              Sessions 패널 파일을 다시 생성한다(install.sh 가 호출).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
-import json, os, re, subprocess, sys, time
+import contextlib, json, os, re, subprocess, sys, tempfile, time
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
 HOME = os.path.expanduser("~")
@@ -539,15 +539,24 @@ def render():
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     if os.path.islink(OUT):
         os.unlink(OUT)
-    tmp = OUT + ".tmp"
     if TEAMS_MARK not in src:
         sys.exit("brief: template marker missing in " + TEMPLATE)
     tjs = "const TEAMS = " + json.dumps(teams(), ensure_ascii=False) + ";"
     if RECAPS_MARK not in src:
         sys.exit("brief: template marker missing in " + TEMPLATE)
     rjs = "const RECAPS = " + json.dumps(recaps(sessions()), ensure_ascii=False) + ";"
-    open(tmp, "w").write(src.replace(MARK, js).replace(TEAMS_MARK, tjs).replace(RECAPS_MARK, rjs))
-    os.replace(tmp, OUT)
+    # 순찰·done·render 가 동시에 그릴 수 있다: 이름이 하나인 임시 파일은 먼저 끝난 쪽이 옮겨 버려
+    # 다른 쪽의 os.replace 가 FileNotFoundError 로 죽었다(11-24 2회). 그리는 쪽마다 제 임시 파일을 쓴다.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".sessions.js.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(src.replace(MARK, js).replace(TEAMS_MARK, tjs).replace(RECAPS_MARK, rjs))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, OUT)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def any_pane(panel):
