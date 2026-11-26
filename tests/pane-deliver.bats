@@ -121,6 +121,24 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "send-key" "$CMUX_STUB_LOG"
 }
 
+@test "a refused send leaves no pointer file behind (11-24 orphan file)" {
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
+  MSG="done-request: $(printf 'padding words to make it long %.0s' $(seq 1 20))the very end"
+  export CMUX_STUB_SEND_HOLDS=1 CMUX_STUB_SCREEN=$'❯ my own half-typed thought\n──────────────────────'
+  run "$DELIVER" --surface surface:5 --workspace workspace:1 --ours done-request: -- "$MSG"
+  [ "$status" -eq 7 ]
+  [ -z "$(ls -A "$XDG_DATA_HOME/pane-msg")" ]
+}
+
+@test "a long message that never lands leaves no pointer file behind" {
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
+  MSG="done-request: $(printf 'padding words to make it long %.0s' $(seq 1 20))the very end"
+  export CMUX_STUB_SCREEN="$IDLE"
+  deliver
+  [ "$status" -eq 5 ]
+  [ -z "$(ls -A "$XDG_DATA_HOME/pane-msg")" ]
+}
+
 # --- one deliverer: the two 11-23 screens -------------------------------------
 # sib spawn exited 5 on '…i[Pasted text #1].': the last chunk ('.') was typed
 # after the folded one, so the tail was neither drawn nor right before the rule.

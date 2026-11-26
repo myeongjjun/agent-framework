@@ -181,6 +181,10 @@ if (( ${#msg_flat} > inline_max )); then
   if (( ! dry_run )); then
     mkdir -p "${msg_dir}"
     printf '%s\n' "${msg}" > "${msg_file}"
+    # Until enter is sent, a refusal or failure must not leave the file
+    # behind: nothing in any pane points to it (11-24: an orphan file after
+    # a refused send).
+    trap '[[ -n "${msg_file}" ]] && rm -f "${msg_file}"' EXIT
   fi
   msg_flat="${head} … read ${shown} and act on it"
 fi
@@ -319,7 +323,8 @@ if (( ! landed )); then
 fi
 [[ -n "${msg_file}" ]] && echo "FILE: ${msg_file}"
 
-# 3) Submit.
+# 3) Submit. From here the pointer line may be in the session: keep the file.
+trap - EXIT
 cmux send-key --surface "${surface}" --workspace "${workspace}" enter >/dev/null
 
 if (( busy )); then
