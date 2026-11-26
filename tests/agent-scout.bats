@@ -587,6 +587,20 @@ assert [r for _,_,r in d["unmatched_use_lines"]]==["ok"], d["unmatched_use_lines
   [[ "$output" == *"세션을 찾지 못한 use 줄 1건은 uses 가 아니라 세지 않음"*"ref:scope-job ok"* || "$output" == *"세션을 찾지 못한 use 줄 1건은 uses 가 아니라 세지 않음"*"scope-job ok"* ]]
 }
 
+@test "measure: a roster corrected line whose session was not found is not added to corrected" {
+  calls_fixture
+  printf -- '- 11-25 | rsc | use | ref:gone-job | corrected\n' >>"$AGENT_SCOUT_ROSTER"
+  run "$AS" measure rsc --since 2037-11-24 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert ["gone-job" in ref for _,ref,r in d["unmatched_use_lines"] if r=="corrected"]==[True], d["unmatched_use_lines"]
+assert d["counts"]["corrected"]==0, d["counts"]'
+  run "$AS" measure rsc --since 2037-11-24
+  [[ "$output" == *"세션을 찾지 못한 corrected 줄 1건은 uses 가 아니라 세지 않음"*"gone-job"* ]]
+}
+
 @test "measure: fewer than 3 uses extends probation once, then the next verdict is dissolution for the user" {
   calls_fixture
   rm "$T/claude/p2/cccccccc-0000.jsonl"

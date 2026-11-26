@@ -1902,7 +1902,9 @@ def cmd_measure(args):
     unjudged = [c["id"] for c in calls if c["verdict"] not in ("ok", "miss", "unclear")]
     corr_open = [f"{c['id']}.k{j + 1}" for c in calls for j in range(len(c["correction"]))
                  if f"{c['id']}.k{j + 1}" not in graded and c.get("logged") != "corrected"]
-    corrected = sum(c["fixed"] for c in calls) + sum(r == "corrected" for _, _, r in m["unmatched"])
+    # the same for corrected: a `use … corrected` line whose session was not found is shown, not added
+    corr_lines = [(d, ref) for d, ref, r in m["unmatched"] if r == "corrected"]
+    corrected = sum(c["fixed"] for c in calls)
     rep_yes = [r for r in m["repeat_items"] if graded.get(r["id"]) == "yes"]
     rep_open = [r for r in m["repeat_items"] if r["id"] not in graded]
     base = baseline(rec, rule)
@@ -1936,7 +1938,9 @@ def cmd_measure(args):
                  + ", ".join(f"{d} {ref} {r}" for d, ref, r in m["unmatched"] if r in ("ok", "miss")) if ok_lines else "")
               + (f" — 판정 안 된 호출 {', '.join(unjudged)}" if unjudged else ""))
         print(f"  corrected  {corrected:<6} 호출 뒤 사용자 턴 5개 중 CORRECTION 에 걸린 턴 {sum(len(c['correction']) for c in calls)}건을 심판이 가림"
-              f" + 명부 `use … corrected` 줄" + (f" — 가리지 않은 후보 {len(corr_open)}건" if corr_open else ""))
+              f" + 호출에 맞는 명부 `use … corrected` 줄" + (f" — 가리지 않은 후보 {len(corr_open)}건" if corr_open else "")
+              + (f" — 세션을 찾지 못한 corrected 줄 {len(corr_lines)}건은 uses 가 아니라 세지 않음: "
+                 + ", ".join(f"{d} {ref}" for d, ref in corr_lines) if corr_lines else ""))
         print(f"  repeat     {rp:<6} 창 안 kind {','.join(m['target']) or '(전체)'} 세션의 교정 {len(m['repeat_items'])}건을 심판이 근거 묶음과 대조; "
               f"uncalled {ru}; 기준 {base}/7일 (근거 교정 {len(rec['quotes'])}건, 발굴 창 기준)"
               + (f" — 가리지 않은 후보 {len(rep_open)}건" if rep_open else ""))
