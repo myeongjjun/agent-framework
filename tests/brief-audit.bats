@@ -444,3 +444,16 @@ import json,sys; d=json.load(sys.stdin)
 day=[x for x in d['days'] if x[0]=='$yday'][0]
 assert day[1:3]==[1,1] and d['left']==1, d['days']"
 }
+
+@test "board: the close-check row's 7-day bars draw recounted values, not the stored ones" {
+  mkdir -p "$HOME/.local/share/cmux"
+  for back in 3 2; do
+    d=$(python3 -c "import time; print(time.strftime('%Y-%m-%d', time.localtime(time.time() - $back*86400 - 5*3600)))")
+    printf '{"day":"%s","closed_desk":9,"wrong_close":%s,"closed_noreport":0,"held_open":%s,"audit_v":2}\n' "$d" $((back * 3)) $((back * 4))
+  done > "$HOME/.local/share/cmux/board.jsonl"
+  run python3 "$BRIEF" board
+  echo "$output"
+  # nothing was closed on those days: the recount is 0 every day, so every bar is the lowest one
+  [[ "$output" == *"닫기 검사: 데스크가 닫음 0 · 일이 남은 채 닫음 0 · 보고 없이 닫음 0 · 3일 ▁▁▁"* ]]
+  [[ "$output" == *"끝났는데 열어 둠: 0건"*"3일 ▁▁▁"* ]]
+}

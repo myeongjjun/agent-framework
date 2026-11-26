@@ -907,12 +907,15 @@ def board(log=False):
         m["decisions"] = dec
     rows.append({"k": "오늘 완료", "text": f"{len(today)}건 (검토 거침 {ver} · 검토 없이 {len(today) - ver}) · 검토 중 {rev}"
                  f" · TODO {m['todo_left']}/{len(items)}" + spark("unverified", hist), "warn": len(today) > ver})
+    # 닫기 검사 두 줄의 7일 그림도 적어 둔 값이 아니라 다시 센 값으로 그린다(표 `--trend` 와 같은 숫자)
+    ahist = audit_recount([h for h in hist[-7:] if h.get("day") != day], day)
     try:  # 닫기 검사: 데스크가 아닌 도구가 오늘 닫힌 세션을 다시 판정한 결과(brief audit)
         n = audit_counts(audit(day))
         left, norep = n["wrong_close"], n["closed_noreport"]
         m.update(closed_desk=n["closed_desk"], wrong_close=left, closed_noreport=norep, audit_v=AUDIT_V)
         rows.append({"k": "닫기 검사", "text": f"데스크가 닫음 {n['closed_desk']} · 일이 남은 채 닫음 {left} · 보고 없이 닫음 {norep}"
-                     + spark("wrong_close", hist) + (" (brief audit)" if left or norep else ""), "warn": left > 0 or norep > 0})
+                     + spark("wrong_close", ahist + [{"wrong_close": left}]) + (" (brief audit)" if left or norep else ""),
+                     "warn": left > 0 or norep > 0})
     except Exception:
         pass
     try:  # 끝났는데 열어 둠: 완료 보고나 '남은 일 없음' 뒤 HELD_MIN 분 넘게 열어 둔 세션(오늘 닫힌 것 + 지금 열린 것)
@@ -921,7 +924,7 @@ def board(log=False):
         m.update(held_open=late + len(live))
         names = ", ".join(f"{x['title'][:24]} {held_text(h).split(' (')[0]}" for x, h in live[:3])
         rows.append({"k": "끝났는데 열어 둠", "text": f"{late + len(live)}건 (닫힌 것 {late} · 지금 열림 {len(live)}"
-                     + (f": {names}" if names else "") + f") · 기준 {HELD_MIN:g}분" + spark("held_open", hist),
+                     + (f": {names}" if names else "") + f") · 기준 {HELD_MIN:g}분" + spark("held_open", ahist + [{"held_open": late + len(live)}]),
                      "warn": late + len(live) > 0})
     except Exception:
         pass
@@ -966,24 +969,37 @@ def board(log=False):
 AUDIT_SERIES = ("closed_desk", "wrong_close", "closed_noreport", "held_open")  # `brief audit` 이 세는 열
 
 
+def audit_recount(hist, today, live=()):
+    """기록 줄들의 사본. 닫기 검사 열(AUDIT_SERIES)은 적어 둔 값 대신 지금 규칙의 `brief audit` 으로 다시 센 값.
+    오늘 줄은 live(지금 열린 '끝났는데 열어 둠')까지 센다. 다시 세지 못한 날은 적어 둔 값을 둔다."""
+    out = []
+    for h in hist:
+        h = dict(h)
+        try:
+            n = audit_counts(audit(h["day"]), live if h["day"] == today else ())
+        except Exception:
+            out.append(h)
+            continue
+        h["_stored"] = {k: h[k] for k in AUDIT_SERIES if k in h}
+        h.update({k: n[k] for k in AUDIT_SERIES})
+        out.append(h)
+    return out
+
+
 def board_trend(days):
     """날짜별 표. 닫기 검사 열(AUDIT_SERIES)은 적어 둔 값이 아니라 지금 규칙의 `brief audit` 으로 다시 센 값이다:
     판정 규칙이 바뀌면 적어 둔 값과 다시 센 값이 갈라지므로, 다른 날은
     적어 둔 값과 그 규칙 버전을 표 아래에 남긴다."""
-    hist = [dict(h) for h in board_history()[-days:]]
+    today, notes = board_day(), []
+    hist = audit_recount(board_history()[-days:], today, held_open())
     if not hist:
         return "(기록 없음)"
-    today, notes = board_day(), []
     for h in hist:
-        try:
-            n = audit_counts(audit(h["day"]), held_open() if h["day"] == today else ())
-        except Exception:
-            continue
-        diff = [f"{SERIES[k]} {h[k]}→{n[k]}" for k in AUDIT_SERIES if k in h and h[k] != n[k]]
+        old = h.pop("_stored", {})
+        diff = [f"{SERIES[k]} {old[k]}→{h[k]}" for k in AUDIT_SERIES if k in old and old[k] != h[k]]
         if diff and h["day"] != today:  # 오늘 줄은 마지막 기록 뒤의 닫힘만큼 다른 것이 당연하다
             notes.append(f"  {h['day'][5:]} 적어 둔 값(규칙 {'v' + str(h['audit_v']) if 'audit_v' in h else '버전 기록 없음'})"
                          f" → 다시 셈: {', '.join(diff)}")
-        h.update({k: n[k] for k in AUDIT_SERIES})
     keys = [k for k in SERIES if any(k in h for h in hist)]
     out = [f"닫기 검사 열({', '.join(SERIES[k] for k in AUDIT_SERIES)})은 brief audit 규칙 v{AUDIT_V} 로 다시 센 값", *notes,
            "날짜   " + " ".join(f"{SERIES[k]:>6}" for k in keys)]
