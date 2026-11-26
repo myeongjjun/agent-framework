@@ -677,15 +677,27 @@ codex_models() {
   [[ "$output" == *"is also a member"* ]]
 }
 
-@test "panes: a finished run closes every workspace it created, failed spawn attempts included" {
+@test "panes: a failed spawn is tried once, says so, and its workspace is closed" {
   sed -i.bak 's/^- judge: claude:fable/- judge: off/; s/^- vote: on/- vote: off/' "$AGENT_SCOUT_CONFIG"
   mv "$AGENT_SCOUT_CMD" "$T/fake-scout.real"; panes_stub
   for a in volume friction handoff; do printf -- "---\nname: scout-%s\n---\nbody\n" $a >"$T/agents/scout-$a.md"; done
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
-  FAIL_FIRST=2 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
+  FAIL_FIRST=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
+  echo "$output"
+  [[ "$output" == *"sib spawn failed"* ]]
+  for f in "$T"/tries.*; do [ "$(cat "$f")" -eq 1 ]; done       # no retry: sib already says why it failed
+  [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]
+}
+
+@test "panes: a finished run closes every workspace it created" {
+  sed -i.bak 's/^- judge: claude:fable/- judge: off/; s/^- vote: on/- vote: off/' "$AGENT_SCOUT_CONFIG"
+  mv "$AGENT_SCOUT_CMD" "$T/fake-scout.real"; panes_stub
+  for a in volume friction handoff; do printf -- "---\nname: scout-%s\n---\nbody\n" $a >"$T/agents/scout-$a.md"; done
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
   [ "$status" -eq 0 ]
   [[ "$output" == *"member volume"*"proposed 2"* ]]           # members answered on sib panes
-  [ "$(wc -l <"$T/made")" -eq 3 ]                              # two failed attempts left a workspace each, then the committee's
+  [ "$(wc -l <"$T/made")" -eq 1 ]                              # the committee's one workspace
   [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]
 }
 

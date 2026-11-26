@@ -601,23 +601,19 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
     if model and model != "default":
         argv += ["--model", model]
     with PANES["lock"]:  # one spawn at a time: the first one creates the committee workspace
-        for attempt in range(3):  # sib sometimes exits early with no output; a leftover state file is pruned on retry
-            place = ["--workspace", PANES["workspace"]] if PANES["workspace"] else ["--new-workspace"]
-            before = workspaces() if not PANES["workspace"] else None
-            p = subprocess.run(argv + place + ["--", ask], capture_output=True, text=True, timeout=180)
-            # a --new-workspace spawn that fails can still leave its workspace `sib-<slug>` behind; note every
-            # one so the meeting closes it, not the user
-            made = [w for w, t in workspaces().items() if w not in before and t == f"sib-{slug_}"] if before is not None else []
-            PANES["made"] += made
-            if p.returncode == 0:
-                break
-            if made:  # close the failed attempt's workspace now, before a retry opens another one
-                subprocess.run(["sib", "kill", slug_], capture_output=True, text=True)
-                left = close_workspaces(made)
-                PANES["made"] = [w for w in PANES["made"] if w not in made or w in left]
-            if (p.stdout + p.stderr).strip():
-                break
-            nap(3)
+        # one attempt: sib says why a spawn failed (an ERR trap and a reason on every path), so a retry
+        # only opened more panes for the same failure
+        place = ["--workspace", PANES["workspace"]] if PANES["workspace"] else ["--new-workspace"]
+        before = workspaces() if not PANES["workspace"] else None
+        p = subprocess.run(argv + place + ["--", ask], capture_output=True, text=True, timeout=180)
+        # a --new-workspace spawn that fails can still leave its workspace `sib-<slug>` behind; note every
+        # one so the meeting closes it, not the user
+        made = [w for w, t in workspaces().items() if w not in before and t == f"sib-{slug_}"] if before is not None else []
+        PANES["made"] += made
+        if p.returncode != 0 and made:  # close the failed spawn's workspace now
+            subprocess.run(["sib", "kill", slug_], capture_output=True, text=True)
+            left = close_workspaces(made)
+            PANES["made"] = [w for w in PANES["made"] if w not in made or w in left]
         if p.returncode == 0 and not PANES["workspace"]:
             m = re.search(r"workspace:(\d+)", p.stdout + p.stderr)
             PANES["workspace"] = (m and f"workspace:{m.group(1)}") or (made[0] if made else None)
