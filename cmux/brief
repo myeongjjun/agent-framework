@@ -91,6 +91,8 @@
                             안 읽힌 cmux 메시지를 읽음 처리하고 `retired` 줄로 알린다(닫힌 데스크로 답하지 않게).
                             살아 있는 세션의 줄에는 `brief sessions` 와 같은 사실
                             항목이, 닫힌 세션의 줄에는 닫힐 때의 대조(check) 또는 검토 기록(verified)이 붙는다.
+                            순찰을 읽어 온 데스크가 살아 있는 동안 ☀ 워크스페이스에 뜬 두 번째 데스크는 읽지 못한다
+                            (exit 3, 아무것도 비우지 않음). `brief desk`·`brief report` 도 먼저 읽어 온 데스크를 고른다.
   brief answered            오늘 데스크 문서 `결정 필요`의 줄마다(문서 순서, i) 그 줄이 올라온 뒤 그 세션(TODO 번호 n)의
                             pane 에 사용자 입력이 있었는지(JSON). 있으면 answered·input_at. Desk 패널이 이 값으로
                             그 줄을 "답함, 확인 대기"로 흐리게 그린다(데스크가 문서를 고치기 전에도).
@@ -1670,18 +1672,41 @@ def all_workspaces():
     return out
 
 
+def desk_candidates():
+    """☀ 워크스페이스의 세션 panel 들, 데스크로 고를 순서대로. 맨 앞이 데스크다.
+    순찰을 읽어 온 데스크(순찰 기록의 desk)가 살아 있으면 그것이 맨 앞이다: 그 사이 두 번째 데스크가 떠도
+    (11-26: 기동 경로 시험) 살아 있는 데스크의 순찰 줄과 보고를 가져가지 못한다. 그다음은 데일리 폴더의
+    세션(데스크 워크스페이스에 다른 세션이 섞여 있어도 orch 를 고른다), 그다음은 나머지."""
+    try:
+        wss = all_workspaces()
+    except (ValueError, KeyError):
+        return []
+    desks = {w["id"] for w in wss if str(w.get("custom_title") or w.get("title") or "").startswith("☀")}
+    cand = [x for x in sessions() if x["workspace"] in desks]
+    try:
+        owner = (json.load(open(PATROL)).get("desk") or "").lower()
+    except (OSError, ValueError, AttributeError):
+        owner = ""
+    home = DESK_DIR.replace(HOME, "~")
+    cand.sort(key=lambda x: (x["panel"].lower() != owner, x["cwd"] != home))  # 안정 정렬: 같은 순위는 원래 순서
+    return [x["panel"] for x in cand]
+
+
 def desk_panel():
     """데스크(☀ 워크스페이스)의 orch 세션 panel. 없으면 None."""
     if os.environ.get("BRIEF_DESK_PANEL"):  # 시험용 재정의
         return os.environ["BRIEF_DESK_PANEL"]
-    try:
-        wss = all_workspaces()
-    except (ValueError, KeyError):
+    cand = desk_candidates()
+    return cand[0] if cand else None
+
+
+def second_desk():
+    """이 pane 이 ☀ 워크스페이스에 있지만 데스크가 아니면(먼저 뜬 데스크가 살아 있음) 그 데스크의 panel, 아니면 None."""
+    me = os.environ.get("CMUX_PANEL_ID", "").lower()
+    if not me or os.environ.get("BRIEF_DESK_PANEL"):
         return None
-    desks = {w["id"] for w in wss if str(w.get("custom_title") or w.get("title") or "").startswith("☀")}
-    cand = [x for x in sessions() if x["workspace"] in desks]
-    home = DESK_DIR.replace(HOME, "~")  # 데스크 워크스페이스에 다른 세션이 섞여 있어도 orch(데일리 폴더)를 고른다
-    return next((x["panel"] for x in cand if x["cwd"] == home), cand[0]["panel"] if cand else None)
+    cand = desk_candidates()
+    return cand[0] if me in (p.lower() for p in cand[1:]) else None
 
 
 DELIVER = os.environ.get("BRIEF_DELIVER") or next((p for p in (  # BRIEF_DELIVER: 시험용 재정의
@@ -4217,6 +4242,11 @@ def main(argv):
         k = argv.index("--input-check")
         patrol(False, (argv[k + 1], float(argv[k + 2])))
     elif cmd == "patrol":
+        other = "--read" in argv and second_desk()
+        if other:  # 두 번째 데스크는 살아 있는 데스크의 순찰 줄을 비우지 않는다
+            print(f"이 pane 은 데스크가 아닙니다: 순찰을 읽는 데스크(panel {other})가 이미 열려 있어 읽지 않았습니다. "
+                  "데스크는 한 번에 하나입니다. 기동 경로 시험이었다면 이 pane 을 닫으세요.", file=sys.stderr)
+            sys.exit(3)
         patrol("--read" in argv)
     elif cmd == "answered":  # Desk 패널이 읽는다(P12)
         try:

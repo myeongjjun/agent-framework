@@ -121,3 +121,53 @@ EOF
   CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" patrol --read
   [ ! -e "$STUB/marked" ]
 }
+
+two_desks() {  # two ☀ workspaces, each with an orch session in the desk folder: FIRST (older) and SECOND
+  unset BRIEF_DESK_PANEL
+  local d="$HOME/.local/share/cmux/desk"
+  cat > "$STUB/current.json" <<EOF2
+{"items":[
+ {"label":"orch","cwd":"$d","agents":[{"kind":"claude","state":"idle","session_id":"sid-2","last_activity_at":"2026-11-26T00:00:09Z"}],"projections":[{"panel_id":"SECOND","workspace_id":"WS2"}]},
+ {"label":"orch","cwd":"$d","agents":[{"kind":"claude","state":"idle","session_id":"sid-1","last_activity_at":"2026-11-26T00:00:01Z"}],"projections":[{"panel_id":"FIRST","workspace_id":"WS1"}]},
+ {"label":"Task A","cwd":"$HOME","agents":[{"kind":"claude","state":"idle","session_id":"sid-a","last_activity_at":"2026-11-26T00:00:05Z"}],"projections":[{"panel_id":"$A","workspace_id":"W1"}]}]}
+EOF2
+  cat > "$HOME/bin/cmux-ws" <<'EOF2'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "list-windows ") echo "* 1: win-1" ;;
+  "rpc workspace.list") echo '{"workspaces":[{"id":"WS1","title":"☀ Desk 11-26"},{"id":"WS2","title":"☀ Desk 11-26"},{"id":"W1","title":"work"}]}' ;;
+  *) exec "$STUB/../bin/cmux-base" "$@" ;;
+esac
+EOF2
+  mv "$BRIEF_CMUX" "$HOME/bin/cmux-base"; mv "$HOME/bin/cmux-ws" "$BRIEF_CMUX"; chmod +x "$BRIEF_CMUX"
+}
+
+@test "patrol: a second desk cannot take the open desk's patrol lines or reports" {
+  two_desks
+  echo '{"snap":{},"pending":{},"notified":0,"desk":"first"}' > "$HOME/.cache/cmux/brief-patrol.json"  # the open desk read patrol before
+  echo '{"panel":"P9","title":"Task B","text":"look at x"}' > "$HOME/.cache/cmux/brief-notes.jsonl"
+  STUB_SEND_FAIL=1 python3 "$BRIEF" report "done-report: ready"   # recorded for patrol
+  # a second desk starts (e.g. a test of the morning launch path) and runs its morning step 1
+  CMUX_PANEL_ID=SECOND run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"panel FIRST"* ]]
+  [[ "$output" != *'"ev":'* ]]
+  # reports and `brief desk` still go to the open desk
+  run python3 "$BRIEF" desk
+  [ "$output" = "FIRST" ]
+  # the open desk's read gets the lines untouched
+  CMUX_PANEL_ID=FIRST run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ev":"note"'*'"note":"look at x"'* ]]
+  [[ "$output" == *'"ev":"report"'*'"report":"done-report: ready"'* ]]
+}
+
+@test "patrol: when the open desk has closed, the new desk takes over patrol" {
+  two_desks
+  echo '{"snap":{},"pending":{},"notified":0,"desk":"gone-desk"}' > "$HOME/.cache/cmux/brief-patrol.json"
+  sed -i '' '/"panel_id":"SECOND"/d' "$STUB/current.json"
+  CMUX_PANEL_ID=FIRST run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 0 ]
+  run python3 "$BRIEF" desk
+  [ "$output" = "FIRST" ]
+}
