@@ -230,6 +230,12 @@ try_send() { cmux send --surface "${surface}" --workspace "${workspace}" "${msg_
 if ! err="$(try_send)"; then
   [[ "${err}" == *"holds text"* ]] || { echo "${err}" >&2; exit 1; }
   if ! ours_draft; then
+    # A box too narrow to draw its text shows only '…': whose text it is
+    # cannot be read, so say that instead of quoting '…' as someone's text.
+    if [[ "$(draft)" =~ ^(…)*$ ]]; then
+      echo "REFUSED: ${surface}'s input box holds text, but the pane is too narrow to read it (only '…' drawn) — whose text it is is unknown; widen the pane or look at it." >&2
+      exit 7
+    fi
     echo "REFUSED: ${surface}'s input box holds text that is not ours: $(draft | cut -c1-60)" >&2
     exit 7
   fi

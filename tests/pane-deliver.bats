@@ -139,6 +139,15 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   [ -z "$(ls -A "$XDG_DATA_HOME/pane-msg")" ]
 }
 
+@test "a narrow pane's '…' is not quoted as someone's text; the refusal says the box is unreadable" {
+  export CMUX_STUB_SEND_HOLDS=1 CMUX_STUB_SCREEN=$'❯…\n──'
+  run "$DELIVER" --surface surface:5 --workspace workspace:1 --ours done-request: -- "$MSG"
+  [ "$status" -eq 7 ]
+  [[ "$output" == *"too narrow to read"* ]]
+  [[ "$output" != *"not ours"* ]]
+  ! grep -q "send-key" "$CMUX_STUB_LOG"
+}
+
 # --- one deliverer: the two 11-23 screens -------------------------------------
 # sib spawn exited 5 on '…i[Pasted text #1].': the last chunk ('.') was typed
 # after the folded one, so the tail was neither drawn nor right before the rule.
