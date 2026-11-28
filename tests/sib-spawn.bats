@@ -39,11 +39,26 @@ setup() {
   export SIB_BOOT_POLLS=3 PANE_DELIVER_POLLS=3 PANE_DELIVER_SUBMIT_POLLS=2
   # No reply language unless a test writes a profile (never the machine's own).
   export SIB_LOCAL_PROFILE="$BATS_TEST_TMPDIR/orch-local.md"
+  # No model picker unless a test installs one (never the machine's own).
+  export SIB_MODEL_PICKER_FILE="$BATS_TEST_TMPDIR/model-picker"
 }
 
 # A local profile that sets the user's reply language.
 lang_profile() {
   printf '# orch local profile\n\n## Language\n- Reply language: %s\n\n## Starting sessions\n- Reply language: Elsewhere\n' "$1" > "$SIB_LOCAL_PROFILE"
+}
+
+# A picker that logs its argv and prints $PICK_OUT (printf-escaped).
+install_picker() {
+  cat > "$BATS_TEST_TMPDIR/picker" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$BATS_TEST_TMPDIR/picker.log"
+printf "${PICK_OUT:-}"
+exit "${PICK_RC:-0}"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/picker"
+  echo "$BATS_TEST_TMPDIR/picker" > "$SIB_MODEL_PICKER_FILE"
+  export BATS_TEST_TMPDIR
 }
 
 # --- --workdir / --cwd ------------------------------------------------------
@@ -594,6 +609,59 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   ! grep -q "effort" "$CMUX_STUB_LOG" || false
   run "$SIB" spawn e-bad --effort 'x;rm' --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
+}
+
+# --- model picker seam ------------------------------------------------------
+
+@test "no picker file: claude starts with no --model" {
+  run "$SIB" spawn np --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude$" "$CMUX_STUB_LOG"
+}
+
+@test "a picker's model is used when --model is absent, with its reason" {
+  install_picker
+  PICK_OUT='fable\npace ok\n' run "$SIB" spawn pk --workdir "$WORKDIR" --kind design --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude --model fable" "$CMUX_STUB_LOG"
+  [[ "$output" == *"model: fable — pace ok"* ]] || false
+  grep -qx -- "--agent claude --workdir $WORKDIR --kind design" "$BATS_TEST_TMPDIR/picker.log"
+  grep -qx "model=fable" "$STATE/pk.env"
+  grep -qx "kind=design" "$STATE/pk.env"
+}
+
+@test "an explicit --model wins and the picker is not asked" {
+  install_picker
+  PICK_OUT='fable\n' run "$SIB" spawn pe --model opus --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude --model opus" "$CMUX_STUB_LOG"
+  [ ! -f "$BATS_TEST_TMPDIR/picker.log" ]
+}
+
+@test "an empty, failing or bad picker answer keeps the default model" {
+  install_picker
+  PICK_OUT='' run "$SIB" spawn pa --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  PICK_OUT='fable\n' PICK_RC=3 run "$SIB" spawn pb --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"model picker failed"* ]] || false
+  PICK_OUT='x;rm -rf\n' run "$SIB" spawn pc --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"bad name"* ]] || false
+  ! grep -q "exec claude --model" "$CMUX_STUB_LOG"
+}
+
+@test "the picker is asked for codex too, with --agent codex" {
+  install_picker
+  PICK_OUT='' run "$SIB" spawn pd --codex --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qx -- "--agent codex --workdir $WORKDIR" "$BATS_TEST_TMPDIR/picker.log"
+}
+
+@test "--kind must be lowercase-kebab" {
+  run "$SIB" spawn pk-bad --kind 'Bad Kind' --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [ ! -f "$STATE/pk-bad.env" ]
 }
 
 @test "codex --yolo still bypasses sandbox and approvals" {
