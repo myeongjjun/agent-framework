@@ -444,15 +444,6 @@ assert c["db-upgrade"]["result"]=="pass"
   grep -q "| committee | lifted | kind survey was \`hold\` | by:user" "$AGENT_SCOUT_ROSTER"
 }
 
-fill() {
-  python3 - "$1" <<'PY'
-import re,sys
-p=sys.argv[1]; s=open(p).read()
-s=re.sub(r'"TODO[^"]*"', '"Checks scope."', s); s=re.sub(r"TODO: [^|\n]*", "filled", s)
-s=s.replace("filled\n", "Read the request. " * 20 + "\n"); open(p,"w").write(s)
-PY
-}
-
 @test "evaluate: a made draft needs the committee; every member reviews it, the judge drops ungrounded reviews" {
   run "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2"
   [ "$status" -eq 0 ]
