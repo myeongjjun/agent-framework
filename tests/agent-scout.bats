@@ -80,6 +80,18 @@ EOF
 cat >"$CALLS.$SCOUT_NAME.$SCOUT_ROUND"
 echo "$SCOUT_NAME $SCOUT_ROUND" >>"$CALLS"
 case " $SCOUT_FAIL " in *" $SCOUT_NAME "*) echo "pane waiting at a trust screen" >&2; exit 6 ;; esac
+# the fake judge grades by what an item says, never by its id or place: ids are given after a shuffle
+tag() { case "$SCOUT_NAME" in volume) echo g1 ;; friction) echo g2 ;; handoff) echo g3 ;; *) echo g4 ;; esac; }
+grade() {
+  python3 - "$@" <<'PY'
+import json, re, sys
+pre, path, table = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+items = re.findall(r"^- (" + pre + r"\d+): (.*(?:\n  .*)*)", open(path).read(), re.M)
+keys = ["evidence", "fit"] if pre == "P" else ["grounded"]
+score = lambda t: next((v for k, v in table.items() if k in t), [0] * len(keys))
+print(json.dumps({"grades": [dict(zip(keys, score(t)), id=i, why="x") for i, t in items]}))
+PY
+}
 cand() { printf '{"kind":"%s","role":"%s","title":"%s","why":"w","evidence":["e1"],"form":"%s","strength":%s}' "$1" "$2" "$3" "${5:-agent}" "$4"; }
 case "$SCOUT_NAME/$SCOUT_ROUND" in
   volume/propose)   echo "{\"candidates\":[$(cand survey doc-scope-checker 'Checks survey scope' 2),$(cand chart-review chart-pr-reviewer 'Reviews chart PRs' 1)]}" ;;
@@ -89,12 +101,12 @@ case "$SCOUT_NAME/$SCOUT_ROUND" in
   friction/vote)    echo '{"votes":[{"kind":"chart-review","vote":"no","why":"1 correction"}]}' ;;
   handoff/vote)     echo '{"votes":[{"kind":"db-upgrade","vote":"no","why":"-"},{"kind":"chart-review","vote":"no","why":"-"}]}' ;;
   */evaluate)       v=hire; [ "$SCOUT_NAME" = handoff ] && v=reject; [ "$SCOUT_NAME" = friction ] && v="${EVAL_FRICTION:-hire}"
-                    echo "{\"reviews\":[{\"role\":\"scope-helper\",\"verdict\":\"$v\",\"need\":2,\"fit\":2,\"safety\":1,\"why\":\"w $SCOUT_NAME\",\"fixes\":[\"narrow the trigger\"],\"evidence\":[\"e1\"]},{\"role\":\"not-a-draft\",\"verdict\":\"hire\",\"need\":2,\"fit\":2,\"safety\":2,\"why\":\"x\",\"fixes\":[],\"evidence\":[]}]}" ;;
+                    echo "{\"reviews\":[{\"role\":\"scope-helper\",\"verdict\":\"$v\",\"need\":2,\"fit\":2,\"safety\":1,\"why\":\"w $SCOUT_NAME\",\"fixes\":[\"narrow the trigger\"],\"evidence\":[\"e1\",\"tag-$(tag)\"]},{\"role\":\"not-a-draft\",\"verdict\":\"hire\",\"need\":2,\"fit\":2,\"safety\":2,\"why\":\"x\",\"fixes\":[],\"evidence\":[]}]}" ;;
   judge/egrade)     grep -q "volume" "$CALLS.judge.egrade" && echo LEAK >>"$CALLS"
-                    echo '{"grades":[{"id":"R1","grounded":2,"why":"ok"},{"id":"R2","grounded":2,"why":"ok"},{"id":"R3","grounded":0,"why":"generic"},{"id":"R4","grounded":0,"why":"generic"}]}' ;;
+                    grade R "$CALLS.judge.egrade" '{"tag-g1": [2], "tag-g2": [2], "tag-g3": [0], "tag-g4": [0]}' ;;
   judge/measure)    r='{"grades":[]}'; echo "${MEASURE_REPLY:-$r}" ;;
   judge/judge)      grep -q "volume" "$CALLS.judge.judge" && echo LEAK >>"$CALLS"
-                    echo '{"grades":[{"id":"P1","evidence":2,"fit":2,"why":"ok"},{"id":"P2","evidence":0,"fit":0,"why":"thin"},{"id":"P3","evidence":2,"fit":1,"why":"ok"},{"id":"P4","evidence":2,"fit":2,"why":"ok"}]}' ;;
+                    grade P "$CALLS.judge.judge" '{"Checks survey scope": [2, 2], "Reviews chart PRs": [0, 0], "Scope check": [2, 1], "Reviews widgetdb plans": [2, 2]}' ;;
 esac
 EOF
   chmod +x "$AGENT_SCOUT_CMD"
@@ -248,7 +260,8 @@ EOF
   echo "$output" | python3 -c '
 import json,sys
 d=json.load(sys.stdin); g={x["id"]:x for x in d["judge"]["grades"]}
-assert g["P1"]["member"]=="volume" and g["P3"]["member"]=="friction", g
+f={(x["member"],x["kind"]):x["fit"] for x in d["judge"]["grades"]}
+assert f=={("volume","survey"):2,("volume","chart-review"):0,("friction","survey"):1,("friction","db-upgrade"):2}, f
 '
   sed -i.bak 's/^- judge: claude:fable/- judge: claude:sonnet/' "$AGENT_SCOUT_CONFIG"
   rm "$CALLS"
@@ -256,6 +269,40 @@ assert g["P1"]["member"]=="volume" and g["P3"]["member"]=="friction", g
   [ "$status" -eq 0 ]
   ! grep -q "judge judge" "$CALLS" || false
   [[ "$output" == *"is also a member"* ]]
+}
+
+blind_items() {  # the numbered items a blind judge reads, one id and its text per entry
+  python3 -c 'import re,sys; print("\n".join(re.findall(r"^- [PR]\d+: .*(?:\n  .*)*", open(sys.argv[1]).read(), re.M)))' "$1"
+}
+
+@test "judge, egrade: a blind judge reads items in a shuffled order that member order does not change" {
+  "$AS" convene >/dev/null
+  "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
+  fill "$AGENT_SCOUT_HR/agents/scope-helper.md"
+  "$AS" evaluate scope-helper >/dev/null
+  blind_items "$CALLS.judge.judge" >"$T/judge.1"; blind_items "$CALLS.judge.egrade" >"$T/egrade.1"
+  [ "$(grep -c '^- P' "$T/judge.1")" -eq 4 ] && [ "$(grep -c '^- R' "$T/egrade.1")" -eq 3 ]
+  # member order is volume, friction: the items do not follow it (volume's two proposals are not P1, P2)
+  [[ "$(sed -n 1p "$T/judge.1")$(grep '^- P2' "$T/judge.1")" != *"Checks survey scope"*"Reviews chart PRs"* ]] || false
+  # the same items in another member order: the same order, the same ids, and the grades still go to their authors
+  awk '/^\| volume \|/{v=$0; next} {print} /^\| handoff \|/{print v}' "$AGENT_SCOUT_CONFIG" >"$T/cfg" && mv "$T/cfg" "$AGENT_SCOUT_CONFIG"
+  [ "$(grep -n '^| volume |' "$AGENT_SCOUT_CONFIG" | cut -d: -f1)" -gt "$(grep -n '^| handoff |' "$AGENT_SCOUT_CONFIG" | cut -d: -f1)" ]
+  run "$AS" convene --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+f={(x["member"],x["kind"]):x["fit"] for x in json.load(sys.stdin)["judge"]["grades"]}
+assert f=={("volume","survey"):2,("volume","chart-review"):0,("friction","survey"):1,("friction","db-upgrade"):2}, f
+'
+  run "$AS" evaluate scope-helper --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+r={v["member"]:v["grounded"] for v in json.load(sys.stdin)["results"]["scope-helper"]["reviews"]}
+assert r=={"friction":2,"handoff":0,"volume":2}, r
+'
+  blind_items "$CALLS.judge.judge" | diff "$T/judge.1" -
+  blind_items "$CALLS.judge.egrade" | diff "$T/egrade.1" -
 }
 
 @test "review: computed from records, not the member; a member under the line is benched in the config" {
@@ -381,7 +428,8 @@ EOF
   # awk, not sed: a "\n" in a sed replacement is a newline in GNU sed and a plain "n" in BSD sed
   awk '{print} /^- slices: 3$/{print "- hold_below: 1"}' "$AGENT_SCOUT_CONFIG" >"$AGENT_SCOUT_CONFIG.tmp" && mv "$AGENT_SCOUT_CONFIG.tmp" "$AGENT_SCOUT_CONFIG"
   grep -qx -- "- slices: 3" "$AGENT_SCOUT_CONFIG" && grep -qx -- "- hold_below: 1" "$AGENT_SCOUT_CONFIG"
-  sed -i.bak 's/{"id":"P1","evidence":2,"fit":2/{"id":"P1","evidence":2,"fit":0/; s/{"id":"P3","evidence":2,"fit":1/{"id":"P3","evidence":2,"fit":0/' "$AGENT_SCOUT_CMD"
+  sed -i.bak 's/"Checks survey scope": \[2, 2\]/"Checks survey scope": [2, 0]/; s/"Scope check": \[2, 1\]/"Scope check": [2, 0]/' "$AGENT_SCOUT_CMD"
+  grep -q '"Scope check": \[2, 0\]' "$AGENT_SCOUT_CMD"
   run "$AS" convene --json
   echo "$output" | python3 -c '
 import json,sys
