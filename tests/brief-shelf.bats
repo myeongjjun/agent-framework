@@ -262,6 +262,40 @@ remaining: none" >/dev/null
   [ ! -f "$HOME/.cache/cmux/brief-closed.jsonl" ]
 }
 
+# 12-01: a session that ran no commit was refused a card because a sib prompt in a Bash heredoc and a quoted
+# argument held the words 'git commit'. Only a git commit/merge/cherry-pick/revert/push run by the shell counts.
+words_session() {
+  python3 - "$HOME/.claude/projects/p/sid-a.jsonl" <<'PY2'
+import json, sys
+cmds = ["cat > /tmp/p.md <<'EOF'\nGoal: compare.\nDone when: git commit locally (no push), then git merge the branch.\nEOF\nsib spawn x-post --prompt-file /tmp/p.md",
+        'sib send x-post "when you are done, git commit and git push"',
+        "echo 'next: git cherry-pick abc' && grep -n 'git commit' notes.md"]
+with open(sys.argv[1], "a") as f:
+    for c in cmds:
+        f.write(json.dumps({"type": "assistant", "timestamp": "2025-11-25T02:05:00Z",
+                            "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": c}}]}}) + "\n")
+PY2
+}
+
+@test "shelve (12-01): 'git commit' inside a heredoc or a quoted message is not a commit; the card is written" {
+  words_session
+  run shelve
+  [ "$status" -eq 0 ]
+  [ -n "$(ls "$SHELF")" ]
+}
+
+@test "shelve (12-01): a real commit after cd, with git -C, or a merge still blocks the card" {
+  for c in 'cd ~/work && git -C . commit -qm x' 'if true; then git merge --ff-only topic; fi' 'git -C ~/work cherry-pick abc'; do
+    rm -rf "$SHELF"
+    python3 -c 'import json,sys; print(json.dumps({"type":"assistant","timestamp":"2025-11-25T02:05:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":sys.argv[1]}}]}}))' "$c" \
+      >> "$HOME/.claude/projects/p/sid-a.jsonl"
+    run shelve
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"선반에 올리지 않음"*"git"* ]] || false
+    sed -i.bak '$d' "$HOME/.claude/projects/p/sid-a.jsonl"
+  done
+}
+
 @test "close gate: a root report with a pending question in running does not close until running is none" {
   shelve
   python3 "$BRIEF" report "done-report: ready

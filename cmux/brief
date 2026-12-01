@@ -3797,9 +3797,9 @@ REPORT_KIND = re.compile(r"^[\s\-*`]*kind:\s*\**\s*(root|work)\b", re.M)
 REPORT_STATE = re.compile(r"^[\s*`]*done-report:?\s*\**\s*(not-ready|ready|parked)\b")
 REPORT_RUNNING = re.compile(r"^[\s\-*`]*running:?\s*(.*)$", re.M | re.I)
 RUNNING_NONE = re.compile(r"(?:none|없음|no|n/?a|-)?\s*[.。]?", re.I)
-# 세션이 대화 중에 돌린 `git commit`·`git push`: 적용까지 간 일이라 새 뿌리가 아니다(11-25: 조사로 배치됐지만 사용자가
-# 그 pane 에서 적용을 시켜 커밋을 push 한 세션을, 데스크가 '방향 논의'로 보고 카드를 쓰게 한 뒤 닫았다. ADR-011)
-GIT_APPLY = re.compile(r"\bgit\b(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+(?:commit|push)\b")
+# 세션이 대화 중에 돌린 `git commit`·`push`·`merge`·`cherry-pick`·`revert`: 적용까지 간 일이라 새 뿌리가 아니다(11-25: 조사로
+# 배치됐지만 사용자가 그 pane 에서 적용을 시켜 커밋을 push 한 세션을, 데스크가 '방향 논의'로 보고 카드를 쓰게 한 뒤 닫았다. ADR-011)
+GIT_APPLY = {"commit", "push", "merge", "cherry-pick", "revert"}
 ROOT_QUIET = 60 * 60  # 새 뿌리 세션은 사용자가 그 pane 에 이만큼 손대지 않은 뒤에 닫는다(parked 는 사용자가 미룬 것이라 예외)
 OFFER_MAX = 3  # 데스크가 제안해도 답이 없으면 이 횟수에서 parked 로 내린다(월요일 목록에만 보인다)
 OFFER_GAP = 7 * 86400  # 같은 카드는 이 간격 안에 다시 제안하지 않는다
@@ -4148,11 +4148,50 @@ def applied(x):
                     if isinstance(b, dict) and b.get("type") == "tool_use"] if isinstance(c, list) else []
             p = o.get("payload") or {}
             if p.get("type") == "function_call":  # Codex
-                cmds.append(str(p.get("arguments", "")))
+                cmds.append(codex_command(p.get("arguments")))
             for cmd in cmds:
-                m = GIT_APPLY.search(cmd)
-                if m:
-                    return " ".join(cmd[m.start():].split())[:80]
+                run = git_applied(cmd)
+                if run:
+                    return run
+    return None
+
+
+def codex_command(args):
+    """The shell text of a Codex function_call: `cmd`, or the script of `command: [bash, -lc, script]`."""
+    try:
+        a = json.loads(args) if isinstance(args, str) else args
+    except ValueError:
+        return str(args or "")
+    if not isinstance(a, dict):
+        return str(args or "")
+    c = a.get("cmd") or a.get("command") or ""
+    if isinstance(c, list):
+        c = c[2] if len(c) >= 3 and c[1] in ("-c", "-lc") else " ".join(map(str, c))
+    return str(c)
+
+
+_TREE_CHECK = []
+
+
+def git_applied(cmd):
+    """The `git commit/push/merge/cherry-pick/revert` this shell command runs (80자), or None. The words inside a
+    heredoc body or a quoted argument (a sib prompt, a message) are not run (12-01: a prompt naming 'git commit'
+    kept a session that ran no commit off the shelf). Reads the command with bin/shared-tree-check's shell reader."""
+    if "git" not in cmd:
+        return None
+    if not _TREE_CHECK:
+        import importlib.util
+        from importlib.machinery import SourceFileLoader
+        loader = SourceFileLoader("shared_tree_check", os.path.join(REPO, "bin/shared-tree-check"))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(mod)
+        _TREE_CHECK.append(mod)
+    tc = _TREE_CHECK[0]
+    shell, _ = tc.shell_text(cmd)
+    quoted = tc.quoted_spans(shell)
+    for m in tc.GIT.finditer(shell):
+        if m.group(2) in GIT_APPLY and not any(a <= m.start(2) < b for a, b in quoted):
+            return " ".join(shell[shell.find("git", m.start()):m.end()].split())[:80]
     return None
 
 
