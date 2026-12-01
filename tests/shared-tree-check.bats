@@ -331,3 +331,69 @@ edit_bash_at() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
 }
+
+# edit_bash_stdin <session> <epoch> <abs path[,...]> [cwd] — edit_bash with the command text read
+# verbatim from stdin (quotes, newlines and $(...) kept as the transcript holds them)
+edit_bash_stdin() {
+  python3 -I - "$1" "$(iso "$2")" "$3" "${4:-$R}" "$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl" "$(cat)" <<'PY'
+import json, sys
+sid, ts, files, cwd, out, cmd = sys.argv[1:]
+tid = "m" + ts
+use = {"type": "assistant", "cwd": cwd, "sessionId": sid, "timestamp": ts, "message": {"role": "assistant",
+       "content": [{"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": cmd}}]}}
+res = {"type": "user", "cwd": cwd, "sessionId": sid, "timestamp": ts, "message": {"role": "user",
+       "content": [{"type": "tool_result", "tool_use_id": tid, "content": "ok"}]},
+       "toolUseResult": {"stdout": "", "bashEditDiff": {"files": [{"filePath": f, "hunks": []} for f in files.split(",")]}}}
+with open(out, "a") as fh:
+    fh.write(json.dumps(use) + "\n" + json.dumps(res) + "\n")
+PY
+}
+
+@test "a Bash call that only sends a message naming tree files → passes; a real edit next to a message still counts (12-01)" {
+  # Real 12-01 line (shortened): session B wrote a message into its scratchpad with
+  # `cat > port.md <<'EOF'` and sent it with sib send. The text names tests/brief-report.bats,
+  # and holds "cmux" and "brief" as prose words. Meanwhile session A edited cmux/brief and
+  # tests/brief-report.bats; B's bashEditDiff recorded them.
+  now=$(date +%s); S="$T/scratchpad"; mkdir -p "$S" "$R/cmux" "$R/tests"
+  echo mine >cmux/brief; echo mine >tests/brief-report.bats
+  edit_tool sess-A $((now - 300)) "$R/cmux/brief"; edit_tool sess-A $((now - 290)) "$R/tests/brief-report.bats"
+  sed "s|@S@|$S|g" <<'CMD' | edit_bash_stdin sess-B $((now - 60)) "$R/cmux/brief,$R/tests/brief-report.bats"
+cat > @S@/port.md <<'EOF'
+SYNTHESIS: your branch is the merge base. Then fix/port these, each with a bats test:
+3. `brief report` from stdin keeps the text exactly; a missing cmux executable still writes the ledger record.
+4. Field lint: separators: ` / `, `|`, `·`, bullets `-`/`*`, bold `**x:**`, any case.
+8. Port from Codex: XDG_DATA_HOME in tests/brief-report.bats setup; a bridge in orch.md itself.
+EOF
+sib send desk-jira-slots-claude "$(cat @S@/port.md)" 2>&1 | tail -1
+sib send desk-jira-slots-codex "SYNTHESIS: stop work; fixes to cmux/brief and tests/brief-report.bats are ported there." 2>&1 | tail -1
+CMD
+  # the other senders and echo/printf into a non-tree file
+  edit_bash_stdin sess-B $((now - 50)) "$R/cmux/brief" <<'CMD'
+brief report "done-report: ready — did: cmux/brief fix" && echo 'see cmux/brief' >>/dev/null; printf '%s\n' "cmux/brief" > notes.txt
+CMD
+  git add cmux/brief tests/brief-report.bats
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+  # a message next to a real edit, a heredoc script, a redirect into the file, $(...) in a message
+  edit_bash_stdin sess-C $((now - 40)) "$R/cmux/brief" <<'CMD'
+sib send x "fixing cmux/brief now"; sed -i '' 's/a/b/' cmux/brief
+CMD
+  edit_bash_stdin sess-D $((now - 30)) "$R/tests/brief-report.bats" <<'CMD'
+echo "line" > "tests/brief-report.bats"
+CMD
+  edit_bash_stdin sess-E $((now - 20)) "$R/cmux/brief" <<'CMD'
+cat <<'EOF' | python3
+open('cmux/brief', 'a').write('x')
+EOF
+CMD
+  edit_bash_stdin sess-F $((now - 10)) "$R/cmux/brief" <<'CMD'
+echo "$(sed -i '' 's/a/b/' cmux/brief)"
+CMD
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cmux/brief: edited by session sess-C"* ]] || false
+  [[ "$output" == *"tests/brief-report.bats: edited by session sess-D"* ]] || false
+  [[ "$output" == *"cmux/brief: edited by session sess-E"* ]] || false
+  [[ "$output" == *"cmux/brief: edited by session sess-F"* ]] || false
+  [[ "$output" != *"sess-B"* ]] || false
+}

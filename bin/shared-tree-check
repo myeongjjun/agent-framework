@@ -22,7 +22,9 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
     {x} (an f-string) or * matches one path component; `cp x/<name> <dir>/`
     counts. This drops files another process changed while the command ran,
     including the case where the command works on a copy with the same
-    relative name in a scratchpad or worktree (12-01).
+    relative name in a scratchpad or worktree (12-01). Message text is not read
+    for names: a heredoc fed to cat/tee/a sender, and a quoted argument of a
+    sender (sib send, brief, cmux send/message, echo, printf) (12-01).
   - Bash calls whose recorded edit diff names the file and whose command runs
     a git operation that writes file content without naming the file, in this
     tree (the cwd at that point, after `cd` and `git -C`, is inside this tree and
@@ -97,9 +99,12 @@ def names_file(cmd, cwd, path):
     if base not in cmd:
         return False
     target = os.path.realpath(path)
-    _, events = shell_text(cmd)
+    shell, events = shell_text(cmd)
+    text = cmd
+    for a, b in message_spans(cmd, shell):
+        text = text[:a] + " " * (b - a) + text[b:]
     named, into_dir = False, False
-    for m in WORD.finditer(cmd):
+    for m in WORD.finditer(text):
         here, env = state_at(m.start(), cwd, events)
         p = resolve(m.group(0), here, env)
         if os.path.isabs(p) and os.path.realpath(p) == os.path.dirname(target):
@@ -124,6 +129,37 @@ def shell_text(cmd):
                     + [(m.start(), "set", (m.group(1), m.group(3))) for m in ASSIGN.finditer(shell)],
                     key=lambda e: e[0])
     return shell, events
+
+
+SENDER = r"""(?:sib\s+send|brief\s+(?:send|report|note|shelve)|cmux\s+(?:send|notify|agent\s+message|message)|echo|printf)"""
+SENDS = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*""" + SENDER + r"""\b""")
+DATA_IN = re.compile(r"""\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:cat|tee|""" + SENDER + r""")\b""")
+
+
+def message_spans(cmd, shell):
+    """Spans of message text: words there are not files the command works on (12-01).
+      - a heredoc body fed to cat, tee or a sender, with no pipe after it on its line
+        (`cat > note.md <<EOF`, `brief report <<EOF`); a script's heredoc still counts;
+      - a quoted argument of a sender (sib send, brief send/report/note/shelve, cmux
+        send/notify/message, echo, printf), unless it holds $( or ` (it runs code)
+        or is a redirect target (`echo x > "file"`).
+    Not seen: a message file that a later command runs as a script."""
+    spans = []
+    for m in HEREDOC.finditer(cmd):
+        cut = max(shell.rfind(c, 0, m.start()) for c in ";&|(){}\n")
+        rest = cmd[m.end(2):m.start(3)]
+        if DATA_IN.match(shell, cut + 1) and "|" not in rest:
+            spans.append((m.start(3), m.end(3)))
+    quoted = quoted_spans(shell)
+    for m in SENDS.finditer(shell):
+        end = next((i for i in range(m.end(), len(shell)) if shell[i] in ";&|\n"
+                    and not any(a <= i <= b for a, b in quoted)), len(shell))
+        for a, b in quoted:
+            body = shell[a:b + 1]
+            if m.end() <= a < end and not (body[0] == '"' and ("$(" in body or "`" in body)) \
+                    and not re.search(r"[<>]\s*$", shell[m.end():a]):
+                spans.append((a, b + 1))
+    return spans
 
 
 def state_at(at, cwd, events):
