@@ -257,8 +257,9 @@ On `UNCONFIRMED` (exit 5), report it as is and attach a screen snapshot
   prompt through it (inline, `--queue`), `sib send <slug>` execs it (no
   plain-send fallback; `--queue` passes through), and `brief send` (the
   desk) calls it — `--queue` for a working session, never
-  `cmux agent message`, which wakes the workspace's agent rather than the
-  pane's (11-23: a desk message reached the wrong session).
+  `cmux agent message`, to keep one deliverer. cmux 0.65.2 delivers per
+  surface (12-01 probe: two panes in one workspace each got only their own
+  message); the 11-23 read of a desk message by another session is history.
 - **`/collab`** — orchestrates its own workers via sib; it uses
   `pane-deliver.sh` for mid-flight nudges to a worker.
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env bats
 # brief send / brief done: the desk's one path to hand work to an open session.
 # One deliverer (pane-deliver, as `sib send` and /pane-msg): an idle pane gets the text typed in, a
-# busy pane gets it in its own input queue, an approval screen gets nothing. Never a cmux message:
-# cmux wakes the workspace's agent, not the pane's (a message to one pane can reach another
-# agent in the same workspace). Every outcome says which one happened.
+# busy pane gets it in its own input queue, an approval screen gets nothing. Never a cmux message,
+# to keep one deliverer. cmux 0.65.2 delivers per surface (12-01 probe: two panes in one workspace
+# each got only their own message); the 11-23 cross-pane read is history. Every outcome says which
+# one happened.
 # cmux and pane-deliver are stubbed; no live pane is touched.
 
 BRIEF="$BATS_TEST_DIRNAME/../cmux/brief"
