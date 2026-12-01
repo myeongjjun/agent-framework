@@ -232,3 +232,102 @@ codex_patch() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"bin/tool: edited by session 01a2-codex-B"* ]] || false
 }
+
+# edit_bash_at <session> <start epoch> <end epoch> <abs path[,...]> <command> [cwd] — a Bash call that ran
+# from start to end (the tool_use line is stamped at start + 14 ms, its result at end)
+edit_bash_at() {
+  local id="g$2$RANDOM" cwd="${6:-$R}" files="" f
+  for f in ${4//,/ }; do files="$files${files:+,}{\"filePath\":\"$f\",\"hunks\":[]}"; done
+  printf '{"type":"assistant","cwd":"%s","sessionId":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' \
+    "$cwd" "$1" "$(iso "$2" | sed 's/\.000Z$/.014Z/')" "$id" "$5" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"ok"}]},"toolUseResult":{"stdout":"","bashEditDiff":{"files":[%s]}}}\n' \
+    "$cwd" "$1" "$(iso "$3")" "$id" "$files" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
+}
+
+@test "another session's git stash pop / revert --no-commit, which names no file, rides along → the pre-commit hook refuses it" {
+  mkdir -p "$T/hooks"
+  printf '#!/bin/sh\nexec "%s"\n' "$CK" >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
+  git config core.hooksPath "$T/hooks"
+  now=$(date +%s)
+  echo mine >>bin/tool;   edit_tool sess-A $((now - 60)) "$R/bin/tool"
+  echo theirs >>bin/tool; edit_bash sess-B $((now - 5)) "$R/bin/tool" "git stash pop && git status --short"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run git commit -qm mine
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bin/tool: edited by session sess-B"* ]] || false
+  [ "$(git rev-list --count HEAD)" -eq 1 ]
+  # same with git -C from elsewhere, and a revert --no-commit after a cd
+  rm "$SHARED_TREE_TRANSCRIPTS/p/sess-B.jsonl"; mkdir -p "$T/elsewhere"
+  edit_bash sess-C $((now - 4)) "$R/bin/tool" "git -C $R revert --no-commit HEAD~1" "$T/elsewhere"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+  edit_bash sess-D $((now - 3)) "$R/bin/tool" "cd $R && git checkout HEAD~3 -- bin" "$T/elsewhere"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-D"* ]] || false
+}
+
+@test "git operations that are not another session's uncommitted content → pass" {
+  now=$(date +%s); mkdir -p "$T/elsewhere"
+  echo mine >>bin/tool; edit_tool sess-A $((now - 60)) "$R/bin/tool"
+  # resets to HEAD / moves HEAD / reads only
+  edit_bash sess-B $((now - 9)) "$R/bin/tool" "git stash && git checkout -- .; git restore bin"
+  edit_bash sess-B $((now - 8)) "$R/bin/tool" "git pull --ff-only && git rebase origin/main; git switch main; git checkout main"
+  edit_bash sess-B $((now - 7)) "$R/bin/tool" "git apply --check x.diff; git log --oneline; git status"
+  # a branch switch with a redirect; git text inside a quoted argument (a sed script)
+  edit_bash sess-B $((now - 7)) "$R/bin/tool" "git checkout -q main 2>/dev/null; git checkout main >/dev/null 2>&1"
+  edit_bash sess-B $((now - 7)) "$R/bin/tool" "sed -i '' 's|git stash \\\\&\\\\& git checkout x y|z|' notes.md"
+  # the git text sits in a heredoc body (a script's text), not shell
+  edit_bash sess-B $((now - 6)) "$R/bin/tool" "cat >notes.md <<'EOF'\\nthen run: git stash pop\\nEOF"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+}
+
+@test "a git operation in another tree (a scratchpad worktree, or one nested in this tree) → passes (12-01 shape)" {
+  now=$(date +%s)
+  W="$T/scratchpad/merge-wt"; git worktree add -q --detach "$W" HEAD
+  N="$R/.claude/worktrees/x"; mkdir -p "$R/.claude/worktrees"; git worktree add -q --detach "$N" HEAD
+  echo mine >>bin/tool; edit_tool sess-A $((now - 60)) "$R/bin/tool"
+  edit_bash sess-B $((now - 9)) "$R/bin/tool" "cd $R && WT=$W && cd \\\"\$WT\\\" && git stash pop"
+  edit_bash sess-B $((now - 8)) "$R/bin/tool" "git -C $W cherry-pick -n abc123"
+  edit_bash sess-B $((now - 7)) "$R/bin/tool" "git revert --no-commit HEAD" "$N"
+  edit_bash sess-B $((now - 6)) "$R/bin/tool" "git stash pop" "$T/gone"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+}
+
+@test "a revert or cherry-pick that commits its own result → passes; one stopped on a conflict → blocked" {
+  now=$(date +%s)
+  # B's revert ran from now-3 to now-1 and committed bin/tool at now-2
+  echo reverted >>bin/tool
+  GIT_COMMITTER_DATE="@$((now - 2)) +0000" GIT_AUTHOR_DATE="@$((now - 2)) +0000" git commit -qam revert
+  edit_bash_at sess-B $((now - 3)) $((now - 1)) "$R/bin/tool" "git revert --no-edit HEAD~1"
+  echo mine >>bin/tool; edit_tool sess-A "$now" "$R/bin/tool"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+  # a cherry-pick that stopped on a conflict leaves its content uncommitted
+  edit_bash_at sess-C $((now - 1)) "$now" "$R/bin/tool" "git cherry-pick def456 2>&1 | tail -3"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+}
+
+@test "a Bash call that edits a file and commits it in the same command → its result time does not count (12-01)" {
+  # Real 12-01 line: `sed -i ... bin/shared-tree-check && git commit --only ...` started at
+  # 20:55:57.014, committed at 20:55:57 (git keeps whole seconds) and recorded its result at 20:55:59.
+  now=$(date +%s)
+  echo fixed >>bin/tool
+  GIT_COMMITTER_DATE="@$((now - 3)) +0000" GIT_AUTHOR_DATE="@$((now - 3)) +0000" git commit -qam fix
+  edit_bash_at sess-B $((now - 3)) "$now" "$R/bin/tool" "sed -i '' 's/a/b/' bin/tool && git commit --only bin/tool -qm fix"
+  echo mine >>bin/tool; edit_tool sess-A "$now" "$R/bin/tool"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+  # without a commit in the command, the same edit still counts
+  edit_bash_at sess-C $((now - 3)) "$now" "$R/bin/tool" "sed -i '' 's/a/b/' bin/tool"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+}

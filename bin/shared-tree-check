@@ -23,6 +23,32 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
     counts. This drops files another process changed while the command ran,
     including the case where the command works on a copy with the same
     relative name in a scratchpad or worktree (12-01).
+  - Bash calls whose recorded edit diff names the file and whose command runs
+    a git operation that writes file content without naming the file, in this
+    tree (the cwd at that point, after `cd` and `git -C`, is inside this tree and
+    not inside another worktree under it):
+      git stash pop|apply, git apply (not --cached/--check/--stat), git checkout
+      <ref> -- <path>, git restore --source=<ref>, git revert, git cherry-pick,
+      git am, git merge --squash.
+    Such an edit is timed at the command's start, so a revert or cherry-pick that
+    commits its own result does not count; one that stops on a conflict or ran
+    with --no-commit does.
+    Not counted, with the reason:
+      - git operations that only reset files to HEAD or the index (git stash,
+        git checkout -- <path>, git restore <path>, git reset): the file then
+        holds nothing uncommitted, so nothing of it can ride along;
+      - git operations that move HEAD (git merge, pull, rebase, switch,
+        checkout <branch>, reset <ref>): the file then matches a commit, but
+        its last commit can be older than the command, so it cannot be told
+        apart from a later edit; and while such an operation stops on a
+        conflict, git itself refuses every commit;
+      - a file another session changed while the git command ran: the edit
+        diff lists it as well (a git command runs for about a second);
+      - git with --git-dir / --work-tree, and patch(1).
+  A Bash call that also commits in this tree (git commit, revert, cherry-pick,
+  am, merge) is timed at its start: `sed -i ... && git commit` records its
+  result after the commit it made, though that commit holds the edit (12-01).
+  A start is cut to the whole second, as a commit's time is.
 Subagent lines carry their parent's sessionId, so a session's own subagents
 count as self.
 
@@ -55,6 +81,7 @@ def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
+GIT = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|xargs|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*git((?:\s+(?:-C\s+\S+|-c\s+\S+|--?[\w-]+(?:=\S+)?))*)\s+([\w-]+)([^;&|\n)]*)""")
 WORD = re.compile(r"""[^\s;|&()<>"'`=,]+""")
 HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1[^\n]*\n(.*?\n)[ \t]*\2[ \t]*(?=\n|$)""", re.S)
 CD = re.compile(r"""(?:^|[;&|(){}\n])\s*cd\s+(['"]?)([^\s;&|)'"]+)\1""")
@@ -70,21 +97,10 @@ def names_file(cmd, cwd, path):
     if base not in cmd:
         return False
     target = os.path.realpath(path)
-    shell = HEREDOC.sub(lambda m: m.group(0)[:m.start(3) - m.start(0)] + " " * len(m.group(3))
-                        + m.group(0)[m.end(3) - m.start(0):], cmd)
-    events = sorted([(m.start(), "cd", m.group(2)) for m in CD.finditer(shell)]
-                    + [(m.start(), "set", (m.group(1), m.group(3))) for m in ASSIGN.finditer(shell)],
-                    key=lambda e: e[0])
+    _, events = shell_text(cmd)
     named, into_dir = False, False
     for m in WORD.finditer(cmd):
-        here, env = cwd, {}
-        for pos, kind, val in events:
-            if pos >= m.start():
-                break
-            if kind == "cd":
-                here = resolve(val, here, env)
-            else:
-                env[val[0]] = expand(val[1], env)
+        here, env = state_at(m.start(), cwd, events)
         p = resolve(m.group(0), here, env)
         if os.path.isabs(p) and os.path.realpath(p) == os.path.dirname(target):
             into_dir = True  # `cp other/<name> <dir>/`: the file's directory is named
@@ -98,6 +114,118 @@ def names_file(cmd, cwd, path):
         if os.path.realpath(p) == target or pattern(os.path.realpath(p), target):
             return True
     return named and into_dir
+
+
+def shell_text(cmd):
+    """The command with heredoc bodies blanked out, and its `cd` / VAR=value events."""
+    shell = HEREDOC.sub(lambda m: m.group(0)[:m.start(3) - m.start(0)] + " " * len(m.group(3))
+                        + m.group(0)[m.end(3) - m.start(0):], cmd)
+    events = sorted([(m.start(), "cd", m.group(2)) for m in CD.finditer(shell)]
+                    + [(m.start(), "set", (m.group(1), m.group(3))) for m in ASSIGN.finditer(shell)],
+                    key=lambda e: e[0])
+    return shell, events
+
+
+def state_at(at, cwd, events):
+    """The cwd and the variables in effect at this position of the command."""
+    here, env = cwd, {}
+    for pos, kind, val in events:
+        if pos >= at:
+            break
+        if kind == "cd":
+            here = resolve(val, here, env)
+        else:
+            env[val[0]] = expand(val[1], env)
+    return here, env
+
+
+def writes_content(sub, args):
+    """Does this git subcommand write file content that is not committed by it and not
+    HEAD's or the index's own? (revert / cherry-pick / am commit their result; the
+    caller times them at the command's start, so a committed result does not count.)"""
+    if sub == "stash":
+        return bool(args) and args[0] in ("pop", "apply")
+    if sub == "apply":
+        return not {"--cached", "--check", "--stat", "--numstat", "--summary"} & set(args)
+    if sub in ("revert", "cherry-pick", "am"):
+        return True
+    if sub == "merge":
+        return "--squash" in args
+    if sub == "restore":
+        source = any(a in ("-s", "--source") or a.startswith(("--source=", "-s")) for a in args)
+        staged_only = {"--staged", "-S"} & set(args) and not {"--worktree", "-W"} & set(args)
+        return source and not staged_only
+    if sub == "checkout":
+        if {"-b", "-B", "-p", "--patch", "--orphan"} & set(args):
+            return False
+        if "--" in args:
+            before = [a for a in args[:args.index("--")] if not a.startswith("-")]
+            return bool(before) and len(args) > args.index("--") + 1
+        return len([a for a in args if not a.startswith("-")]) >= 2
+    return False
+
+
+COMMITS = {"commit", "revert", "cherry-pick", "am", "merge"}
+
+
+def git_writes_in(cmd, cwd, root, test=None):
+    """Does the command run, in the tree at root, a git operation that writes file
+    content without naming the file (or, with test, one that test accepts)? The
+    directory is the cwd at that point (after `cd`), then each `-C`; it must exist
+    and its nearest .git must be root's."""
+    test = test or writes_content
+    shell, events = shell_text(cmd)
+    quoted = quoted_spans(shell)
+    for m in GIT.finditer(shell):
+        if any(a <= m.start(2) < b for a, b in quoted):
+            continue  # inside a quoted argument (a sed script, a message), not run by this shell
+        args = [a.strip("'\"") for a in REDIRECT.sub(" ", m.group(3)).split()]
+        if not test(m.group(2), args):
+            continue
+        here, env = state_at(m.start(2), cwd, events)
+        opts = m.group(1).split()
+        for i, o in enumerate(opts[:-1]):
+            if o == "-C":
+                here = resolve(opts[i + 1].strip("'\""), here, env)
+        if here and os.path.isabs(here) and tree_of(here) == os.path.realpath(root):
+            return True
+    return False
+
+
+REDIRECT = re.compile(r"\d*>>?&?\s*\S*|<\s*\S+")
+
+
+def quoted_spans(shell):
+    """The (start, end) spans of single- and double-quoted strings in shell text."""
+    spans, i, n = [], 0, len(shell)
+    while i < n:
+        ch = shell[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in "'\"":
+            j = i + 1
+            while j < n and shell[j] != ch:
+                j += 2 if ch == '"' and shell[j] == "\\" else 1
+            spans.append((i, j))
+            i = j + 1
+            continue
+        i += 1
+    return spans
+
+
+def tree_of(d):
+    """The work tree holding directory d: its nearest ancestor with a .git entry."""
+    d = os.path.realpath(d)
+    if not os.path.isdir(d):
+        return None
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
 
 
 VARIABLE = re.compile(r"\{[^}/]*\}|\$\{?\w+\}?|\*")
@@ -178,7 +306,7 @@ def main():
             continue
         if not any(p in text for p in since):
             continue
-        commands = {}  # Bash tool_use id -> (command text, cwd)
+        commands = {}  # Bash tool_use id -> (command text, cwd, start epoch)
         for line in text.splitlines():
             if '"tool_use"' not in line and '"bashEditDiff"' not in line:
                 continue
@@ -193,28 +321,39 @@ def main():
             if not sid or when is None:
                 continue
             content = (d.get("message") or {}).get("content")
-            touched = []
+            touched = []  # (path, epoch)
             for c in content if isinstance(content, list) else []:
                 if not isinstance(c, dict):
                     continue
                 if c.get("type") == "tool_use":
                     inp = c.get("input") or {}
                     if c.get("name") == "Bash":
-                        commands[c.get("id")] = (str(inp.get("command", "")), d.get("cwd"))
+                        commands[c.get("id")] = (str(inp.get("command", "")), d.get("cwd"), when)
                     elif c.get("name") in EDIT_TOOLS:
-                        touched.append(inp.get("file_path") or inp.get("notebook_path"))
+                        touched.append((inp.get("file_path") or inp.get("notebook_path"), when))
                 elif c.get("type") == "tool_result":
                     res = d.get("toolUseResult")
                     diff = res.get("bashEditDiff") if isinstance(res, dict) else None
                     if not isinstance(diff, dict):
                         continue
-                    cmd, cwd = commands.get(c.get("tool_use_id"), ("", None))
+                    cmd, cwd, start = commands.get(c.get("tool_use_id"), ("", None, None))
+                    git_op = commits = None
                     for f in diff.get("files") or []:
                         path = f.get("filePath") if isinstance(f, dict) else None
-                        if path in since and names_file(cmd, cwd, path):
-                            touched.append(path)
-            for path in touched:
-                hit(sid, when, path, tf)
+                        if path not in since:
+                            continue
+                        if names_file(cmd, cwd, path):
+                            if commits is None:
+                                commits = start is not None and git_writes_in(
+                                    cmd, cwd, root, lambda sub, args: sub in COMMITS)
+                            touched.append((path, int(start) if commits else when))
+                            continue
+                        if git_op is None:
+                            git_op = start is not None and git_writes_in(cmd, cwd, root)
+                        if git_op:
+                            touched.append((path, int(start)))
+            for path, at in touched:
+                hit(sid, at, path, tf)
 
     cdir = os.environ.get("SHARED_TREE_CODEX_TRANSCRIPTS") or os.path.join(
         os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
