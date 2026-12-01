@@ -117,6 +117,11 @@ Identify the type in Phase 1 and follow the matching flow:
    | `high` (default) | Complex implementation, review |
    | `xhigh` | Architecture-level work, deep audit |
 
+   When the user's model configuration names an effort for the task,
+   the caller MUST use that effort.
+   The caller MUST pass the effort to the Codex spawn as `--effort <effort>`.
+   Without `--effort`, Codex runs at the effort in its own config.
+
 5. Produce one **identical base prompt** for both workers, including:
    - Required outputs (patch, commands run, files changed)
    - What to do if blocked (ask vs assume)
@@ -166,7 +171,7 @@ Dry-run output to show the user (do NOT execute):
 sib spawn "<base_slug>-claude" --worktree -- "<task description>"
 
 ### Worker B — Codex (reasoning=<effort>)
-sib spawn "<base_slug>-codex" --codex --worktree -- "<task description>"
+sib spawn "<base_slug>-codex" --codex --effort <effort> --worktree -- "<task description>"
 
 Worktrees:
   ~/.local/share/sib/worktrees/<repo>-<base_slug>-claude  (branch sib/<base_slug>-claude)
@@ -182,7 +187,7 @@ Proceed? (y/n)
 sib spawn "<base_slug>-claude" --worktree -- "<task description>"
 
 # Worker B — Codex
-sib spawn "<base_slug>-codex" --codex --worktree -- "<task description>"
+sib spawn "<base_slug>-codex" --codex --effort <effort> --worktree -- "<task description>"
 ```
 
 Each call:

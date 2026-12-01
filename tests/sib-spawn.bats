@@ -467,6 +467,22 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   [ "$status" -ne 0 ]
 }
 
+@test "--effort sets the reasoning effort for claude and codex; without it the command is unchanged" {
+  run "$SIB" spawn e-codex --codex --effort xhigh --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec codex --approve-for-me -c model_reasoning_effort=xhigh" "$CMUX_STUB_LOG"
+  run "$SIB" spawn e-claude --effort high --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude --effort high" "$CMUX_STUB_LOG"
+  : > "$CMUX_STUB_LOG"
+  run "$SIB" spawn e-none --codex --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec codex --approve-for-me" "$CMUX_STUB_LOG"
+  ! grep -q "effort" "$CMUX_STUB_LOG" || false
+  run "$SIB" spawn e-bad --effort 'x;rm' --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+}
+
 @test "codex --yolo still bypasses sandbox and approvals" {
   run "$SIB" spawn rev-yolo --codex --yolo --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]

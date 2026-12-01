@@ -21,10 +21,13 @@
 # base session's pane (see /dispatch workspace targeting).
 #
 # Subcommands:
-#   sib spawn <slug> [--codex] [--model <m>] [--yolo] [--base <branch>] [--worktree]
+#   sib spawn <slug> [--codex] [--model <m>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
 #             [--no-report] [--root] [-- <prompt...>]
+#     --effort <level>    reasoning effort, same flag for both agents
+#                         (claude --effort <level> / codex -c model_reasoning_effort=<level>).
+#                         Without it the agent's own config decides.
 #     --agent <name>      claude only: run with that agent definition
 #                         (`claude --agent <name>`, e.g. the desk: orch).
 #                         Codex has no agent definitions: put the role in the brief.
@@ -240,11 +243,12 @@ spawn)
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
-  workdir=""; target_ws=""; new_ws=0; report=1; model=""; root=0
+  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0
   agent_def=""; plugin_dir=""; ws_name=""
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
+    --effort)           shift; effort="${1:?--effort needs a level}" ;;
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
     --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
@@ -288,6 +292,12 @@ spawn)
   if [[ -n "${model}" ]]; then
     [[ "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
     if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -m ${model}"; else agent_cmd+=" --model ${model}"; fi
+  fi
+  # Same for effort: claude --effort <l> / codex -c model_reasoning_effort=<l>.
+  # The agent's CLI rejects a level it does not know.
+  if [[ -n "${effort}" ]]; then
+    [[ "${effort}" =~ ^[a-z]+$ ]] || die "--effort must be a plain level name: ${effort}"
+    if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -c model_reasoning_effort=${effort}"; else agent_cmd+=" --effort ${effort}"; fi
   fi
   [[ -n "${agent_def}" ]] && agent_cmd+=" --agent ${agent_def}"
   if [[ -n "${plugin_dir}" ]]; then
