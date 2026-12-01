@@ -190,7 +190,7 @@ narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
   deliver
   [ "$status" -eq 8 ]
   [[ "$output" == *"2 columns wide"*"widen the pane"* ]] || false
-  ! grep -qE "cmux (send|send-key) " "$CMUX_STUB_LOG"
+  ! grep -qE "cmux (send|send-key) " "$CMUX_STUB_LOG" || false
   [ -z "$(ls -A "$XDG_DATA_HOME/pane-msg" 2>/dev/null)" ]
 }
 
