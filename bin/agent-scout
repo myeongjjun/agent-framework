@@ -57,6 +57,10 @@ Who sits on the committee, the quorum, the judge, the review rule and the schedu
                                                    `brief audit` and desk-eval, the area lead from its Decision log, the
                                                    judge from lifted holds, a member from the `review` records. A standing
                                                    verdict is the user's: --write without `--by user` is refused (exit 3)
+  agent-scout trial <role|path> (--task T | --task-file F) [--codex] [--model M] [--json]
+                                                   one trial call of a role (draft or installed) on a sib pane in its own
+                                                   workspace; the answer goes to <HR>/trial/<run>/answer.md and the pane
+                                                   closes once the answer is written (left open on timeout, exit 1)
   agent-scout roster                               print the roster
   agent-scout board [--watch [--every S]] [--toggle [--surface S]]
                                                    read-only status board in plain Korean: the meeting running now (members,
@@ -659,6 +663,88 @@ def close_panes():
     PANES["made"] = keep + left
     if not keep:
         PANES["workspace"] = PANES["creator"] = None
+
+
+def trial_source(role):
+    """the definition a trial call runs: a draft (HR/agents or a path), else the installed or L1 agent."""
+    for f in (draft_path(role), os.path.join(AGENTS, f"{role}.md"), os.path.join(AGENT_SRC, f"{role}.md")):
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def cmd_trial(args):
+    """one trial call of a role on a sib pane; the pane closes once its answer file is written.
+    The work folder sits under the committee `root`, so `measure` never counts a trial as a use."""
+    if not args or args[0].startswith("-"):
+        die("usage: agent-scout trial <role|path> (--task T | --task-file F) [--codex] [--model M] [--json]", 2)
+    role, src = args[0], trial_source(args[0])
+    if not src:
+        die(f"no definition for {role!r} in {HR}/agents, {AGENTS} or {AGENT_SRC}")
+    task = opt(args, "--task")
+    if opt(args, "--task-file"):
+        try:
+            task = open(opt(args, "--task-file")).read()
+        except OSError as e:
+            die(f"cannot read --task-file: {e}", 2)
+    if not (task or "").strip():
+        die("trial needs a task: --task T or --task-file F", 2)
+    if not os.environ.get("CMUX_WORKSPACE_ID"):
+        die("trial calls run on a cmux pane via sib (run agent-scout inside cmux)")
+    text = open(src).read()
+    fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    m = re.search(r"^model:\s*(\S+)", fm.group(1), re.M) if fm else None
+    runner = "codex" if "--codex" in args else "claude"
+    model = opt(args, "--model") or (m.group(1) if m and runner == "claude" else None)
+    _, rule, _ = load_config()
+    name = slug(os.path.splitext(os.path.basename(role))[0])
+    stamp = f"{today().isoformat()}-trial-{name}-{os.getpid()}"
+    work = os.path.join(os.path.expanduser(str(rule.get("root") or "/private/tmp/agent-scout")), stamp)
+    os.makedirs(work, exist_ok=True)
+    out = os.path.join(work, "answer.md")
+    body = re.sub(r"^---\n.*?\n---\n", "", text, flags=re.S).strip()
+    open(os.path.join(work, "task.md"), "w").write(f"{body}\n\n---\n\n# Task\n\n{task.strip()}\n")
+    ask = ("This is a trial call. Read task.md in this folder: its first part is your agent definition, then the task. "
+           "Do the task as that agent. Do not edit any file except answer.md. Write your whole answer to answer.md "
+           "in this folder, then stop.")
+    slug_ = f"trial-{name}-{os.getpid() % 10000}"
+    argv = ["sib", "spawn", slug_, "--no-report", "--workdir", work, "--new-workspace"]
+    if runner == "codex":
+        argv.append("--codex")
+    model = resolve_model(runner, model) if model else None
+    if model and model != "default":
+        argv += ["--model", model]
+    before = workspaces()
+    p = subprocess.run(argv + ["--", ask], capture_output=True, text=True, timeout=180)
+    made = [w for w, t in workspaces().items() if w not in before and t == f"sib-{slug_}"]
+    if p.returncode != 0:
+        subprocess.run(["sib", "kill", slug_], capture_output=True, text=True)
+        close_workspaces(made)
+        die(f"sib spawn failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[-300:] or '(no output)'}")
+    deadline, size = time.time() + float(E("AGENT_SCOUT_TIMEOUT", "900")), -1
+    while time.time() < deadline:
+        now = os.path.getsize(out) if os.path.exists(out) else -1
+        if now > 0 and now == size:  # written and unchanged over one poll: the writer is done
+            break
+        size = now
+        nap(5)
+    else:
+        die(f"no answer in {out} before the timeout; pane `{slug_}` left open for the desk")
+    keep = os.path.join(HR, "trial", stamp)
+    shutil.copytree(work, keep, dirs_exist_ok=True)
+    shutil.rmtree(work, ignore_errors=True)
+    k = subprocess.run(["sib", "kill", slug_], capture_output=True, text=True)
+    left = close_workspaces([w for w in made if w in workspaces()])
+    answer = os.path.join(keep, "answer.md")
+    res = {"role": role, "definition": src, "runner": runner, "model": model or "default", "pane": slug_,
+           "answer": answer, "closed": k.returncode == 0 and not left}
+    if "--json" in args:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        print(f"trial {role}: answer {answer}")
+        print(f"  pane {slug_} " + ("closed" if res["closed"] else
+                                    f"NOT closed ({(k.stderr or k.stdout).strip()[-200:]}{' ' + ' '.join(left) if left else ''})"))
+    return 0 if res["closed"] else 1
 
 
 def run_scout(scout, rnd, prompt):
@@ -2679,6 +2765,8 @@ def main(argv):
         return cmd_measure(args)
     if cmd == "board":
         return cmd_board(args)
+    if cmd == "trial":
+        return cmd_trial(args)
     if cmd == "roster":
         print("\n".join(roster_lines()))
         return 0

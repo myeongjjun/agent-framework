@@ -643,6 +643,7 @@ case "$cmd" in
     tries=$(cat "$T/tries.$slug" 2>/dev/null || echo 0); echo $((tries + 1)) >"$T/tries.$slug"
     if [ "$tries" -lt "${FAIL_FIRST:-0}" ]; then [ -n "$new" ] && newws >/dev/null; exit 1; fi
     [ -n "$new" ] && { ws=$(newws); echo "$ws" >"$T/owner.$slug"; echo "  workspace: $ws"; }
+    case "$slug" in trial-*) [ -n "$TRIAL_SILENT" ] || { cat "$w/task.md" >"$T/trial-task"; echo "trial answer" >"$w/answer.md"; }; exit 0 ;; esac
     IFS=- read -r _ who rnd _ <<<"$slug"
     SCOUT_NAME=$who SCOUT_ROUND=$rnd "$FAKE" <"$w/task.md" >"$w/answer.json" ;;
   kill) [ -f "$T/owner.$slug" ] && { ws=$(cat "$T/owner.$slug"); grep -vw -- "$ws" "$WS" >"$WS.n"; mv "$WS.n" "$WS"; }; echo "✓ killed $slug" ;;
@@ -699,6 +700,47 @@ codex_models() {
   [[ "$output" == *"member volume"*"proposed 2"* ]]           # members answered on sib panes
   [ "$(wc -l <"$T/made")" -eq 1 ]                              # the committee's one workspace
   [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]
+}
+
+@test "trial: one call of a draft on its own sib pane; the answer is kept and the pane closes" {
+  panes_stub
+  mkdir -p "$T/hr/agents"; printf -- '---\nname: survey-helper\nmodel: opus\n---\nYou help with surveys.\n' >"$T/hr/agents/survey-helper.md"
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" trial survey-helper --task "count last week's surveys" --json
+  echo "$output"
+  [ "$status" -eq 0 ]
+  ans=$(echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["closed"]; print(d["answer"])')
+  [ "$(cat "$ans")" = "trial answer" ]
+  [[ "$ans" == "$T/hr/trial/2037-11-23-trial-survey-helper-"*"/answer.md" ]]
+  grep -q "You help with surveys." "$T/trial-task" && grep -q "count last week's surveys" "$T/trial-task"
+  grep -q "^spawn trial-survey-helper-[0-9]* --no-report --workdir $T/work/.* --new-workspace --model opus" "$T/sib-args"
+  grep -q "^kill trial-survey-helper-" "$T/sib-args"
+  [ -z "$(ls -A "$T/work")" ]                                                       # the work folder is gone
+  [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]   # no pane left
+}
+
+@test "trial: no answer before the timeout leaves the pane open for the desk (exit 1)" {
+  panes_stub
+  printf -- '---\nname: survey-helper\n---\nbody\n' >"$T/agents/survey-helper.md"
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  TRIAL_SILENT=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=0.2 run "$AS" trial survey-helper --task t
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"left open for the desk"* ]]
+  ! grep -q "^kill" "$T/sib-args"
+}
+
+@test "trial: usage, unknown role and no cmux are refused before any pane" {
+  run "$AS" trial
+  [ "$status" -eq 2 ]
+  printf -- '---\nname: survey-helper\n---\nbody\n' >"$T/agents/survey-helper.md"
+  run "$AS" trial survey-helper
+  [ "$status" -eq 2 ]
+  run "$AS" trial nobody --task t
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no definition"* ]]
+  CMUX_WORKSPACE_ID= run "$AS" trial survey-helper --task t
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"via sib"* ]]
 }
 
 @test "board: the live meeting (members, panes, answers, judge), the latest results and the drafts waiting; read only" {
