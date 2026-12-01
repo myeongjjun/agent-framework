@@ -174,7 +174,7 @@ SIB_STATE = os.environ.get("BRIEF_SIB_STATE", os.path.join(HOME, ".local/share/s
 
 
 CMUX_TIMEOUT = float(os.environ.get("BRIEF_CMUX_TIMEOUT", "10"))  # cmux 호출 하나의 초. 넘으면 빈 출력으로 본다
-CMUX_TRIES = 3  # sessions() 가 cmux current 를 읽는 횟수(재시도 2번)
+CMUX_TRIES = int(os.environ.get("BRIEF_CMUX_TRIES", "3"))  # sessions() 가 cmux current 를 읽는 횟수(재시도 2번)
 
 
 class CmuxUnavailable(RuntimeError):
@@ -1849,13 +1849,15 @@ DELIVER = os.environ.get("BRIEF_DELIVER") or next((p for p in (  # BRIEF_DELIVER
     os.path.join(HOME, ".claude/skills/pane-msg/scripts/pane-deliver.sh")) if os.access(p, os.X_OK)), None)
 
 
-def in_transcript(s, text, since, wait=6):
+def in_transcript(s, text, since, wait=float(os.environ.get("BRIEF_TRANSCRIPT_WAIT", "6"))):  # 시험은 0(한 번만 봄)
     """입력창에 넣은 글이 세션의 대화 기록에 들어갔는지: "user"(턴 입력이 됨), "queued"(일하는 중이라 Claude 가
     대기열에 넣음), None. 좁은 pane 은 일하는 중 표시(spinner·esc to interrupt)를 그리지 않아 화면만으로는
     제출을 확인 못 할 때가 있다(11-23 시험: 폭 12자·높이 24줄)."""
     path = transcript(s)
     needle = json.dumps(text[:30], ensure_ascii=False)[1:-1]
-    for _ in range(int(wait * 2)):
+    for i in range(max(1, int(wait * 2))):  # 적어도 한 번은 보고, 마지막 확인 뒤에는 쉬지 않는다
+        if i:
+            time.sleep(0.5)
         for line in reversed(tail(path, 400_000) if path else []):
             if needle not in line:
                 continue
@@ -1869,7 +1871,6 @@ def in_transcript(s, text, since, wait=6):
                 return "user"
             if o.get("type") == "queue-operation" and o.get("operation") == "enqueue":
                 return "queued"
-        time.sleep(0.5)
     return None
 
 

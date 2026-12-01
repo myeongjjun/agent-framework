@@ -103,10 +103,14 @@ screen_tail() {
 # A narrow pane wraps the spinner line ('· Hullaba' / 'llooing…') and cuts
 # the 'esc to interrupt' hint, so the spinner is also matched with spaces
 # and newlines removed (a finished line, '✻ Sautéed for 3s', has no '…').
+# Builtins only: the submit check polls this up to 15 times.
 busy_signal() {
-  grep -qiF 'esc to interrupt' <<<"$1" && return 0
-  grep -qE '^[[:space:]]*(·|✢|✳|✶|✻|✽|\*|\+|•)[[:space:]]+[A-Z][a-z]+(…|\.\.\.)' <<<"$1" && return 0
-  tr -d ' \n' <<<"$1" | grep -qE '(·|✢|✳|✶|✻|✽)[A-Z][a-zA-Z]{1,30}…'
+  local line spin='^[[:space:]]*(·|✢|✳|✶|✻|✽|\*|\+|•)[[:space:]]+[A-Z][a-z]+(…|\.\.\.)' \
+        flat='(·|✢|✳|✶|✻|✽)[A-Z][a-zA-Z]{1,30}…'
+  ( shopt -s nocasematch; [[ "$1" == *'esc to interrupt'* ]] ) && return 0
+  while IFS= read -r line; do [[ "${line}" =~ ${spin} ]] && return 0; done <<<"$1"
+  line="${1//[$' \n']/}"
+  [[ "${line}" =~ ${flat} ]]
 }
 
 tail_text="$(screen_tail)"
@@ -281,7 +285,9 @@ head_needle="$(printf '%s' "${msg_flat:0:24}" | tr -d ' ')"
 tail_needle="$(printf '%s' "${msg_flat: -24}" | tr -d ' ')"
 (( ${#msg_flat} < 24 )) && tail_needle="${head_needle}"
 msg_ns="$(printf '%s' "${msg_flat}" | tr -d ' ')"
-count() { { grep -oF -- "$1" <<<"$2" || true; } | wc -l | tr -d ' '; }
+# Non-overlapping copies of $1 in $2 (grep -oF | wc -l, without the forks:
+# the land loop below runs it up to 60 times).
+count() { local rest="$2" n=0; while [[ -n "$1" && "${rest}" == *"$1"* ]]; do rest="${rest#*"$1"}"; n=$((n + 1)); done; echo "${n}"; }
 tails_before="$(count "${tail_needle}" "${scr_before_ns}")"
 # What follows the last paste placeholder up to the box's bottom rule; fails
 # when no rule follows it.
@@ -295,20 +301,26 @@ after_paste() {
   printf '%s' "${rest%%$'\x01'*}"
 }
 landed=0 text_in=0 head_ok=0 tail_ok=0 tail_new=0 new_paste="" queue_up=0
-for i in $(seq 1 60); do
+# PANE_DELIVER_POLLS / _SUBMIT_POLLS: tests lower them (a stubbed screen
+# changes only on sends and keys, never between two reads).
+for i in $(seq 1 "${PANE_DELIVER_POLLS:-60}"); do
+  # Builtins only in this loop (each fork costs as much as the poll itself);
+  # the same tests as tr -d / grep -qF / comm.
   scr="$(read_screen 200 || true)"
-  scr_ns="$(printf '%s' "${scr}" | tr -d ' \n')"
-  new_paste="$(comm -13 <(printf '%s\n' "${pastes_before}") <(paste_ids <<<"${scr}") | grep . || true)"
+  scr_ns="${scr//[$' \n']/}"
+  new_paste=""
+  [[ "${scr_ns}" == *"[Paste"* ]] \
+    && new_paste="$(comm -13 <(printf '%s\n' "${pastes_before}") <(paste_ids <<<"${scr}") | grep . || true)"
   head_ok=0 tail_ok=0 tail_new=0 text_in=0 queue_up=0
-  grep -qF -- "${head_needle}" <<<"${scr_ns}" && head_ok=1
-  grep -qF -- "${tail_needle}" <<<"${scr_ns}" && tail_ok=1
+  [[ "${scr_ns}" == *"${head_needle}"* ]] && head_ok=1
+  [[ "${scr_ns}" == *"${tail_needle}"* ]] && tail_ok=1
   (( tail_ok )) && (( $(count "${tail_needle}" "${scr_ns}") > tails_before )) && tail_new=1
   (( tail_new || (head_ok && tail_ok) )) && text_in=1
   if [[ -n "${new_paste}" ]] && rest="$(after_paste "${scr_ns}")" \
      && [[ "${msg_ns: -${#rest}}" == "${rest}" || -z "${rest}" ]]; then
     text_in=1
   fi
-  grep -qF 'tab to queue message' <<<"${scr}" && queue_up=1
+  [[ "${scr}" == *'tab to queue message'* ]] && queue_up=1
   if (( text_in && ! queue_up )); then landed=1; break; fi
   if (( i <= 10 )); then sleep 0.1; else sleep 0.5; fi
 done
@@ -362,7 +374,7 @@ sleep 1
 if ! submitted; then
   cmux send-key --surface "${surface}" --workspace "${workspace}" enter >/dev/null
 fi
-for _ in $(seq 1 14); do
+for _ in $(seq 1 "${PANE_DELIVER_SUBMIT_POLLS:-14}"); do
   if submitted; then
     echo "DELIVERED: submitted to ${surface} in ${workspace} (work signal confirmed)."
     exit 0

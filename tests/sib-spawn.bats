@@ -31,6 +31,9 @@ setup() {
   mkdir -p "$WORKDIR"
   # Codex first-turn watch: one look, no wait (tests that need it raise it).
   export SIB_CODEX_TURN_CHECK=0
+  # Polls: a stubbed screen changes only on sends and keys, so more polls
+  # only repeat the same read (production keeps 70 / 60 / 14).
+  export SIB_BOOT_POLLS=3 PANE_DELIVER_POLLS=3 PANE_DELIVER_SUBMIT_POLLS=2
 }
 
 # --- --workdir / --cwd ------------------------------------------------------

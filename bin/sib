@@ -491,15 +491,19 @@ ${prompt}"
   # pending line at MAX_CANON (1024 bytes on macOS): the prompt was cut at
   # 1024 bytes and the submit enter was dropped (2026-10-29 incident). So
   # require the marker at line start, plus claude's input-box rule line.
+  # Both checks take the screen as $1 and use builtins only: the boot loop
+  # reads it once per poll and polls up to 70 times, and every process start
+  # costs as much as the poll itself.
   agent_ui_ready() {
-    local scr
-    scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)" || return 1
+    local scr="$1" line re
     if [[ "${agent}" == "codex" ]]; then
       # Not a numbered option ('› 1. Update now'): that is a start-screen list.
-      grep -qE "^[[:space:]]*${ready_marker}[[:space:]]*(\$|[^[:space:]0-9]|[0-9]+([^.0-9]|\$))" <<<"${scr}"
+      re="^[[:space:]]*${ready_marker}[[:space:]]*(\$|[^[:space:]0-9]|[0-9]+([^.0-9]|\$))"
+      while IFS= read -r line; do [[ "${line}" =~ ${re} ]] && return 0; done <<<"${scr}"
+      return 1
     else
       # (claude follows the marker with U+00A0, not a space — anchor only.)
-      grep -q "^${ready_marker}" <<<"${scr}" && grep -qF '──────────' <<<"${scr}"
+      [[ $'\n'"${scr}" == *$'\n'"${ready_marker}"* && "${scr}" == *'──────────'* ]]
     fi
   }
   # A start screen that blocks the pane until a human answers it. Prints its
@@ -508,29 +512,35 @@ ${prompt}"
   # own marker, and any key picks an option: Enter on the update screen runs
   # `brew upgrade` and ends the pane; on the hooks screen it may trust hooks.
   start_screen() {
-    local scr
-    scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)" || return 1
+    local scr="$1"
     if [[ "${agent}" == "claude" ]]; then
-      grep -qiE 'trust this folder|do you trust the files' <<<"${scr}" && { echo trust; return 0; }
+      # Case-insensitive; start_screen runs in $(...), so the shopt stays there.
+      shopt -s nocasematch
+      [[ "${scr}" == *'trust this folder'* || "${scr}" == *'do you trust the files'* ]] \
+        && { echo trust; return 0; }
     else
-      grep -qE 'Trust this folder\?|Trust and continue' <<<"${scr}" && { echo trust; return 0; }
-      grep -qF 'Update available' <<<"${scr}" && grep -qE 'Update now|Skip until next version' <<<"${scr}" \
+      [[ "${scr}" == *'Trust this folder?'* || "${scr}" == *'Trust and continue'* ]] && { echo trust; return 0; }
+      [[ "${scr}" == *'Update available'* ]] \
+        && [[ "${scr}" == *'Update now'* || "${scr}" == *'Skip until next version'* ]] \
         && { echo "update screen (Update available: Update now / Skip)"; return 0; }
-      grep -qE 'Hooks need review|Trust all and continue' <<<"${scr}" \
+      [[ "${scr}" == *'Hooks need review'* || "${scr}" == *'Trust all and continue'* ]] \
         && { echo "hooks-review screen (Hooks need review: Trust all / Continue without trusting)"; return 0; }
     fi
     return 1
   }
   booted=0; trust_blocked=0; blocked_by=""
-  for i in $(seq 1 70); do
-    # Start screens first: their option list starts with the input marker and
-    # may sit under a rule line, so it can look like the input box.
-    if blocked_by="$(start_screen)"; then
-      [[ "${blocked_by}" == trust ]] && trust_blocked=1
-      break
-    fi
-    if agent_ui_ready; then
-      booted=1; break
+  # SIB_BOOT_POLLS: tests lower it (a stubbed screen changes only on sends).
+  for i in $(seq 1 "${SIB_BOOT_POLLS:-70}"); do
+    if scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)"; then
+      # Start screens first: their option list starts with the input marker and
+      # may sit under a rule line, so it can look like the input box.
+      if blocked_by="$(start_screen "${scr}")"; then
+        [[ "${blocked_by}" == trust ]] && trust_blocked=1
+        break
+      fi
+      if agent_ui_ready "${scr}"; then
+        booted=1; break
+      fi
     fi
     # Adaptive poll: fast (~1s total) at first so a quick boot is caught almost
     # immediately, then back off to 0.5s (≈30s ceiling) for a slow cold start.

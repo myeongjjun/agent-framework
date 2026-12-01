@@ -15,6 +15,9 @@ setup() {
   : > "$CMUX_STUB_LOG"
   IDLE=$'❯ \n──────────────────────'
   MSG="done-request: a long head the agent folded away ... and the tail end of it"
+  # Polls: a stubbed screen changes only on sends and keys, so more polls
+  # only repeat the same read (production keeps 70 / 60 / 14).
+  export PANE_DELIVER_POLLS=3 PANE_DELIVER_SUBMIT_POLLS=2
 }
 
 deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"; }

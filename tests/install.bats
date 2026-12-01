@@ -17,6 +17,8 @@ setup() {
   unset XDG_CONFIG_HOME XDG_DATA_HOME CLAUDE_CONFIG_DIR
   # install.sh ends with `brief render`; never let it reach a live cmux.
   export BRIEF_CMUX=/usr/bin/false
+  # It fails every time: one try, not three with waits between them.
+  export BRIEF_CMUX_TRIES=1
 
   INSTALL="$FW/scripts/install.sh"
   VERIFY="$FW/scripts/verify.sh"

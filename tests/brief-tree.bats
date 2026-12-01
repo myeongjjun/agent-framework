@@ -141,7 +141,8 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   url=$(python3 -c "import json;print(json.load(open('$st'))['url'])")
   srv=$(python3 -c "import json;print(json.load(open('$st'))['server'])")
   br=$(python3 -c "import json;print(json.load(open('$st'))['browser'])")
-  for i in $(seq 30); do [ -f "$STUB/chrome-args" ] && break; sleep 0.1; done
+  # Up to 10s: under a parallel run the stub's start alone can take seconds.
+  for i in $(seq 100); do [ -f "$STUB/chrome-args" ] && break; sleep 0.1; done
   grep -q -- "--app=$url" "$STUB/chrome-args"
   [ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "$url")" = "200" ]
   kill -0 "$srv"; kill -0 "$br"

@@ -17,6 +17,8 @@ setup() {
   mkdir -p "$HOME/.claude/projects/p" "$HOME/bin" "$HOME/.cache/cmux"
   export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_DESK_PANEL="$DESK" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK"
   export BRIEF_DELIVER="$HOME/bin/pane-deliver" STUB="$HOME/stub"; mkdir -p "$STUB"
+  # The stub transcript is written before the send: one look finds it or never will.
+  export BRIEF_TRANSCRIPT_WAIT=0
   state idle
   cat > "$BRIEF_CMUX" <<'EOF'
 #!/usr/bin/env bash

@@ -7,6 +7,11 @@
 # env vars (see below) to simulate failures.
 set -euo pipefail
 
+# Line count of a file with builtins only: this stub runs dozens of times per
+# test, and each forked cat/wc/tr cost more than the rest of the call.
+# (bash 3.2 too: no mapfile, no ${x^^}.)
+nlines() { local n=0 _; [[ -e "$1" ]] && while IFS= read -r _; do n=$((n + 1)); done < "$1"; echo "${n}"; }
+
 log="${CMUX_STUB_LOG:-/dev/null}"
 echo "cmux $*" >> "$log"
 
@@ -24,10 +29,11 @@ fi
 # CMUX_STUB_FAIL_<SUB>_TIMES=N limits it to the first N calls.
 # CMUX_STUB_OUT_<SUB>="<text>": print <text> and exit 0 instead (an answer
 # sib cannot parse).
-key="$(tr 'a-z-' 'A-Z_' <<<"${sub}")"
+key=""  # upper-cased only when some override is set (tr is a process start)
+[[ -n "${!CMUX_STUB_FAIL_*}${!CMUX_STUB_OUT_*}" ]] && key="$(tr 'a-z-' 'A-Z_' <<<"${sub}")"
 fail_var="CMUX_STUB_FAIL_${key}"; times_var="${fail_var}_TIMES"; out_var="CMUX_STUB_OUT_${key}"
 if [[ -n "${!fail_var:-}" ]]; then
-  n=$( (cat "${log}.fail-${sub}" 2>/dev/null || true) | wc -l | tr -d ' ')
+  n=$(nlines "${log}.fail-${sub}")
   if [[ -z "${!times_var:-}" ]] || (( n < ${!times_var} )); then
     echo x >> "${log}.fail-${sub}"
     echo "Error: ${!fail_var}" >&2; exit 1
@@ -94,7 +100,7 @@ case "$sub" in
     # CMUX_STUB_SEND_HOLDS=1: the prompt holds a draft, so a send is refused
     # (like real cmux) until two escapes have cleared it.
     if [[ "$sub" == send && "${CMUX_STUB_SEND_HOLDS:-0}" == 1 ]] \
-       && (( $( (cat "${log}.escapes" 2>/dev/null || true) | wc -l) < 2 )); then
+       && (( $(nlines "${log}.escapes") < 2 )); then
       echo "Error: send: the agent prompt in stub holds text someone is typing, so nothing was sent." >&2
       exit 1
     fi
@@ -113,16 +119,16 @@ case "$sub" in
     # (e.g. a queued codex pane).
     # Staged screens: after N enters show CMUX_STUB_SCREEN3, else after N
     # sends show CMUX_STUB_SCREEN2 (e.g. the text appears only once typed).
-    sends=$( (cat "${log}.sends" 2>/dev/null || true) | wc -l | tr -d ' ')
-    enters=$( (cat "${log}.enters" 2>/dev/null || true) | wc -l | tr -d ' ')
-    escapes=$( (cat "${log}.escapes" 2>/dev/null || true) | wc -l | tr -d ' ')
+    sends=$(nlines "${log}.sends")
+    enters=$(nlines "${log}.enters")
+    escapes=$(nlines "${log}.escapes")
     # CMUX_STUB_SCREEN2=@echo draws the last sent text in claude's input box.
     [[ "${CMUX_STUB_SCREEN2:-}" == @echo && -e "${log}.last" ]] \
-      && CMUX_STUB_SCREEN2="❯ $(cat "${log}.last")"$'\n──────────────────────'
+      && CMUX_STUB_SCREEN2="❯ $(<"${log}.last")"$'\n──────────────────────'
     # CMUX_STUB_SCREEN4=@echo: after the escapes, the box is empty until a send fills it.
     if [[ "${CMUX_STUB_SCREEN4:-}" == @echo ]]; then
       CMUX_STUB_SCREEN4=$'❯ \n──────────────────────'
-      [[ -e "${log}.last" ]] && CMUX_STUB_SCREEN4="❯ $(cat "${log}.last")"$'\n──────────────────────'
+      [[ -e "${log}.last" ]] && CMUX_STUB_SCREEN4="❯ $(<"${log}.last")"$'\n──────────────────────'
     fi
     # Enters win over escapes: a box cleared, refilled and submitted shows the turn.
     if [[ -n "${CMUX_STUB_SCREEN_AFTER_ENTERS:-}" ]] && (( enters >= CMUX_STUB_SCREEN_AFTER_ENTERS )); then
