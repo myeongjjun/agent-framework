@@ -165,7 +165,7 @@ EOF2
 @test "patrol: when the open desk has closed, the new desk takes over patrol" {
   two_desks
   echo '{"snap":{},"pending":{},"notified":0,"desk":"gone-desk"}' > "$HOME/.cache/cmux/brief-patrol.json"
-  sed -i '' '/"panel_id":"SECOND"/d' "$STUB/current.json"
+  sed -i.bak '/"panel_id":"SECOND"/d' "$STUB/current.json" && rm -f "$STUB/current.json.bak"
   CMUX_PANEL_ID=FIRST run python3 "$BRIEF" patrol --read
   [ "$status" -eq 0 ]
   run python3 "$BRIEF" desk

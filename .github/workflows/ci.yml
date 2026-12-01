@@ -29,7 +29,8 @@ jobs:
       - name: Install bats
         run: sudo apt-get update && sudo apt-get install -y bats
       - name: Run bats suite
-        run: bats tests/
+        # Parallel shards, like a local run; fails when any @test did not run.
+        run: tests/run.sh
 
   shellcheck:
     runs-on: ubuntu-latest

@@ -18,7 +18,7 @@ mkdir -p "$BRIEF_CWD"
 # 이 기기에서 끄려면 local.env 에 MORNING_BRIEF=0.
 [ "${MORNING_BRIEF:-1}" = "0" ] && [ "${1:-}" != "--force" ] && exit 0
 
-today=$(date -v-5H +%F)
+today=$(date -v-5H +%F 2>/dev/null || date -d "-5 hours" +%F)  # BSD, then GNU (CI)
 if [ "${1:-}" != "--force" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$today" ]; then
   exit 0
 fi

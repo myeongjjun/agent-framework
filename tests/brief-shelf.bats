@@ -216,7 +216,10 @@ EOF2
 # 11-25 (ADR-011): placed as research, the user approved applying in the pane, the session committed and pushed and
 # asked the user where to run the sync. The desk then told it the task was new-root; it wrote a card with the
 # pending question as an open question, reported kind: root, and the desk closed it 12 minutes after the user's input.
-ago() { date -u -r $(( $(date -u +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ; }
+ago() {  # BSD date -r, then GNU date -d @ (CI)
+  local t=$(( $(date -u +%s) - $1 ))
+  date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ
+}
 
 applied_session() {
   local in asked

@@ -36,7 +36,7 @@ STUB
   grep -qx "sib-arg --agent" "$LOG" && grep -qx "sib-arg orch" "$LOG"
   grep -qx "sib-arg --plugin-dir" "$LOG" && grep -qx "sib-arg $HOME/.config/cmux/brief-mod" "$LOG"
   grep -qx "sib-arg --new-workspace" "$LOG"
-  grep -qx "sib-arg ☀ Desk $(date -v-5H +%m-%d)" "$LOG"
+  grep -qx "sib-arg ☀ Desk $(date -v-5H +%m-%d 2>/dev/null || date -d '-5 hours' +%m-%d)" "$LOG"
   grep -qx "sib-arg $BATS_TEST_TMPDIR/desk" "$LOG"
   grep -qx "sib-arg --no-report" "$LOG"
   grep -qx "sib-arg desk brief" "$LOG"           # the prompt file goes in as the first message
