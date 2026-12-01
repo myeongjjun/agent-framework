@@ -1,6 +1,6 @@
 # Decisions Index
 
-> Last updated: 2026-11-28
+> Last updated: 2026-12-01
 
 ## By Status
 
@@ -17,8 +17,8 @@
 | [007](2026-11-20-brief-report-desk-address.md) | 2026-11-20 | Sessions reach the desk with `brief report`, not a panel id |
 | [008](2026-11-23-codex-runs-in-cmux-panes-only.md) | 2026-11-23 | Codex runs only in cmux panes — no headless `codex exec` |
 | [009](2026-11-25-sib-pretrust-codex-and-committee-panes.md) | 2026-11-25 | sib pre-trust covers Codex siblings, and install lists the unattended pane roots (amends 006) |
-| [009](2026-11-25-idea-shelf-new-root-tasks.md) | 2026-11-25 | New-root tasks leave a card on the idea shelf when they close |
-| [010](2026-11-25-new-root-changes-nothing.md) | 2026-11-25 | A new-root task changes nothing; applied work never goes to the shelf |
+| [010](2026-11-25-idea-shelf-new-root-tasks.md) | 2026-11-25 | New-root tasks leave a card on the idea shelf when they close |
+| [011](2026-11-25-new-root-changes-nothing.md) | 2026-11-25 | A new-root task changes nothing; applied work never goes to the shelf |
 
 ### Proposed
 

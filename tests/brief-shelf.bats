@@ -213,7 +213,7 @@ EOF2
   grep -q '^- 시작한 말 (사용자): "설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?"$' "$SHELF"/*.md
 }
 
-# 11-25 (ADR-010): placed as research, the user approved applying in the pane, the session committed and pushed and
+# 11-25 (ADR-011): placed as research, the user approved applying in the pane, the session committed and pushed and
 # asked the user where to run the sync. The desk then told it the task was new-root; it wrote a card with the
 # pending question as an open question, reported kind: root, and the desk closed it 12 minutes after the user's input.
 ago() { date -u -r $(( $(date -u +%s) - $1 )) +%Y-%m-%dT%H:%M:%SZ; }

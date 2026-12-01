@@ -1,10 +1,10 @@
-# ADR-009: New-root tasks leave a card on the idea shelf when they close
+# ADR-010: New-root tasks leave a card on the idea shelf when they close
 
 - **Date**: 2026-11-25
 - **Status**: Accepted
 - **Deciders**: user (chose option B of the idea-shelf proposal, 2026-11-25), recorded by Claude
 - **Supersedes**: none. **Amends**: ADR-004 (the desk closes finished sessions) with a close gate.
-- **Amended by**: ADR-010 (a new-root task changes nothing; applied work never goes to the shelf).
+- **Amended by**: ADR-011 (a new-root task changes nothing; applied work never goes to the shelf).
 
 ## Context
 
