@@ -556,11 +556,16 @@ def close_workspaces(refs):
 CODEX_MODELS = E("AGENT_SCOUT_CODEX_MODELS") or os.path.join(HOME, ".codex/models_cache.json")
 
 
+def session_default(model):
+    """a model value that means "the session's own model": the spawn passes no --model (sib has no such alias)."""
+    return (model or "").strip().lower() in ("", "inherit", "auto", "default")
+
+
 def resolve_model(runner, model):
     """a Codex model written as a bare family name (`astra`) runs as that family's newest listed model in the
     Codex model cache, so the committee follows new versions without an edit (Claude aliases like `opus` and
     `fable` already do). A full slug (`gpt-6.2-astra`) or `default` passes through unchanged."""
-    if runner != "codex" or not re.fullmatch(r"[a-z]+", model or "") or model == "default":
+    if runner != "codex" or not re.fullmatch(r"[a-z]+", model or "") or session_default(model):
         return model
     try:
         listed = [m for m in json.load(open(CODEX_MODELS)).get("models", []) if m.get("visibility") == "list"]
@@ -629,8 +634,8 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
     argv = ["sib", "spawn", slug_, "--no-report", "--workdir", work]
     if runner == "codex":
         argv.append("--codex")
-    model = resolve_model(runner, model)
-    if model and model != "default":
+    model = None if session_default(model) else resolve_model(runner, model)
+    if model:
         argv += ["--model", model]
     with PANES["lock"]:  # one spawn at a time: the first one creates the committee workspace
         # one attempt: sib says why a spawn failed (an ERR trap and a reason on every path), so a retry
@@ -739,9 +744,7 @@ def cmd_trial(args):
     argv = ["sib", "spawn", slug_, "--no-report", "--workdir", work, "--new-workspace"]
     if runner == "codex":
         argv.append("--codex")
-    if (model or "").strip().lower() in ("", "inherit", "auto", "default"):  # the session's own model: no --model
-        model = None
-    model = resolve_model(runner, model) if model else None
+    model = None if session_default(model) else resolve_model(runner, model)
     if model:
         argv += ["--model", model]
     before = workspaces()

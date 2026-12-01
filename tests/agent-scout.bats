@@ -710,6 +710,20 @@ codex_models() {
   grep -q "spawn scout-friction-propose-.* --model sonnet" "$T/sib-args"
 }
 
+@test "models: a member whose model is inherited (inherit, auto) spawns with no --model, Claude or Codex" {
+  codex_models
+  sed -i.bak 's/^| volume | claude | scout-volume | opus |/| volume | claude | scout-volume | inherit |/; s/^| handoff | codex | scout-handoff | default |/| handoff | codex | scout-handoff | auto |/; s/^- judge: claude:fable/- judge: off/; s/^- vote: on/- vote: off/' "$AGENT_SCOUT_CONFIG"
+  mv "$AGENT_SCOUT_CMD" "$T/fake-scout.real"; panes_stub
+  for a in volume friction handoff; do printf -- "---\nname: scout-%s\n---\nbody\n" $a >"$T/agents/scout-$a.md"; done
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
+  echo "$output"
+  [ "$status" -eq 0 ]
+  grep -q "^spawn scout-volume-propose-" "$T/sib-args" && grep -q "^spawn scout-handoff-propose-.* --codex" "$T/sib-args"
+  ! grep -E "^spawn scout-(volume|handoff)-.*--model" "$T/sib-args" || false
+  grep -q "spawn scout-friction-propose-.* --model sonnet" "$T/sib-args"
+}
+
 @test "models: a judge on the same model as a member is refused, family name or slug" {
   codex_models
   sed -i.bak 's/^- judge: claude:fable/- judge: codex:gpt-6.10-astra/; s/^| handoff | codex | scout-handoff | default |/| handoff | codex | scout-handoff | astra |/' "$AGENT_SCOUT_CONFIG"
