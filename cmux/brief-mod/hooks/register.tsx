@@ -7,7 +7,7 @@
 //   /desk              Desk 패널 열기
 // 그리고 데스크 문서(Desk/YYMMDD.md)의 위 블록을 프롬프트 위 띠와 Desk 패널에 그린다.
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import type { BoardRow, DeskView, Evals, Event, Gauge, Series, TodoItem } from '../types'
 
@@ -302,12 +302,27 @@ async function answer($: EngineInterface, d: Decision, letter: string, option: s
 }
 
 export const register: Register = on => {
+  // session.start 가 한 세션에 두 번 와도(엔진이 같은 시작을 다시 알리는 경우) 명령 등록과 20초 타이머는 한 번만 둔다.
+  // 세션이 끝나면 타이머를 멈추고 다음 시작을 다시 받는다. 다시 불러오기(reload)는 모듈 변수를 새로 시작하고 every 를 멈추므로 따로 다루지 않는다.
+  let timer: Timer | undefined
+  let started = false
   on('session.start', async ($, e, next) => {
+    if (started) return next(e)
+    started = true
     for (const spec of COMMANDS) await $.command.register({ ...spec, immediate: true })
     await $.command.register(DESK_COMMAND)
     await refresh($)
-    $.clock.every(20000, () => void refresh($))
+    timer?.cancel()
+    timer = $.clock.every(20000, () => void refresh($))
     void $.ui.open({ id: PANE, title: 'Desk' })
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    timer?.cancel()
+    timer = undefined
+    started = false
 
     return next(e)
   })
