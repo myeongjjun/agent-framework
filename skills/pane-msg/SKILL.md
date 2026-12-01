@@ -225,6 +225,10 @@ no `esc to interrupt` hint while Claude works. The screen alone then
 cannot prove busy or submit. `brief send` (the desk's path) checks cmux's
 session state first and the session transcript after an `UNCONFIRMED`.
 
+A pane under 4 columns (`PANE_DELIVER_MIN_COLS`) draws its box as `❯…`, and
+no part of the message can show there. The helper refuses it before typing
+(exit 8): widen the pane, then send again.
+
 Never bypass the helper with a bare `cmux send-key` chain: the gates and
 the landed-check are the reliability fix this skill exists for.
 

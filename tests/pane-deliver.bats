@@ -140,7 +140,7 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
 }
 
 @test "a narrow pane's '…' is not quoted as someone's text; the refusal says the box is unreadable" {
-  export CMUX_STUB_SEND_HOLDS=1 CMUX_STUB_SCREEN=$'❯…\n──'
+  export CMUX_STUB_SEND_HOLDS=1 CMUX_STUB_SCREEN=$'❯ …\n─────'
   run "$DELIVER" --surface surface:5 --workspace workspace:1 --ours done-request: -- "$MSG"
   [ "$status" -eq 7 ]
   [[ "$output" == *"too narrow to read"* ]] || false
@@ -181,6 +181,24 @@ narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
   deliver
   [ "$status" -eq 0 ]
   [[ "$output" == *DELIVERED* ]]
+}
+
+# 11-24 leftover: a 2-column pane draws its empty box as '❯…'; no character
+# of the message can ever show, so typing only leaves a draft behind.
+@test "a 2-column pane is refused before anything is typed" {
+  export CMUX_STUB_SCREEN=$'❯…\n──'
+  deliver
+  [ "$status" -eq 8 ]
+  [[ "$output" == *"2 columns wide"*"widen the pane"* ]] || false
+  ! grep -qE "cmux (send|send-key) " "$CMUX_STUB_LOG"
+  [ -z "$(ls -A "$XDG_DATA_HOME/pane-msg" 2>/dev/null)" ]
+}
+
+@test "a 2-column pane is refused under --queue too" {
+  export CMUX_STUB_SCREEN=$'✻\n❯…\n──'
+  run "$DELIVER" --surface surface:5 --workspace workspace:1 --queue -- "$MSG"
+  [ "$status" -eq 8 ]
+  ! grep -qE "cmux (send|send-key) " "$CMUX_STUB_LOG"
 }
 
 @test "a tail that was already on screen before the send is not proof" {

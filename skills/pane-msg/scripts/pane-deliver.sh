@@ -41,6 +41,7 @@
 #   2 usage error                    3 refused: approval prompt or Codex start screen
 #   4 refused: pane busy (no --queue) 5 submitted but unconfirmed — inspect pane
 #   6 target pane gone               7 refused: input box holds text that is not ours
+#   8 refused: pane under PANE_DELIVER_MIN_COLS (4) columns — arrival cannot be seen
 # Stdout names the typed line (TYPED: <line>) and, when the pointer form was
 # used, the file (FILE: <path>).
 set -euo pipefail
@@ -162,6 +163,16 @@ done
 if (( busy )) && (( ! queue )); then
   echo "REFUSED: ${surface} is busy (work signal visible). Re-run with --queue only if the user explicitly chose this target." >&2
   exit 4
+fi
+
+# A pane too narrow to draw one character of the message per line cannot show
+# the text arriving (11-24: a 2-column pane draws its box as '❯…'). Typing
+# would only leave an unconfirmable draft, so refuse before anything is typed.
+min_cols="${PANE_DELIVER_MIN_COLS:-4}"
+rule="$(read_screen 40 | grep -E '^[[:space:]]*(─)+[[:space:]]*$' | tail -1 | tr -d ' ' | sed 's/─/x/g' || true)"
+if [[ -n "${rule}" ]] && (( ${#rule} < min_cols )); then
+  echo "REFUSED: ${surface} is ${#rule} columns wide, too narrow to see the text arrive (needs ${min_cols}) — widen the pane, then send again." >&2
+  exit 8
 fi
 
 msg_flat="$(printf '%s' "${msg}" | tr '\n\t' '  ')"
