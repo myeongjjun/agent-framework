@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""shared-tree-check — stop a commit that sweeps in another session's edits.
+
+Several agent sessions may share one working tree. `git add <file>` stages
+the whole file, so it also stages hunks another session wrote and has not
+committed yet. This check runs at pre-commit time and refuses the commit
+when a staged file was edited by another Claude Code session after that
+file's last commit.
+
+Who is "self": $CLAUDE_CODE_SESSION_ID (set in every Claude Code shell), or
+$SHARED_TREE_SELF. With neither set (a human at the terminal) it does nothing.
+
+Evidence, from the session transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}/projects
+(override with $SHARED_TREE_TRANSCRIPTS):
+  - Edit / Write / MultiEdit / NotebookEdit tool calls on the file;
+  - Bash calls whose recorded edit diff (bashEditDiff) names the file and whose
+    command text names it too. The second condition drops files another
+    process changed while the command ran.
+Subagent lines carry their parent's sessionId, so a session's own subagents
+count as self.
+
+Replay: SHARED_TREE_UNTIL=<epoch> ignores edits after that time (re-check a past commit).
+
+Override, after checking that every staged hunk is yours:
+  SHARED_TREE_OK=1 git commit ...
+
+Exit 0 = clean or skipped, 1 = blocked, 2 = usage error.
+"""
+import datetime
+import glob
+import json
+import os
+import subprocess
+import sys
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+def epoch(ts):
+    try:
+        return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+def main():
+    if os.environ.get("SHARED_TREE_OK") == "1":
+        return 0
+    me = os.environ.get("SHARED_TREE_SELF") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not me:
+        return 0
+    try:
+        root = git("rev-parse", "--show-toplevel").strip()
+        staged = [p for p in git("diff", "--cached", "--name-only", "-z").split("\0") if p]
+    except subprocess.CalledProcessError:
+        return 2
+    if not staged:
+        return 0
+
+    # A file's window opens at its last commit; an edit after that may still be uncommitted.
+    since = {}
+    for rel in staged:
+        out = git("log", "-1", "--format=%ct", "--", rel).strip()
+        since[os.path.join(root, rel)] = int(out) if out else 0
+    oldest = min(since.values())
+    until = float(os.environ.get("SHARED_TREE_UNTIL") or "inf")
+
+    tdir = os.environ.get("SHARED_TREE_TRANSCRIPTS") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+    hits = {}  # abs path -> {session: (last edit epoch, transcript)}
+    for tf in glob.glob(os.path.join(tdir, "**", "*.jsonl"), recursive=True):
+        try:
+            if os.path.getmtime(tf) <= oldest:
+                continue
+            with open(tf, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if not any(p in text for p in since):
+            continue
+        commands = {}  # Bash tool_use id -> command text
+        for line in text.splitlines():
+            if '"tool_use"' not in line and '"bashEditDiff"' not in line:
+                continue
+            if '"Bash"' not in line and not any(p in line for p in since):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            sid = d.get("sessionId")
+            when = epoch(d.get("timestamp"))
+            if not sid or when is None:
+                continue
+            content = (d.get("message") or {}).get("content")
+            touched = []
+            for c in content if isinstance(content, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("type") == "tool_use":
+                    inp = c.get("input") or {}
+                    if c.get("name") == "Bash":
+                        commands[c.get("id")] = str(inp.get("command", ""))
+                    elif c.get("name") in EDIT_TOOLS:
+                        touched.append(inp.get("file_path") or inp.get("notebook_path"))
+                elif c.get("type") == "tool_result":
+                    res = d.get("toolUseResult")
+                    diff = res.get("bashEditDiff") if isinstance(res, dict) else None
+                    if not isinstance(diff, dict):
+                        continue
+                    cmd = commands.get(c.get("tool_use_id"), "")
+                    for f in diff.get("files") or []:
+                        path = f.get("filePath") if isinstance(f, dict) else None
+                        if path in since and os.path.basename(path) in cmd:
+                            touched.append(path)
+            if sid == me:
+                continue
+            for path in touched:
+                if path in since and since[path] < when <= until:
+                    prev = hits.setdefault(path, {}).get(sid)
+                    if not prev or when > prev[0]:
+                        hits[path][sid] = (when, tf)
+
+    if not hits:
+        return 0
+    print("shared-tree-check: commit blocked — staged files hold edits from another session.", file=sys.stderr)
+    for path in sorted(hits):
+        rel = os.path.relpath(path, root)
+        for sid, (when, tf) in sorted(hits[path].items(), key=lambda kv: kv[1][0]):
+            stamp = datetime.datetime.fromtimestamp(when).strftime("%m-%d %H:%M")
+            print(f"  {rel}: edited by session {sid} at {stamp} (after its last commit)", file=sys.stderr)
+            print(f"      transcript: {tf}", file=sys.stderr)
+    print("  → unstage those files (git restore --staged <file>) and stage only your own hunks", file=sys.stderr)
+    print("    (git add -p, or git apply --cached of your diff). Check with git diff --cached.", file=sys.stderr)
+    print("  → if every staged hunk is yours, commit with SHARED_TREE_OK=1.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
