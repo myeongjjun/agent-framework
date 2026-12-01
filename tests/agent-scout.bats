@@ -773,6 +773,22 @@ codex_models() {
   [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]   # no pane left
 }
 
+@test "trial: a definition whose model is inherited (inherit, auto, default) runs with no --model" {
+  panes_stub
+  mkdir -p "$T/hr/agents"
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  for m in inherit auto default; do
+    printf -- '---\nname: tidy-%s\nmodel: %s\n---\nYou tidy.\n' "$m" "$m" >"$T/hr/agents/tidy-$m.md"
+    : >"$T/sib-args"
+    PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" trial "tidy-$m" --task t --json
+    echo "$output"
+    [ "$status" -eq 0 ]
+    grep -q "^spawn trial-tidy-$m-[0-9]* --no-report" "$T/sib-args"
+    ! grep -q -- "--model" "$T/sib-args" || false
+    [ "$(echo "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"])')" = default ]
+  done
+}
+
 @test "trial: no answer before the timeout leaves the pane open for the desk (exit 1)" {
   panes_stub
   printf -- '---\nname: survey-helper\n---\nbody\n' >"$T/agents/survey-helper.md"

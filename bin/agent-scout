@@ -739,8 +739,10 @@ def cmd_trial(args):
     argv = ["sib", "spawn", slug_, "--no-report", "--workdir", work, "--new-workspace"]
     if runner == "codex":
         argv.append("--codex")
+    if (model or "").strip().lower() in ("", "inherit", "auto", "default"):  # the session's own model: no --model
+        model = None
     model = resolve_model(runner, model) if model else None
-    if model and model != "default":
+    if model:
         argv += ["--model", model]
     before = workspaces()
     p = subprocess.run(argv + ["--", ask], capture_output=True, text=True, timeout=180)
