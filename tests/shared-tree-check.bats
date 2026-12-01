@@ -14,7 +14,8 @@ setup() {
   git config --file "$GIT_CONFIG_GLOBAL" user.email t@example.com
   git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
   git config --file "$GIT_CONFIG_GLOBAL" core.hooksPath /dev/null
-  unset CLAUDE_CODE_SESSION_ID SHARED_TREE_SELF SHARED_TREE_OK SHARED_TREE_UNTIL CLAUDE_CONFIG_DIR
+  unset CLAUDE_CODE_SESSION_ID SHARED_TREE_SELF SHARED_TREE_OK SHARED_TREE_UNTIL CLAUDE_CONFIG_DIR \
+    CODEX_THREAD_ID CODEX_HOME
 
   R="$T/repo"
   mkdir -p "$R/bin"
@@ -28,6 +29,8 @@ setup() {
   R="$(cd "$R" && pwd -P)"
   export SHARED_TREE_TRANSCRIPTS="$T/projects"
   mkdir -p "$SHARED_TREE_TRANSCRIPTS/p"
+  export SHARED_TREE_CODEX_TRANSCRIPTS="$T/codex"
+  mkdir -p "$SHARED_TREE_CODEX_TRANSCRIPTS/2026/12/01"
   cd "$R"
 }
 
@@ -46,6 +49,13 @@ edit_bash() {
     "$1" "$(iso "$2")" "$id" "$4" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
   printf '{"type":"user","sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"ok"}]},"toolUseResult":{"stdout":"","bashEditDiff":{"files":[{"filePath":"%s","hunks":[]}]}}}\n' \
     "$1" "$(iso "$2")" "$id" "$3" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
+}
+
+# codex_patch <thread> <epoch> <abs path> [status] [move_path] — a Codex apply_patch (FileChange item) in the thread's rollout
+codex_patch() {
+  local mv=null; [ -n "${5:-}" ] && mv="\"$5\""
+  printf '{"timestamp":"%s","type":"event_msg","payload":{"type":"item_completed","thread_id":"%s","turn_id":"u1","item":{"type":"FileChange","id":"exec-%s","changes":{"%s":{"type":"update","unified_diff":"@@ -1 +1 @@\\n-a\\n+b\\n","move_path":%s}},"status":"%s","stdout":"Success."}}}\n' \
+    "$(iso "$2")" "$1" "$2" "$3" "$mv" "${4:-completed}" >>"$SHARED_TREE_CODEX_TRANSCRIPTS/2026/12/01/rollout-$1.jsonl"
 }
 
 @test "the shared-tree case: A stages a whole file that also holds B's later edit → blocked, B named" {
@@ -123,4 +133,48 @@ edit_bash() {
   [ "$status" -eq 0 ]
   CLAUDE_CODE_SESSION_ID=sess-A SHARED_TREE_UNTIL=$((now + 10)) run "$CK"
   [ "$status" -eq 1 ]
+}
+
+@test "a Codex session's apply_patch rides along in a Claude session's commit → the pre-commit hook refuses it" {
+  mkdir -p "$T/hooks"
+  printf '#!/bin/sh\nexec "%s"\n' "$CK" >"$T/hooks/pre-commit"; chmod +x "$T/hooks/pre-commit"
+  git config core.hooksPath "$T/hooks"
+  now=$(date +%s)
+  echo mine >>bin/tool;   edit_tool sess-A $((now - 60)) "$R/bin/tool"
+  echo theirs >>bin/tool; codex_patch 01a2-codex-B $((now - 5)) "$R/bin/tool"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run git commit -qm mine
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bin/tool: edited by session 01a2-codex-B"* ]] || false
+  [[ "$output" == *"rollout-01a2-codex-B.jsonl"* ]] || false
+  [ "$(git rev-list --count HEAD)" -eq 1 ]
+}
+
+@test "a Codex session committing: its own patches pass, another session's edit is blocked" {
+  echo mine >>bin/tool; codex_patch 01a2-codex-A "$(date +%s)" "$R/bin/tool"
+  git add bin/tool
+  CODEX_THREAD_ID=01a2-codex-A run "$CK"
+  [ "$status" -eq 0 ]
+  # started from a Claude shell, it inherits that id too; both are self
+  CLAUDE_CODE_SESSION_ID=sess-outer CODEX_THREAD_ID=01a2-codex-A run "$CK"
+  [ "$status" -eq 0 ]
+  echo theirs >>bin/tool; edit_tool sess-B "$(date +%s)" "$R/bin/tool"
+  git add bin/tool
+  CODEX_THREAD_ID=01a2-codex-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"edited by session sess-B"* ]] || false
+}
+
+@test "a failed Codex patch, or one on another file → passes; a rename onto a staged file → blocked" {
+  now=$(date +%s)
+  codex_patch 01a2-codex-B "$now" "$R/bin/tool" failed
+  codex_patch 01a2-codex-B "$now" "$R/README.md"
+  echo mine >>bin/tool
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+  codex_patch 01a2-codex-B "$now" "$R/bin/old" completed "$R/bin/tool"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bin/tool: edited by session 01a2-codex-B"* ]] || false
 }
