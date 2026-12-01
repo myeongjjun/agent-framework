@@ -29,6 +29,14 @@ ORCH="$ROOT/agents/orch.md"
   grep -q 'Area profile: `~/.config/cmux/orch-areas.md` (<area>) — read its decision log before you ask the user' "$ORCH"
 }
 
+@test "orch definition: discussion briefs ask the area lead before bringing a judgment question to the user" {
+  run sed -n '/^\*Discussion briefs\.\*/,/^$/p' "$ORCH"
+  [[ "$output" == *"see Area lead above"* ]] || false
+  [[ "$output" == *'Before asking the user a judgment question, run `brief lead <area> "<question>"`.'* ]] || false
+  [[ "$output" == *"Show the lead's view with the question."* ]] || false
+  [[ "$output" == *'Only a `decide` permission authorizes a lead decision.'* ]]
+}
+
 @test "orch definition: may edit only Decision log and Lessons of orch-areas.md" {
   grep -q 'the `Decision log`/`Lessons` sections of `orch-areas.md`' "$ORCH"
 }

@@ -364,6 +364,13 @@ each worker's `wip(<slug>)` commits, runs a risk scan, and squash-merges
 into the current branch. It resolves the worker branch by slug
 (`sib/<slug>`).
 
+For changed agent definitions, check `agent-scout board` for the role in active evaluations and pending drafts.
+`agent-scout report <definition-path>` shows the latest committee verdict for that role. Check that the verdict covers the changed draft.
+When a promotion touches a definition under committee evaluation, the caller MUST pass `--no-deploy` to `agent-promote.sh`.
+If the committee approved the draft, the caller MUST still pass `--no-deploy` until the user approves deployment.
+The flag skips the target repository's post-merge hooks for that promotion.
+The caller MUST wait for the committee's `approve` and the user's OK before deploying the evaluated definition.
+
 When one worker is clearly best (synthesis chose its diff wholesale):
 
 ```bash

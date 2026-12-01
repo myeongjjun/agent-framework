@@ -59,6 +59,88 @@ make_wip_commit() {
   git -C "$wt" commit -q -m "wip(${slug}): turn ${turn}"
 }
 
+install_merge_hooks() {
+  local base="$1" hooks="$TEST_ROOT/hooks with spaces" name
+  mkdir -p "$hooks"
+  git -C "$base" config core.hooksPath "../hooks with spaces"
+  cat >"$hooks/post-merge" <<'HOOK'
+#!/bin/sh
+printf '%s\n' "$1" >> "$HOME/deploy-log"
+HOOK
+  # A validation hook which locates a helper relative to its real path.
+  echo 'echo checked >> "$HOME/check-log"' > "$hooks/check.sh"
+  for name in pre-commit pre-merge-commit; do
+    printf '%s\n' '#!/bin/sh' '. "$(dirname "$0")/check.sh"' > "$hooks/$name"
+  done
+  chmod +x "$hooks/post-merge" "$hooks/pre-commit" "$hooks/pre-merge-commit"
+}
+
+@test "--help describes the post-merge effect of --no-deploy" {
+  run bash "$SCRIPT" --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'--no-deploy           Skip post-merge hooks for this promotion; deploy after approval'* ]]
+}
+
+@test "--no-deploy squash skips deployment once, preserves validation and subsequent ordinary deploys" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" first)"
+  make_wip_commit "$wt" first 1
+  install_merge_hooks "$base"
+  cd "$base"
+  run bash "$SCRIPT" first --no-deploy --yes
+  [ "$status" -eq 0 ]
+  [ "$(grep -Fxc 'Deploy skipped (--no-deploy). Run deployment after approval.' <<< "$output")" = 1 ]
+  [ ! -e "$HOME/deploy-log" ]
+  grep -qx checked "$HOME/check-log"
+  [ "$(git rev-list --count HEAD)" -eq 2 ]
+  [ "$(git config core.hooksPath)" = "../hooks with spaces" ]
+  wt="$(add_worker_branch "$base" second)"
+  make_wip_commit "$wt" second 2
+  run bash "$SCRIPT" second --yes
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/deploy-log")" = "1" ]
+}
+
+@test "--no-deploy no-ff keeps both parents and the pre-merge hook, including configured hooks paths" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" keep)"
+  make_wip_commit "$wt" keep 1
+  install_merge_hooks "$base"
+  cd "$base"
+  # Git versions with config-based hooks can attach a command to several events.
+  if git help --config | grep -Fx 'hook.<friendly-name>.event' >/dev/null; then
+    git config hook.observer.command 'echo event >> "$HOME/events"'
+    git config --add hook.observer.event pre-merge-commit
+    git config --add hook.observer.event post-merge
+  fi
+  run bash "$SCRIPT" keep --no-ff --no-deploy --yes
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/deploy-log" ]
+  grep -qx checked "$HOME/check-log"
+  if git config --get hook.observer.command >/dev/null; then
+    [ "$(cat "$HOME/events")" = "event" ]
+  fi
+  run git rev-parse 'HEAD^2'
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(git rev-parse sib/keep)" ]
+}
+
+@test "--no-deploy honors a validation hook introduced by the incoming tree" {
+  base="$(make_base_repo)"
+  git -C "$base" config core.hooksPath .hooks
+  wt="$(add_worker_branch "$base" check)"
+  mkdir "$wt/.hooks"
+  printf '%s\n' '#!/bin/sh' 'echo checked > "$HOME/check-log"' 'exit 1' > "$wt/.hooks/pre-merge-commit"
+  chmod +x "$wt/.hooks/pre-merge-commit"
+  make_wip_commit "$wt" check 1
+  cd "$base"
+  before="$(git rev-parse HEAD)"
+  run bash "$SCRIPT" check --no-ff --no-deploy --yes
+  [ "$status" -ne 0 ]
+  grep -qx checked "$HOME/check-log"
+  [ "$(git rev-parse HEAD)" = "$before" ]
+}
+
 @test "happy path: squash 3 wip commits into one base commit" {
   base="$(make_base_repo)"
   wt="$(add_worker_branch "$base" alpha)"

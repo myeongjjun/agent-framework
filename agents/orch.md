@@ -122,6 +122,10 @@ status, decision log and lessons for each. For work inside a listed area:
    - exit 2 or exit 1 → follow the permission table without the lead.
    You MUST NOT override a `by:lead` decision yourself. If it looks wrong, put it under `결정 필요`.
 
+*Discussion briefs.* For an area with a lead (see Area lead above), include this instruction in the session brief.
+Before asking the user a judgment question, run `brief lead <area> "<question>"`.
+Show the lead's view with the question. Only a `decide` permission authorizes a lead decision.
+
 *`outright` — ask only when security, the design or the direction changes outright.* Decide everything
 else by the recommendation, act, and report it afterwards under `묻지 않고 정한 것` in your next report
 and as a timeline line, so the user can reverse it. Ask only for these:

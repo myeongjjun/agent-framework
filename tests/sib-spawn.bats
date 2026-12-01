@@ -360,6 +360,10 @@ CONTRACT_SCREEN=$'❯\n──────────\ndothething---comple … t
   CMUX_STUB_SCREEN="$CONTRACT_SCREEN" run "$SIB" spawn rep-on -- "do the thing"
   [ "$status" -eq 0 ]
   grep -q "cmux send .*do the thing.*completion contract.*Done when.*brief note.*done-report" "$CMUX_STUB_LOG"
+  grep -Fq 'Trial stage 2 or higher in `~/.config/cmux/orch-areas.md`' "$CMUX_STUB_LOG"
+  grep -Fq 'run `brief lead <area> "<question>"` before asking the user' "$CMUX_STUB_LOG"
+  grep -Fq "Show the lead's view with the question." "$CMUX_STUB_LOG"
+  grep -Fq 'Only a `decide` permission authorizes a lead decision.' "$CMUX_STUB_LOG"
 }
 
 @test "--report is still accepted (no-op, default)" {

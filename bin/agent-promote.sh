@@ -9,6 +9,7 @@
 #
 # Flags:
 #   --no-ff               Preserve worker history (default is --squash merge)
+#   --no-deploy           Skip post-merge hooks for this promotion; deploy after approval
 #   --yes                 Non-interactive: skip prompts, fail on conflicts
 #   --yes-risk            Auto-accept risky-file warnings
 #   --cleanup             Delete worker branch + worktree after a clean merge
@@ -44,6 +45,7 @@ Usage: agent-promote.sh <slug> [flags]   (on PATH via ~/.local/bin)
 
 Flags:
   --no-ff               Preserve worker history (default is --squash merge)
+  --no-deploy           Skip post-merge hooks for this promotion; deploy after approval
   --yes                 Non-interactive: skip prompts, fail on conflicts
   --yes-risk            Auto-accept risky-file warnings
   --cleanup             Delete worker branch + worktree after a clean merge
@@ -73,6 +75,7 @@ info() { echo "$*"; }
 
 SLUG=""
 MERGE_STYLE="squash"      # squash | no-ff
+NO_DEPLOY=0
 YES=0
 YES_RISK=0
 CLEANUP=0
@@ -86,6 +89,7 @@ while (( $# > 0 )); do
   case "$1" in
     -h|--help)         usage; exit 0 ;;
     --no-ff)           MERGE_STYLE="no-ff"; shift ;;
+    --no-deploy)       NO_DEPLOY=1; shift ;;
     --yes)             YES=1; shift ;;
     --yes-risk)        YES_RISK=1; shift ;;
     --cleanup)         CLEANUP=1; shift ;;
@@ -311,9 +315,49 @@ squash_wips_on_worker
 
 # --- Step 7: merge into base ----------------------------------------------
 
+merge_worker() (
+  if (( NO_DEPLOY == 0 )); then
+    exec git -C "$BASE_REPO" merge "$@"
+  fi
+
+  # Forward file hooks to their original paths for this merge only,
+  # so hooks using helpers relative to $0 still work, even with core.hooksPath.
+  cd "$BASE_REPO" || exit 1
+  local original shadow hook key event
+  local -a config
+  original=$(git rev-parse --git-path hooks) || exit 1
+  [[ "$original" == /* ]] || original="$PWD/$original"
+  export AGENT_PROMOTE_HOOK_DIR="$original"
+  shadow=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$shadow"' EXIT
+  config=(-c "core.hooksPath=$shadow")
+  # Versioned validation hooks can first appear in the incoming tree.
+  shopt -s nullglob
+  for hook in "$original"/* "$original"/{pre-merge-commit,pre-commit,prepare-commit-msg,commit-msg,post-index-change,reference-transaction}; do
+    [[ "${hook##*/}" != post-merge && ! -e "$shadow/${hook##*/}" ]] || continue
+    cat > "$shadow/${hook##*/}" <<'HOOK' || exit 1
+#!/bin/sh
+hook="$AGENT_PROMOTE_HOOK_DIR/${0##*/}"
+if [ -f "$hook" ] && [ -x "$hook" ]; then
+  exec "$hook" "$@"
+fi
+HOOK
+    chmod +x "$shadow/${hook##*/}" || exit 1
+  done
+  # Some versions also support hooks registered in config. Keep each such
+  # hook's other events, including the effect of an empty event-list reset.
+  while IFS= read -r key; do
+    config+=(-c "$key=")
+    while IFS= read -r event; do
+      [[ "$event" == post-merge ]] || config+=(-c "$key=$event")
+    done < <(git config --get-all "$key")
+  done < <(git config --name-only --get-regexp '^hook\..*\.event$' '^post-merge$' | sort -u)
+  git "${config[@]}" merge "$@"
+)
+
 if [[ "$MERGE_STYLE" == "squash" ]]; then
   info "  step 7: git merge --squash ${WORKER_BRANCH} → ${BASE_BRANCH}"
-  if ! git -C "$BASE_REPO" merge --squash "$WORKER_BRANCH" >/dev/null; then
+  if ! merge_worker --squash "$WORKER_BRANCH" >/dev/null; then
     die "merge --squash failed (conflicts); resolve manually then re-run"
   fi
   if ! git -C "$BASE_REPO" commit -m "$COMMIT_MSG" >/dev/null; then
@@ -321,7 +365,7 @@ if [[ "$MERGE_STYLE" == "squash" ]]; then
   fi
 else
   info "  step 7: git merge --no-ff ${WORKER_BRANCH} → ${BASE_BRANCH}"
-  if ! git -C "$BASE_REPO" merge --no-ff -m "$COMMIT_MSG" "$WORKER_BRANCH" >/dev/null; then
+  if ! merge_worker --no-ff -m "$COMMIT_MSG" "$WORKER_BRANCH" >/dev/null; then
     die "merge --no-ff failed (conflicts); resolve manually then re-run"
   fi
 fi
@@ -334,6 +378,9 @@ echo "  base branch:   ${BASE_BRANCH}"
 echo "  new commit:    ${NEW_SHA}"
 echo "  files merged:  ${CHANGED_FILE_COUNT}"
 echo "  wips squashed: ${WIP_COUNT}"
+if (( NO_DEPLOY )); then
+  info "Deploy skipped (--no-deploy). Run deployment after approval."
+fi
 
 # --- Optional cleanup -------------------------------------------------------
 
