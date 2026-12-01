@@ -8,6 +8,7 @@
 #   bin/*                  → ~/.local/bin/<name>       (symlink)
 #   configs/claude/statusline.sh → ~/.claude/statusline.sh (copy + chmod +x)
 #   AGENTS.md              → ~/.claude/AGENTS.md       (copy, L1 base only — personas append)
+#   rules/*.md             → ~/.claude/rules/<name>   (copy) + a marked block in ~/.codex/AGENTS.md
 #
 # Ownership: a copied target belongs to the layer that last wrote it. This
 # installer records what it wrote in ~/.claude/.framework-owned and only
@@ -327,22 +328,25 @@ if [[ -f "${FRAMEWORK_ROOT}/AGENTS.md" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 5a) cmux session completion report — reaches every session, not only the
-#     ones `sib spawn` starts. Claude Code loads ~/.claude/rules/*.md in
-#     every session; Codex reads ~/.codex/AGENTS.md, which another layer
-#     owns, so L1 keeps only a marked block inside it.
+# 5a) Global rules — reach every session, not only the ones `sib spawn`
+#     starts. Claude Code loads ~/.claude/rules/*.md in every session;
+#     Codex reads ~/.codex/AGENTS.md, which another layer owns, so L1 keeps
+#     one marked block per rule inside it.
+#       cmux/session-report.md → rules/cmux-session-report.md
+#       rules/<name>.md        → rules/<name>.md
 # ---------------------------------------------------------------------------
-report_src="${FRAMEWORK_ROOT}/cmux/session-report.md"
-if [[ -f "${report_src}" ]]; then
-  deploy_copy "${report_src}" "${HOME}/.claude/rules/cmux-session-report.md" 644 "rules/cmux-session-report.md"
-  codex_md="${HOME}/.codex/AGENTS.md"
+codex_md="${HOME}/.codex/AGENTS.md"
+codex_rule_block() {
+  local id="$1" src="$2"
   if (( DRY_RUN == 1 )); then
-    printf '  [dry-run] update L1 block in %s\n' "${codex_md}"
-  else
-    mkdir -p "$(dirname "${codex_md}")"
-    L1_BLOCK_SRC="${report_src}" python3 - "${codex_md}" <<'PY'
+    printf '  [dry-run] update L1 block %s in %s\n' "${id}" "${codex_md}"
+    return 0
+  fi
+  mkdir -p "$(dirname "${codex_md}")"
+  L1_BLOCK_SRC="${src}" L1_BLOCK_ID="${id}" python3 - "${codex_md}" <<'PY'
 import os, sys
-path, start, end = sys.argv[1], "<!-- agent-framework:cmux-session-report:start -->", "<!-- agent-framework:cmux-session-report:end -->"
+path, bid = sys.argv[1], os.environ["L1_BLOCK_ID"]
+start, end = f"<!-- agent-framework:{bid}:start -->", f"<!-- agent-framework:{bid}:end -->"
 block = start + "\n" + open(os.environ["L1_BLOCK_SRC"]).read().rstrip("\n") + "\n" + end
 try:
     text = open(path).read()
@@ -356,8 +360,39 @@ else:
 if new != text:
     open(path, "w").write(new)
 PY
+  ok "codex AGENTS.md L1 block ${id} → ${codex_md}"
+}
+
+report_src="${FRAMEWORK_ROOT}/cmux/session-report.md"
+if [[ -f "${report_src}" ]]; then
+  deploy_copy "${report_src}" "${HOME}/.claude/rules/cmux-session-report.md" 644 "rules/cmux-session-report.md"
+  codex_rule_block cmux-session-report "${report_src}"
+fi
+for rule in "${FRAMEWORK_ROOT}/rules"/*.md; do
+  [[ -f "${rule}" ]] || continue
+  name="$(basename "${rule}")"
+  deploy_copy "${rule}" "${HOME}/.claude/rules/${name}" 644 "rules/${name}"
+  codex_rule_block "${name%.md}" "${rule}"
+done
+
+# launchd-name-lint (rules/launchd-named-programs.md): a morning check that
+# hands the desk any LaunchAgent shown under a generic name, and the local
+# ignore list for jobs other software owns (seeded once, never overwritten).
+if [[ -f "${CMUX_SRC}/morning-launchd-names.sh" ]]; then
+  run chmod +x "${CMUX_SRC}/morning-launchd-names.sh"
+  link_file "${CMUX_SRC}/morning-launchd-names.sh" \
+    "${HOME}/.config/cmux/morning-brief.d/launchd-names.sh" "cmux morning-brief.d/launchd-names.sh"
+fi
+lint_ignore="${XDG_CONFIG_HOME:-${HOME}/.config}/launchd-name-lint/ignore"
+if [[ ! -e "${lint_ignore}" ]]; then
+  if (( DRY_RUN == 1 )); then
+    printf '  [dry-run] seed %s\n' "${lint_ignore}"
+  else
+    mkdir -p "$(dirname "${lint_ignore}")"
+    printf '%s\n' "# launchd-name-lint: labels of LaunchAgents that other software writes and rewrites itself." \
+      "# One glob per line, e.g. com.vendor.*. These are not ours to rename." > "${lint_ignore}"
+    ok "launchd-name-lint ignore list → ${lint_ignore}"
   fi
-  ok "codex AGENTS.md L1 block → ${codex_md}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -412,6 +447,7 @@ if (( DRY_RUN == 0 )); then
       [[ -f configs/claude/statusline.sh ]] && shasum -a 256 configs/claude/statusline.sh
       [[ -f AGENTS.md ]] && shasum -a 256 AGENTS.md
       [[ -f cmux/automations.json ]] && shasum -a 256 cmux/automations.json
+      [[ ! -d rules ]] || find rules -type f -name '*.md' -print0 | sort -z | xargs -0 shasum -a 256
     } > "${sum_file}"
   )
   ok "checksum snapshot → ${sum_file}"

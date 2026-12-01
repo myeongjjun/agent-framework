@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""launchd-name-lint — flag LaunchAgents that show up under a generic command name.
+
+System Settings > General > Login Items lists each LaunchAgent by the file
+name of the executable it runs (Program, else ProgramArguments[0]). A job
+registered as `sh -c ...`, `uv run ...` or `python3 x.py` shows up as "sh",
+"uv" or "python3", and nobody can tell what it is. This checker finds
+those jobs. The fix is a named executable, usually a small wrapper:
+
+    #!/bin/sh
+    # launchd entry for <label>: <what it does>.
+    # A named file so that System Settings > Login Items shows "<name>" instead of "uv".
+    exec /opt/homebrew/bin/uv run --project ... "$@"
+
+and the plist's Program/ProgramArguments[0] pointing at that file.
+
+Usage:
+  launchd-name-lint [--json] [--quiet] [PLIST|DIR ...]
+
+With no paths it checks ~/Library/LaunchAgents/*.plist. A directory means
+its *.plist files; backups such as x.plist.bak are not read.
+
+Jobs that other software owns (and rewrites itself) are skipped by label:
+one glob per line in ${XDG_CONFIG_HOME:-~/.config}/launchd-name-lint/ignore
+(LAUNCHD_NAME_LINT_IGNORE overrides the path). `#` starts a comment.
+
+Exit codes:
+  0  no finding
+  1  one or more jobs run under a generic name
+  2  usage error or an unreadable plist
+"""
+import fnmatch
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+
+# Executable names that say how a job runs, not what it is.
+GENERIC = {
+    "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "env", "exec",
+    "uv", "uvx", "pipx", "poetry",
+    "python", "pythonw", "pypy", "pypy3",
+    "node", "nodejs", "deno", "bun", "npx", "npm", "pnpm", "yarn", "tsx", "ts-node",
+    "ruby", "perl", "php", "java", "lua", "rscript", "swift", "go", "dotnet",
+    "osascript", "pwsh", "tclsh", "open", "caffeinate", "nohup", "arch",
+}
+PYTHON_VERSIONED = re.compile(r"^python\d+(\.\d+)*$")
+
+
+def is_generic(name):
+    n = name.lower()
+    return n in GENERIC or bool(PYTHON_VERSIONED.match(n))
+
+
+def ignore_globs():
+    path = os.environ.get("LAUNCHD_NAME_LINT_IGNORE") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "launchd-name-lint", "ignore")
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return []
+    return [l.split("#", 1)[0].strip() for l in lines if l.split("#", 1)[0].strip()]
+
+
+def plist_paths(args):
+    if not args:
+        default = os.path.expanduser("~/Library/LaunchAgents")
+        args = [default] if os.path.isdir(default) else []
+    out = []
+    for a in args:
+        if os.path.isdir(a):
+            out += sorted(os.path.join(a, n) for n in os.listdir(a) if n.endswith(".plist"))
+        else:
+            out.append(a)
+    return out
+
+
+def load(path):
+    """plistlib first; plutil (what launchd accepts) for files expat rejects, e.g. `--` in a comment."""
+    try:
+        with open(path, "rb") as f:
+            return plistlib.load(f)
+    except Exception:  # noqa: BLE001
+        pass
+    r = subprocess.run(["plutil", "-convert", "json", "-o", "-", path],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise ValueError(r.stderr.strip() or "plutil failed")
+    return json.loads(r.stdout)
+
+
+def check(path, globs):
+    """Return (finding or None, error or None)."""
+    try:
+        data = load(path)
+    except Exception as e:  # noqa: BLE001 — any parse failure is reported, not raised
+        return None, f"{path}: cannot read plist ({e})"
+    if not isinstance(data, dict):
+        return None, f"{path}: not a launchd plist"
+    label = str(data.get("Label") or os.path.basename(path)[:-len(".plist")])
+    if any(fnmatch.fnmatchcase(label, g) for g in globs):
+        return None, None
+    args = data.get("ProgramArguments") or []
+    exe = data.get("Program") or (args[0] if args and isinstance(args[0], str) else "")
+    if not exe:  # not a runnable job (e.g. an empty placeholder plist): nothing is listed
+        return None, None
+    name = os.path.basename(exe)
+    if not is_generic(name):
+        return None, None
+    return {"plist": path, "label": label, "executable": exe, "shown_as": name}, None
+
+
+def main(argv):
+    as_json = quiet = False
+    paths = []
+    for a in argv:
+        if a == "--json":
+            as_json = True
+        elif a in ("-q", "--quiet"):
+            quiet = True
+        elif a in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        elif a.startswith("-"):
+            print(f"launchd-name-lint: unknown flag {a}", file=sys.stderr)
+            return 2
+        else:
+            paths.append(a)
+
+    globs = ignore_globs()
+    findings, errors = [], []
+    for p in plist_paths(paths):
+        f, e = check(p, globs)
+        if f:
+            findings.append(f)
+        if e:
+            errors.append(e)
+
+    if as_json:
+        print(json.dumps({"findings": findings, "errors": errors}, ensure_ascii=False, indent=1))
+    else:
+        for e in errors:
+            print(e, file=sys.stderr)
+        for f in findings:
+            print(f"{f['plist']}: {f['label']} shows as \"{f['shown_as']}\" in Login Items "
+                  f"(runs {f['executable']}) — point it at a named executable")
+        if not quiet and not findings and not errors:
+            print("launchd-name-lint: ok")
+    if errors:
+        return 2
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

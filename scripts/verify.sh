@@ -53,6 +53,7 @@ current_sum="$(
     [[ -f configs/claude/statusline.sh ]] && shasum -a 256 configs/claude/statusline.sh
     [[ -f AGENTS.md ]] && shasum -a 256 AGENTS.md
     [[ -f cmux/automations.json ]] && shasum -a 256 cmux/automations.json
+    [[ ! -d rules ]] || find rules -type f -name '*.md' -print0 | sort -z | xargs -0 shasum -a 256
   }
 )"
 snapshot_sum="$(cat "${SUM_FILE}")"
@@ -154,12 +155,13 @@ fi
 [[ -f "${FRAMEWORK_ROOT}/AGENTS.md" ]] \
   && check_copy "${HOME}/.claude/AGENTS.md.framework-base" "${FRAMEWORK_ROOT}/AGENTS.md"
 
-# cmux session report rule: Claude rules copy + Codex AGENTS.md block
-if [[ -f "${FRAMEWORK_ROOT}/cmux/session-report.md" ]]; then
-  check_copy "${HOME}/.claude/rules/cmux-session-report.md" "${FRAMEWORK_ROOT}/cmux/session-report.md"
-  if ! python3 - "${HOME}/.codex/AGENTS.md" "${FRAMEWORK_ROOT}/cmux/session-report.md" <<'PY'
+# Global rules: Claude rules copy + one Codex AGENTS.md block per rule
+check_rule() {
+  local id="$1" src="$2"
+  check_copy "${HOME}/.claude/rules/${id}.md" "${src}"
+  if ! python3 - "${HOME}/.codex/AGENTS.md" "${src}" "${id}" <<'PY'
 import sys
-s, e = "<!-- agent-framework:cmux-session-report:start -->\n", "\n<!-- agent-framework:cmux-session-report:end -->"
+s, e = f"<!-- agent-framework:{sys.argv[3]}:start -->\n", f"\n<!-- agent-framework:{sys.argv[3]}:end -->"
 try:
     t = open(sys.argv[1]).read()
 except OSError:
@@ -167,10 +169,17 @@ except OSError:
 sys.exit(0 if s + open(sys.argv[2]).read().rstrip("\n") + e in t else 1)
 PY
   then
-    say "[verify] stale or missing L1 block: ${HOME}/.codex/AGENTS.md"
+    say "[verify] stale or missing L1 block ${id}: ${HOME}/.codex/AGENTS.md"
     fail=1
   fi
-fi
+}
+[[ -f "${FRAMEWORK_ROOT}/cmux/session-report.md" ]] \
+  && check_rule cmux-session-report "${FRAMEWORK_ROOT}/cmux/session-report.md"
+for rule in "${FRAMEWORK_ROOT}/rules"/*.md; do
+  [[ -f "${rule}" ]] || continue
+  name="$(basename "${rule}")"
+  check_rule "${name%.md}" "${rule}"
+done
 
 if (( fail == 1 )); then
   say "[verify] deployment drift — re-run install.sh"
