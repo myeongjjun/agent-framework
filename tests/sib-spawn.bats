@@ -980,3 +980,30 @@ layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":10
   [ "$status" -ne 0 ]
   [[ "$output" == *"CMUX_WORKSPACE_ID unset"* ]]
 }
+
+# --- /collab: the caller's follow-up to its own busy worker -----------------
+
+collab_worker_state() {  # $1 spawner surface recorded at spawn
+  mkdir -p "$STATE"
+  printf '%s\n' slug=cw agent=claude surface=surface:90 workspace=workspace:1 \
+    "worktree=$WORKDIR" "workdir=$WORKDIR" worktree_managed=1 workspace_managed=0 \
+    "spawner_surface=$1" spawner_workspace=workspace:1 > "$STATE/cw.env"
+}
+
+@test "send: the spawner's follow-up to its busy worktree worker is queued, not refused (12-01)" {
+  collab_worker_state surface:5
+  export CMUX_STUB_OUT_IDENTIFY='{"caller":{"surface_ref":"surface:5"}}'
+  export CMUX_STUB_SCREEN_AFTER_SENDS=1 CMUX_STUB_SCREEN2=@echo
+  run "$SIB" send cw "next round"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *REFUSED*busy* ]] || false
+  [[ "$output" == *QUEUED* ]] || false
+}
+
+@test "send: anyone else's message to a busy worktree worker is still refused" {
+  collab_worker_state surface:5
+  export CMUX_STUB_OUT_IDENTIFY='{"caller":{"surface_ref":"surface:7"}}'
+  run "$SIB" send cw "hello"
+  [ "$status" -eq 4 ]
+  [[ "$output" == *REFUSED*busy* ]] || false
+}

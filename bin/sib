@@ -37,7 +37,7 @@
 #             new idea): the brief's first line becomes `Kind: root`, and the
 #             completion contract asks for a shelf card (`brief shelve`).
 #   sib list          (also prunes state of panes that are gone)
-#   sib send <slug> [--queue] <text...>
+#   sib send <slug> [--queue] <text...>  (the spawner of a --worktree sibling always queues)
 #   sib kill <slug> [--keep-worktree]
 #   sib trusted <dir>  (exit 0 when <dir> is in the pre-trust allowlist; writes nothing)
 #
@@ -613,6 +613,14 @@ send)
   f="${STATE_DIR}/state/${slug}.env"; [[ -f "$f" ]] || die "no such sib: ${slug}"
   load_state "$f"
   surface_alive "${surface}" "${workspace}" || die "sib '${slug}' pane is gone (sib kill ${slug} to clean up)"
+  # A /collab caller talking to its own worktree worker chose this target:
+  # a busy worker (mid-turn, or sending its report) queues the message
+  # instead of refusing it (12-01: two follow-ups REFUSED while a worker reported).
+  if [[ -z "${queue_flag}" ]] && (( worktree_managed )) && command -v jq >/dev/null 2>&1; then
+    owner="$(state_get "$f" spawner_surface)"
+    me="$(cmux identify --json 2>/dev/null | jq -r '.caller.surface_ref // empty' 2>/dev/null || true)"
+    [[ -n "${owner}" && "${me}" == "${owner}" ]] && queue_flag="--queue"
+  fi
   # The one deliverer (no plain-send fallback: a second path skips the
   # busy/approval gates and the landed and submit checks). A busy pane is
   # REFUSED (exit 4) unless --queue.

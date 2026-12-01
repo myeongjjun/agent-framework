@@ -201,3 +201,38 @@ started() {  # $1 session id, $2 ISO time of its first transcript line
   CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" patrol --read
   [[ "$output" == *"\"note\":\"$long\""* ]]
 }
+
+# /collab workers (sib spawn --worktree) report to the pane that spawned them, never the desk (12-01).
+collab_worker() {  # a git worktree sib manages, its state naming the spawner surface:5
+  export XDG_DATA_HOME="$HOME/xdg"; WT="$HOME/wt"
+  mkdir -p "$XDG_DATA_HOME/sib/state" "$WT/sub"
+  git -C "$WT" init -q
+  printf '%s\n' slug=w-claude agent=claude surface=surface:90 "worktree=$WT" worktree_managed=1 \
+    spawner_surface=surface:5 > "$XDG_DATA_HOME/sib/state/w-claude.env"
+}
+
+@test "report: a collab worker's report goes to its caller only, not to the desk or the desk's file" {
+  collab_worker; cd "$WT/sub"
+  run python3 "$BRIEF" report "done-report: ready"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"호출 세션(surface:5)에 보냄"* ]] || false
+  grep -qF "[agent] [message] [surface:5] [--from] [Task A]" "$STUB/calls"
+  ! grep -qF "[$DESK]" "$STUB/calls" || false
+  [ ! -s "$HOME/.cache/cmux/brief-reports.jsonl" ]
+}
+
+@test "report: a collab worker whose caller cannot be reached fails, so it prints the report in its pane" {
+  collab_worker; cd "$WT"
+  STUB_SEND_FAIL=1 run python3 "$BRIEF" report "done-report: ready"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"못 보냄"* ]] || false
+  ! grep -qF "[$DESK]" "$STUB/calls"
+}
+
+@test "report: a plain sib sibling (no worktree) still reports to the desk" {
+  collab_worker; sed -i.bak 's/^worktree_managed=1/worktree_managed=0/' "$XDG_DATA_HOME/sib/state/w-claude.env"
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready"
+  [ "$status" -eq 0 ]
+  grep -qF "[agent] [message] [$DESK]" "$STUB/calls"
+}

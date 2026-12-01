@@ -85,8 +85,12 @@ Identify the type in Phase 1 and follow the matching flow:
   exists in `~/.local/share/sib/state/`, fail with the existing-slug
   message and ask the user to pick a different base.
 - Workers get no completion contract: sib omits it for `--worktree`
-  spawns because the caller owns their lifecycle, so they never report
-  to the desk on their own. Do not add `--report`.
+  spawns because the caller owns their lifecycle. Do not add `--report`.
+  A worker that still sends `brief report` (the global session-report
+  rule) reaches only the caller: `brief` finds the worker's sib state and
+  sends the report to the spawner's pane, never to the desk.
+- The caller's `sib send` to its own worker queues when the worker is
+  busy (mid-turn or sending its report); it is not refused.
 - **The caller tears both workers down, always.** Every run ends with
   `sib kill` on both workers — after Phase 5, or as soon as the run
   stops early (see "Stopping early"). A collab that leaves its panes
