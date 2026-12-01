@@ -42,13 +42,15 @@ edit_tool() {
     "$1" "$(iso "$2")" "$2" "${4:-Edit}" "$3" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
 }
 
-# edit_bash <session> <epoch> <abs path> <command> — a Bash call whose recorded edit diff names the file
+# edit_bash <session> <epoch> <abs path[,abs path...]> <command> [cwd] — a Bash call whose recorded
+# edit diff names the file(s); cwd (default the repo) is the session's cwd as each line records it
 edit_bash() {
-  local id="b$2$RANDOM"
-  printf '{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' \
-    "$1" "$(iso "$2")" "$id" "$4" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
-  printf '{"type":"user","sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"ok"}]},"toolUseResult":{"stdout":"","bashEditDiff":{"files":[{"filePath":"%s","hunks":[]}]}}}\n' \
-    "$1" "$(iso "$2")" "$id" "$3" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
+  local id="b$2$RANDOM" cwd="${5:-$R}" files="" f
+  for f in ${3//,/ }; do files="$files${files:+,}{\"filePath\":\"$f\",\"hunks\":[]}"; done
+  printf '{"type":"assistant","cwd":"%s","sessionId":"%s","timestamp":"%s","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' \
+    "$cwd" "$1" "$(iso "$2")" "$id" "$4" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
+  printf '{"type":"user","cwd":"%s","sessionId":"%s","timestamp":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"ok"}]},"toolUseResult":{"stdout":"","bashEditDiff":{"files":[%s]}}}\n' \
+    "$cwd" "$1" "$(iso "$2")" "$id" "$files" >>"$SHARED_TREE_TRANSCRIPTS/p/$1.jsonl"
 }
 
 # codex_patch <thread> <epoch> <abs path> [status] [move_path] — a Codex apply_patch (FileChange item) in the thread's rollout
@@ -114,6 +116,58 @@ codex_patch() {
   git add bin/tool
   CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
   [ "$status" -eq 0 ]
+}
+
+@test "a Bash call that cd-s into a scratchpad copy while another session edits the tree → passes (12-01)" {
+  # Real 12-01 line: session B ran its sib-spawn timing from a worktree copy in its scratchpad
+  # (cwd recorded as the shared tree, then `cd`). For 2.5 min, session A edited bin/sib and
+  # tests/sib-spawn.bats in the shared tree; B's bashEditDiff recorded those files. B's command
+  # names tests/sib-spawn.bats (the copy) and holds "sib" only inside that name.
+  now=$(date +%s); W="$T/scratchpad/perf-wt"
+  mkdir -p "$R/tests" "$W/tests/helpers" "$W/bin"
+  echo mine >tests/sib-spawn.bats; echo mine >bin/sib
+  edit_tool sess-A $((now - 200)) "$R/bin/sib"; edit_tool sess-A $((now - 190)) "$R/tests/sib-spawn.bats"
+  edit_bash sess-B $((now - 60)) "$R/bin/sib,$R/tests/sib-spawn.bats" \
+    "cd $W; bats --timing tests/sib-spawn.bats 2>&1 | grep -E '^ok' | sort -rn | head -15; cat tests/helpers/sleep-stub tests/helpers/cmux-stub | head -40; ls tests/helpers"
+  # same shape with an absolute path to the copy, and a sed -i on the copy by relative name
+  edit_bash sess-B $((now - 50)) "$R/bin/sib" "sed -i '' 's/a/b/' bin/sib" "$W"
+  edit_bash sess-B $((now - 40)) "$R/bin/sib" "python3 -c \\\"open('$W/bin/sib','a').write('x')\\\""
+  git add bin/sib tests/sib-spawn.bats
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 0 ]
+}
+
+@test "a Bash edit of the tree's file from another cwd still counts: cd into the tree, ../ path, absolute path" {
+  now=$(date +%s); mkdir -p "$R/tests" "$T/elsewhere"
+  echo theirs >>bin/tool
+  edit_bash sess-B $((now - 30)) "$R/bin/tool" "cd $R && sed -i '' 's/a/b/' bin/tool" "$T/elsewhere"
+  git add bin/tool
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"bin/tool: edited by session sess-B"* ]] || false
+  rm "$SHARED_TREE_TRANSCRIPTS/p/sess-B.jsonl"
+  edit_bash sess-C $((now - 20)) "$R/bin/tool" "perl -pi -e 's/a/b/' ../bin/tool" "$R/tests"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+  edit_bash sess-D $((now - 10)) "$R/bin/tool" "echo x >>$R/bin/tool" "$T/elsewhere"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-D"* ]] || false
+}
+
+@test "real edits named indirectly still count: copy into the dir, a script's f-string path, a variable" {
+  now=$(date +%s)
+  echo theirs >>bin/tool; git add bin/tool
+  edit_bash sess-B $((now - 30)) "$R/bin/tool" "cp $T/scratch/tool $R/bin/ && ls $R/bin" "$T/elsewhere"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-B"* ]] || false
+  # a heredoc script run from the tree: its text (a cd inside a string) does not move the cwd
+  edit_bash sess-C $((now - 20)) "$R/bin/tool" \
+    "python3 - <<'EOF'\\nnote = 'run: cd /elsewhere'\\nfor s in ['tool']:\\n    p = f'bin/{s}'\\n    open(p, 'a').write('x')\\nEOF"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+  edit_bash sess-D $((now - 10)) "$R/bin/tool" "B=$R/bin; sed -i '' 's/a/b/' \$B/tool" "$T/elsewhere"
+  CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
+  [[ "$output" == *"bin/tool: edited by session sess-D"* ]] || false
 }
 
 @test "SHARED_TREE_OK=1 overrides; no session id (a human) skips" {

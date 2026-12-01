@@ -16,8 +16,13 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
 (override with $SHARED_TREE_TRANSCRIPTS):
   - Edit / Write / MultiEdit / NotebookEdit tool calls on the file;
   - Bash calls whose recorded edit diff (bashEditDiff) names the file and whose
-    command text names it too. The second condition drops files another
-    process changed while the command ran.
+    command text names that same file: a word in the command ends in the file's
+    name and, read from the call's cwd (after any `cd` earlier in the command),
+    is the tree's file. `$var` set in the command is expanded; an unresolved
+    {x} (an f-string) or * matches one path component; `cp x/<name> <dir>/`
+    counts. This drops files another process changed while the command ran,
+    including the case where the command works on a copy with the same
+    relative name in a scratchpad or worktree (12-01).
 Subagent lines carry their parent's sessionId, so a session's own subagents
 count as self.
 
@@ -39,6 +44,7 @@ import datetime
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -47,6 +53,79 @@ EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 def git(*args):
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+
+
+WORD = re.compile(r"""[^\s;|&()<>"'`=,]+""")
+HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1[^\n]*\n(.*?\n)[ \t]*\2[ \t]*(?=\n|$)""", re.S)
+CD = re.compile(r"""(?:^|[;&|(){}\n])\s*cd\s+(['"]?)([^\s;&|)'"]+)\1""")
+ASSIGN = re.compile(r"""(?:^|[\s;&|(){}])([A-Za-z_]\w*)=(['"]?)([^\s;&|)'"]+)\2""")
+
+
+def names_file(cmd, cwd, path):
+    """Does the command text name this file? Each word whose last component is the
+    file's name is read as a path from the cwd in effect at that word: the call's
+    cwd, or the last `cd` before it. `cd` and VAR=value count only in shell text,
+    not inside a heredoc body (a script's text)."""
+    base = os.path.basename(path)
+    if base not in cmd:
+        return False
+    target = os.path.realpath(path)
+    shell = HEREDOC.sub(lambda m: m.group(0)[:m.start(3) - m.start(0)] + " " * len(m.group(3))
+                        + m.group(0)[m.end(3) - m.start(0):], cmd)
+    events = sorted([(m.start(), "cd", m.group(2)) for m in CD.finditer(shell)]
+                    + [(m.start(), "set", (m.group(1), m.group(3))) for m in ASSIGN.finditer(shell)],
+                    key=lambda e: e[0])
+    named, into_dir = False, False
+    for m in WORD.finditer(cmd):
+        here, env = cwd, {}
+        for pos, kind, val in events:
+            if pos >= m.start():
+                break
+            if kind == "cd":
+                here = resolve(val, here, env)
+            else:
+                env[val[0]] = expand(val[1], env)
+        p = resolve(m.group(0), here, env)
+        if os.path.isabs(p) and os.path.realpath(p) == os.path.dirname(target):
+            into_dir = True  # `cp other/<name> <dir>/`: the file's directory is named
+            continue
+        if base not in m.group(0) and not VARIABLE.search(m.group(0)) \
+                or not same_name(os.path.basename(p), base):
+            continue
+        named = True
+        if not os.path.isabs(p):
+            return True  # no cwd recorded: the name alone is the evidence
+        if os.path.realpath(p) == target or pattern(os.path.realpath(p), target):
+            return True
+    return named and into_dir
+
+
+VARIABLE = re.compile(r"\{[^}/]*\}|\$\{?\w+\}?|\*")
+
+
+def same_name(name, base):
+    return name == base or pattern(name, base)
+
+
+def pattern(word, target):
+    """A word holding an unresolved {x} (a Python f-string), $var or * matches any one
+    path component there: f"skills/{s}/SKILL.md" names skills/foo/SKILL.md."""
+    if not VARIABLE.search(word):
+        return False
+    parts = VARIABLE.split(word)
+    return re.fullmatch("[^/]*".join(map(re.escape, parts)), target) is not None
+
+
+def expand(word, env):
+    word = re.sub(r"\$\{?([A-Za-z_]\w*)\}?", lambda v: env.get(v.group(1), v.group(0)), word)
+    return os.path.expandvars(os.path.expanduser(word))
+
+
+def resolve(word, here, env):
+    word = expand(word, env)
+    if os.path.isabs(word) or not here:
+        return os.path.normpath(word)
+    return os.path.normpath(os.path.join(here, word))
 
 
 def epoch(ts):
@@ -99,7 +178,7 @@ def main():
             continue
         if not any(p in text for p in since):
             continue
-        commands = {}  # Bash tool_use id -> command text
+        commands = {}  # Bash tool_use id -> (command text, cwd)
         for line in text.splitlines():
             if '"tool_use"' not in line and '"bashEditDiff"' not in line:
                 continue
@@ -121,7 +200,7 @@ def main():
                 if c.get("type") == "tool_use":
                     inp = c.get("input") or {}
                     if c.get("name") == "Bash":
-                        commands[c.get("id")] = str(inp.get("command", ""))
+                        commands[c.get("id")] = (str(inp.get("command", "")), d.get("cwd"))
                     elif c.get("name") in EDIT_TOOLS:
                         touched.append(inp.get("file_path") or inp.get("notebook_path"))
                 elif c.get("type") == "tool_result":
@@ -129,10 +208,10 @@ def main():
                     diff = res.get("bashEditDiff") if isinstance(res, dict) else None
                     if not isinstance(diff, dict):
                         continue
-                    cmd = commands.get(c.get("tool_use_id"), "")
+                    cmd, cwd = commands.get(c.get("tool_use_id"), ("", None))
                     for f in diff.get("files") or []:
                         path = f.get("filePath") if isinstance(f, dict) else None
-                        if path in since and os.path.basename(path) in cmd:
+                        if path in since and names_file(cmd, cwd, path):
                             touched.append(path)
             for path in touched:
                 hit(sid, when, path, tf)
