@@ -171,12 +171,44 @@ RECAPS_MARK = "const RECAPS = {}; // @recaps"
 SIB_STATE = os.environ.get("BRIEF_SIB_STATE", os.path.join(HOME, ".local/share/sib/state"))
 
 
+CMUX_TIMEOUT = float(os.environ.get("BRIEF_CMUX_TIMEOUT", "10"))  # cmux 호출 하나의 초. 넘으면 빈 출력으로 본다
+CMUX_TRIES = 3  # sessions() 가 cmux current 를 읽는 횟수(재시도 2번)
+
+
+class CmuxUnavailable(RuntimeError):
+    """cmux 가 세션 목록을 끝내 주지 않았다. main 이 traceback 대신 한 줄 이유와 exit 4 로 끝낸다."""
+
+
 def cmux(*args):
-    return subprocess.run([CMUX, *args], capture_output=True, text=True, env={**os.environ, "CMUX_QUIET": "1"})
+    """cmux 호출. CMUX_TIMEOUT 안에 안 끝나면 빈 출력·returncode 124 로 돌려준다(11-26: 2분 가까이 멈춤)."""
+    try:
+        return subprocess.run([CMUX, *args], capture_output=True, text=True, timeout=CMUX_TIMEOUT,
+                              env={**os.environ, "CMUX_QUIET": "1"})
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess([CMUX, *args], 124, "", f"{CMUX_TIMEOUT:g}초 안에 응답 없음")
+
+
+def cmux_current():
+    """`cmux current --json`. 빈 출력·깨진 JSON·시간 초과는 잠깐 쉬고 다시 읽는다(11-26: 한 번 빈 출력, 바로 다시는 정상).
+    끝내 못 읽으면 CmuxUnavailable."""
+    why = ""
+    for i in range(CMUX_TRIES):
+        if i:
+            time.sleep(0.5 * i)
+        r = cmux("current", "--json", "--limit", "200")
+        try:
+            data = json.loads(r.stdout)
+            if isinstance(data, dict) and isinstance(data.get("items"), list):
+                return data
+            why = "items 가 없는 응답"
+        except ValueError:
+            why = (r.stderr or "").strip().splitlines()[-1:] or ["빈 출력"]
+            why = f"exit {r.returncode}, {why[0]}" if r.returncode else why[0]
+    raise CmuxUnavailable(f"cmux current 를 {CMUX_TRIES}번 읽지 못함({why})")
 
 
 def sessions():
-    data = json.loads(cmux("current", "--json", "--limit", "200").stdout)
+    data = cmux_current()
     out = []
     for it in data["items"]:
         agents = it.get("agents") or []
@@ -3608,7 +3640,11 @@ def tree_cmd(argv):
     try:
         while True:
             now = time.time()
-            ss = sessions()
+            try:
+                ss = sessions()
+            except CmuxUnavailable:  # 한 번 못 읽은 것으로 화면을 닫지 않는다: 지난 화면을 두고 다음 차례에 다시 읽는다
+                time.sleep(interval)
+                continue
             snap = {x["panel"]: {"state": x["state"], "title": x["title"]} for x in ss}
             dl = (desk_panel() or "").lower()
             if prev is not None:
@@ -4406,4 +4442,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    try:
+        main(sys.argv)
+    except CmuxUnavailable as e:  # 순찰 기록은 읽기 전에 멈췄으므로 그대로 남는다
+        print(f"brief: {e}. 바뀐 것 없음, 잠시 뒤 다시 부르세요", file=sys.stderr)
+        sys.exit(4)
