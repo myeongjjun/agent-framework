@@ -1,6 +1,6 @@
 ---
 name: collab
-version: 4.1.1
+version: 4.1.2
 description: >
   Orchestrate dual-agent collaboration (Claude worker + Codex worker) on
   the same task by spawning two sib siblings, each in its own git
@@ -183,6 +183,9 @@ Proceed? (y/n)
 **Step 2c — Execute** (default path, or after `y` on 2b):
 
 ```bash
+# Record the commit both worktrees start from; Phase 3 waits and diffs against it.
+BASE="$(git rev-parse HEAD)"; echo "BASE=$BASE"
+
 # Worker A — Claude
 sib spawn "<base_slug>-claude" --worktree -- "<task description>"
 
@@ -199,8 +202,8 @@ Each call:
    message
 
 Sib prints a one-line summary per spawn (slug, agent, surface,
-worktree). Capture the worktree path from each output for Phase 3
-polling.
+worktree). Keep the printed `BASE` value for Phase 3: shell variables
+do not carry between Bash tool calls.
 
 If the **second** spawn fails (e.g. cmux pane creation hits a state
 issue) after the **first** succeeded, decide before retrying: tear
@@ -214,31 +217,55 @@ single-agent dispatch, no cross-review).
 
 **Precondition**: Both workers have committed their work (code production) or
 produced `REVIEW.md` at the worktree root (review task). Poll until both
-conditions hold:
+conditions hold or the deadline passes.
+
+Every wait in this phase uses the block below. Fill in `REPO`, `SLUG`
+and `BASE` (from Step 2c), then append one `collab_wait` line.
+The caller MUST run each wait with `run_in_background`.
+The Bash tool blocks foreground `sleep` and stops a foreground call after 10 minutes.
 
 ```bash
-# Code production: wait for commit on each worker branch
-while [ -z "$(git -C ~/.local/share/sib/worktrees/<repo>-<base_slug>-claude log --oneline HEAD ^sib/<base_slug>-claude~0 2>/dev/null)" ]; do
-  sleep 10
-done
-# (equivalent for codex)
-
-# Review task: wait for REVIEW.md file
-while [ ! -f "~/.local/share/sib/worktrees/<repo>-<base_slug>-claude/REVIEW.md" ]; do sleep 10; done
-while [ ! -f "~/.local/share/sib/worktrees/<repo>-<base_slug>-codex/REVIEW.md" ]; do sleep 10; done
+# collab-wait: setup
+REPO="<repo>"; SLUG="<base_slug>"; BASE="<BASE from Step 2c>"
+WT_ROOT="$HOME/.local/share/sib/worktrees"
+DEADLINE=$(( $(date +%s) + ${WAIT_MIN:-20} * 60 ))
+# has_commits <worktree> [path]: the worker committed (to path) since BASE.
+has_commits() { [ -n "$(git -C "$1" log --oneline "$BASE..HEAD" -- ${2:+"$2"} 2>/dev/null)" ]; }
+# has_file <worktree> <name>: the file exists in the worktree.
+has_file() { [ -f "$1/$2" ]; }
+# collab_wait <check> [arg]: returns 0 when both workers pass the check,
+# 1 at DEADLINE after naming the workers still pending.
+collab_wait() {
+  local fam pending
+  while :; do
+    pending=""
+    for fam in claude codex; do
+      "$1" "$WT_ROOT/$REPO-$SLUG-$fam" ${2:+"$2"} || pending="$pending $fam"
+    done
+    [ -z "$pending" ] && { echo "collab-wait: done"; return 0; }
+    [ "$(date +%s)" -ge "$DEADLINE" ] && { echo "collab-wait: deadline passed, pending:$pending"; return 1; }
+    sleep 10
+  done
+}
 ```
 
-Timeout: 10 minutes per worker. If no progress, inspect the sibling
-pane directly (`cmux read-screen --surface <surface> --workspace <ws>`)
-to diagnose. Surface and workspace IDs are recorded in
-`~/.local/share/sib/state/<slug>.env`.
+```bash
+collab_wait has_commits            # code production: a commit on each worker branch
+collab_wait has_file REVIEW.md     # review task: REVIEW.md in each worktree
+```
+
+Deadline: 20 minutes from the start of the wait (`WAIT_MIN` changes it).
+When the wait prints `deadline passed`, the caller MUST read each pending worker's pane before it waits again.
+Read the pane with `cmux read-screen --surface <surface> --workspace <ws>`.
+Surface and workspace IDs are recorded in `~/.local/share/sib/state/<slug>.env`.
+Then wait again, re-dispatch, or continue with one worker.
 
 **Step 3a — Collect outputs**:
 
 ```bash
-# Code production
-git -C ~/.local/share/sib/worktrees/<repo>-<base_slug>-claude diff --unified=5 HEAD^..HEAD > /tmp/<base_slug>-claude.diff
-git -C ~/.local/share/sib/worktrees/<repo>-<base_slug>-codex  diff --unified=5 HEAD^..HEAD > /tmp/<base_slug>-codex.diff
+# Code production: every commit since BASE, not only the last one
+git -C ~/.local/share/sib/worktrees/<repo>-<base_slug>-claude diff --unified=5 <BASE>..HEAD > /tmp/<base_slug>-claude.diff
+git -C ~/.local/share/sib/worktrees/<repo>-<base_slug>-codex  diff --unified=5 <BASE>..HEAD > /tmp/<base_slug>-codex.diff
 
 # Review task
 cp ~/.local/share/sib/worktrees/<repo>-<base_slug>-claude/REVIEW.md /tmp/<base_slug>-claude.review.md
@@ -283,12 +310,11 @@ Two workers total for the whole collab (not four). Each worker keeps
 its task context, worktree, and Phase 2 output — `sib send` continues
 the same agent session with new input.
 
-Poll for the CROSS-REVIEW.md commit on each worker's branch (or file
-existence in the worktree):
+Wait for the CROSS-REVIEW.md commit on each worker's branch, with the
+Phase 3 setup block and its deadline:
 
 ```bash
-while [ ! -f "~/.local/share/sib/worktrees/<repo>-<base_slug>-claude/CROSS-REVIEW.md" ]; do sleep 10; done
-while [ ! -f "~/.local/share/sib/worktrees/<repo>-<base_slug>-codex/CROSS-REVIEW.md" ]; do sleep 10; done
+collab_wait has_commits CROSS-REVIEW.md
 ```
 
 Then read both `CROSS-REVIEW.md` files from the worktrees.
