@@ -23,6 +23,7 @@ case "$1 $2" in
   "current --json") cat "$STUB/current.json" ;;
   "agent inbox") cat "$STUB/inbox.json" ;;
   "agent message")
+    [ -n "${STUB_SEND_KILL:-}" ] && kill -9 $PPID  # the reporting session dies mid-send
     [ -n "${STUB_SEND_FAIL:-}" ] && { echo "Error: not_found" >&2; exit 1; }
     echo '{"id":"m1","state":"queued"}' ;;
   "list-workspaces --json") echo '{"workspaces":[]}' ;;
@@ -88,6 +89,49 @@ inbox() {  # $1 recipient, $2 state, $3 read_at (null or a number)
   [[ "$output" == *"바로 못 보냄"* ]] || false
   run python3 "$BRIEF" patrol --read
   [[ "$output" == *'"ev":"report"'* ]]
+}
+
+@test "report: recorded before anything else — a session killed while sending still leaves its report" {
+  # ADR-007: the report is appended before the send, so an abort mid-send loses nothing.
+  STUB_SEND_KILL=1 run python3 "$BRIEF" report "done-report: ready"
+  [ "$status" -ne 0 ]
+  grep -qF '"text": "done-report: ready"' "$HOME/.cache/cmux/brief-reports.jsonl"
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"report"'*'"report":"done-report: ready"'* ]]
+}
+
+@test "report: the session lookup fails — the report is still recorded" {
+  echo 'not json' > "$STUB/current.json"
+  run python3 "$BRIEF" report "done-report: ready"
+  grep -qF '"text": "done-report: ready"' "$HOME/.cache/cmux/brief-reports.jsonl"
+}
+
+@test "patrol: one broken line in the report file does not lose the other reports" {
+  local f="$HOME/.cache/cmux/brief-reports.jsonl"
+  echo '{"at":1,"panel":"P1","title":"T1","text":"done-report: first"}' > "$f"
+  echo '{"at":2,"panel":"P2","tit' >> "$f"
+  echo '{"at":3,"panel":"P3","title":"T3","text":"done-report: third"}' >> "$f"
+  run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"report":"done-report: first"'* ]] || false
+  [[ "$output" == *'"report":"done-report: third"'* ]] || false
+  [[ "$output" == *'"tit'* ]] || false  # the broken line reaches the desk as it is
+  [ ! -s "$f" ]
+}
+
+@test "patrol: a read whose output fails loses no note or report" {
+  python3 "$BRIEF" note "a side finding"
+  unset BRIEF_DESK_PANEL
+  python3 "$BRIEF" report "done-report: ready"
+  export BRIEF_DESK_PANEL="$DESK"
+  # stdout is a pipe whose reader is already gone: every write fails (EPIPE).
+  run python3 -c 'import os,subprocess,sys
+r,w=os.pipe(); os.close(r)
+sys.exit(subprocess.run([sys.executable,sys.argv[1],"patrol","--read"],stdout=w,stderr=subprocess.DEVNULL).returncode)' "$BRIEF"
+  [ "$status" -ne 0 ]
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"note"'*'"note":"a side finding"'* ]] || false
+  [[ "$output" == *'"ev":"report"'*'"report":"done-report: ready"'* ]]
 }
 
 @test "report: empty text is refused" {
