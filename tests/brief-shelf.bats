@@ -53,7 +53,7 @@ Read the proposal first." "$@"
 @test "shelve: one card with the fields the tool fills (cwd, resume, first request, retention date)" {
   run shelve --area A
   [ "$status" -eq 0 ]
-  [[ "$output" == "선반에 올림: $SHELF/"*"-idea-shelf-for-design-talks.md" ]]
+  [[ "$output" == "선반에 올림: $SHELF/"*"-idea-shelf-for-design-talks.md" ]] || false
   card="$(ls "$SHELF"/*.md)"
   grep -q '^# Idea shelf for design talks$' "$card"
   grep -q '^- 상태: open · 올린 날: .* · 영역: A$' "$card"
@@ -66,10 +66,10 @@ Read the proposal first." "$@"
 @test "shelve: needs a title and a restart brief; a second shelve rewrites the same card" {
   run python3 "$BRIEF" shelve --title "x"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"--brief"* ]]
+  [[ "$output" == *"--brief"* ]] || false
   shelve
   run shelve --state parked
-  [[ "$output" == "고쳐 씀: "* ]]
+  [[ "$output" == "고쳐 씀: "* ]] || false
   [ "$(ls "$SHELF" | wc -l | tr -d ' ')" = 1 ]
   grep -q '^- 상태: parked' "$SHELF"/*.md
 }
@@ -79,15 +79,15 @@ Read the proposal first." "$@"
   mkdir -p "$SHELF"
   printf '# Older idea\n- 상태: open · 올린 날: 11-01\n- 열린 질문:\n  - 없음\n- 새로 시작용 브리프:\n  Do it.\n' > "$SHELF/000101-older.md"
   run python3 "$BRIEF" shelf
-  [[ "${lines[0]}" == *"1. 🌱 "*"Older idea  · 열린 질문 0"* ]]
-  [[ "${lines[1]}" == *"2. 🌱 "*"Idea shelf for design talks  · 열린 질문 2"* ]]
+  [[ "${lines[0]}" == *"1. 🌱 "*"Older idea  · 열린 질문 0"* ]] || false
+  [[ "${lines[1]}" == *"2. 🌱 "*"Idea shelf for design talks  · 열린 질문 2"* ]] || false
   run python3 "$BRIEF" shelf set 1 adopted
   [ "$status" -eq 0 ]
   run python3 "$BRIEF" shelf
-  [[ "$output" != *"Older idea"* ]]
-  [[ "${lines[0]}" == *"2. 🌱 "* ]]
+  [[ "$output" != *"Older idea"* ]] || false
+  [[ "${lines[0]}" == *"2. 🌱 "* ]] || false
   run python3 "$BRIEF" shelf --all
-  [[ "$output" == *"1. ✓ "*"Older idea"* ]]
+  [[ "$output" == *"1. ✓ "*"Older idea"* ]] || false
   run python3 "$BRIEF" shelf set 2 maybe
   [ "$status" -ne 0 ]
 }
@@ -96,7 +96,7 @@ Read the proposal first." "$@"
   shelve --state parked
   run python3 "$BRIEF" shelf open 1
   [ "$status" -eq 0 ]
-  [[ "$output" == "다시 엶: Idea shelf for design talks — 대화를 이어서 엶 (workspace:9)"* ]]
+  [[ "$output" == "다시 엶: Idea shelf for design talks — 대화를 이어서 엶 (workspace:9)"* ]] || false
   grep -q "cmux new-workspace --name 🌱 Idea shelf for design talks --cwd $HOME/work" "$STUB/calls"
   grep -q "cmux send --surface surface:42 --workspace workspace:9 exec claude --resume sid-a" "$STUB/calls"
   grep -q "cmux send-key --surface surface:42 --workspace workspace:9 enter" "$STUB/calls"
@@ -109,7 +109,7 @@ Read the proposal first." "$@"
   rm "$HOME/.claude/projects/p/sid-a.jsonl"
   run python3 "$BRIEF" shelf open design
   [ "$status" -eq 0 ]
-  [[ "$output" == *"새로 시작용 브리프로 새 세션"* ]]
+  [[ "$output" == *"새로 시작용 브리프로 새 세션"* ]] || false
   grep -qx spawn "$STUB/sib-args"
   grep -qx -- "--new-workspace" "$STUB/sib-args"
   grep -qx -- "--root" "$STUB/sib-args"
@@ -123,8 +123,8 @@ kind: root
 did: compared options" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "report matches"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"닫지 않음"*"선반 카드가 없습니다"*"brief shelve"* ]]
-  ! grep -q close-surface "$STUB/calls"
+  [[ "$output" == *"닫지 않음"*"선반 카드가 없습니다"*"brief shelve"* ]] || false
+  ! grep -q close-surface "$STUB/calls" || false
   shelve
   run python3 "$BRIEF" done "$A" --verified "report matches, card on shelf"
   [ "$status" -eq 0 ]
@@ -137,7 +137,7 @@ did: compared options" >/dev/null
 @test "close gate: a work session closes as before; a parked report counts as root" {
   run python3 "$BRIEF" done "$A" --verified "work task"
   [ "$status" -eq 0 ]
-  ! grep -q '"kind"' "$HOME/.cache/cmux/brief-closed.jsonl"
+  ! grep -q '"kind"' "$HOME/.cache/cmux/brief-closed.jsonl" || false
   python3 "$BRIEF" report "done-report: parked
 did: half way" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "parked"
@@ -158,10 +158,10 @@ kind: root" >/dev/null
   printf '# Older idea\n- 상태: open · 올린 날: 11-01\n- 열린 질문:\n  - why?\n- 새로 시작용 브리프:\n  Do it.\n' > "$SHELF/000101-older.md"
   run python3 "$BRIEF" shelf pick retention
   [ "$status" -eq 0 ]
-  [[ "$output" == "선반에서: Idea shelf for design talks — 열린 질문 A or B? · 다시 열기 \`brief shelf open 2\`" ]]
+  [[ "$output" == "선반에서: Idea shelf for design talks — 열린 질문 A or B? · 다시 열기 \`brief shelf open 2\`" ]] || false
   run python3 "$BRIEF" shelf pick
   [ "$status" -eq 1 ]
-  [[ "$output" == *"오늘 이미"* ]]
+  [[ "$output" == *"오늘 이미"* ]] || false
   # Two more unanswered offers on later days (rewrite offered_at to the past) park it.
   for _ in 1 2; do
     python3 - "$SHELF" <<'EOF'
@@ -243,7 +243,7 @@ remaining: none" >/dev/null
   applied_session
   run shelve
   [ "$status" -eq 1 ]
-  [[ "$output" == *"선반에 올리지 않음"*"git commit"*"kind: work"* ]]
+  [[ "$output" == *"선반에 올리지 않음"*"git commit"*"kind: work"* ]] || false
   [ -z "$(ls "$SHELF" 2>/dev/null)" ]
 }
 
@@ -254,8 +254,8 @@ remaining: none" >/dev/null
   applied_root_report
   run python3 "$BRIEF" done "$A" --verified "card has 4 open questions and a brief"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"닫지 않음"*"적용까지 간 일"*"kind: work"* ]]
-  ! grep -q close-surface "$STUB/calls"
+  [[ "$output" == *"닫지 않음"*"적용까지 간 일"*"kind: work"* ]] || false
+  ! grep -q close-surface "$STUB/calls" || false
   [ ! -f "$HOME/.cache/cmux/brief-closed.jsonl" ]
 }
 
@@ -266,7 +266,7 @@ kind: root
 running: pending user answer in this pane: option A or B" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "card ok"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"남은 것이 있습니다"*"option A or B"* ]]
+  [[ "$output" == *"남은 것이 있습니다"*"option A or B"* ]] || false
   python3 "$BRIEF" report "done-report: ready
 kind: root
 running: none" >/dev/null
@@ -282,7 +282,7 @@ kind: root
 running: none" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "card ok"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"60분"* ]]
+  [[ "$output" == *"60분"* ]] || false
   python3 "$BRIEF" report "done-report: parked
 running: none" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "user put it off"
@@ -291,6 +291,6 @@ running: none" >/dev/null
 
 @test "done-request: kind: root only for a task that changed nothing; unsure means ordinary work" {
   run python3 "$BRIEF" done "$A"
-  [[ "$output" == *"kind: root\` only when this task changed nothing"* ]]
+  [[ "$output" == *"kind: root\` only when this task changed nothing"* ]] || false
   [[ "$output" == *"when unsure, the task is ordinary work: no card"* ]]
 }

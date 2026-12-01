@@ -55,15 +55,15 @@ commit() { # commit <file> <line> [message]
 @test "words: built from Ask-first areas and the lower-layer repo, minus L1's own names and desk vocabulary" {
   run "$LC" --words
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'Widgetdb\task-first:Widgetdb'* ]]
-  [[ "$output" == *$'wdb-ops\task-first:Widgetdb'* ]]
-  [[ "$output" == *$'widgetdb\t'* || "$output" == *$'Widgetdb\t'* ]]
-  [[ "$output" == *$'persona-ws\tl2-repo:persona-ws'* ]]
-  [[ "$output" == *$'acme-reviewer\tl2-agent:persona-ws'* ]]
-  [[ "$output" == *$'widget-tune\tl2-skill:persona-ws'* ]]
-  [[ "$output" == *$'standup\tl2-skill:persona-ws'* ]]
-  [[ "$output" != *"결정 필요"* ]]      # the L1 desk definition uses it
-  [[ "$output" != *"dispatch"* ]]       # L1 has that skill too
+  [[ "$output" == *$'Widgetdb\task-first:Widgetdb'* ]] || false
+  [[ "$output" == *$'wdb-ops\task-first:Widgetdb'* ]] || false
+  [[ "$output" == *$'widgetdb\t'* || "$output" == *$'Widgetdb\t'* ]] || false
+  [[ "$output" == *$'persona-ws\tl2-repo:persona-ws'* ]] || false
+  [[ "$output" == *$'acme-reviewer\tl2-agent:persona-ws'* ]] || false
+  [[ "$output" == *$'widget-tune\tl2-skill:persona-ws'* ]] || false
+  [[ "$output" == *$'standup\tl2-skill:persona-ws'* ]] || false
+  [[ "$output" != *"결정 필요"* ]] || false      # the L1 desk definition uses it
+  [[ "$output" != *"dispatch"* ]] || false       # L1 has that skill too
   [[ "$output" != *"README"* ]]
 }
 
@@ -74,8 +74,8 @@ commit() { # commit <file> <line> [message]
 EOF
   run "$LC" --words
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'wdb-ops\task-first:Widgetdb'* ]]   # a period inside parentheses does not end the sentence
-  [[ "$output" != *"intake-queue"* ]]
+  [[ "$output" == *$'wdb-ops\task-first:Widgetdb'* ]] || false   # a period inside parentheses does not end the sentence
+  [[ "$output" != *"intake-queue"* ]] || false
   [[ "$output" != *"spin-up"* ]]
 }
 
@@ -85,7 +85,7 @@ EOF
   sha="$(git rev-parse --short=9 HEAD)"
   run "$LC"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"$sha docs.md:1: [acme-reviewer] run /acme-reviewer on the diff"* ]]
+  [[ "$output" == *"$sha docs.md:1: [acme-reviewer] run /acme-reviewer on the diff"* ]] || false
   [[ "$output" == *"origin/main..HEAD: 2 commit(s), 1 hit(s)"* ]]
 }
 
@@ -102,7 +102,7 @@ EOF
   mkdir -p tools && echo x >tools/widget-tune.sh && git add -A && git commit -qm neutral
   run "$LC"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"message: [Widgetdb] feat: wire Widgetdb disk moves"* ]]
+  [[ "$output" == *"message: [Widgetdb] feat: wire Widgetdb disk moves"* ]] || false
   [[ "$output" == *"path: [widget-tune] tools/widget-tune.sh"* ]]
 }
 
@@ -112,7 +112,7 @@ EOF
   commit b.md 'WIDGETDB schema'
   run "$LC"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"[위젯디비]"* ]]
+  [[ "$output" == *"[위젯디비]"* ]] || false
   [[ "$output" == *"[Widgetdb] WIDGETDB schema"* ]]
 }
 
@@ -130,7 +130,7 @@ EOF
   commit a.md 'neutral text'
   run "$LC"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"1 commit(s), 0 hit(s)"* ]]
+  [[ "$output" == *"1 commit(s), 0 hit(s)"* ]] || false
   echo 'wdb-ops note' >>README.md && git add -A && git commit -qm x && git push -q origin main 2>/dev/null
   sed -i.bak '/wdb-ops/d' README.md && rm README.md.bak && git add -A && git commit -qm "drop it"
   run "$LC"
@@ -158,7 +158,7 @@ EOF
 @test "L1_LEAK_L2 replaces the repos read from the profile" {
   export L1_LEAK_L2=""
   run "$LC" --words
-  [[ "$output" != *"persona-ws"* ]]
+  [[ "$output" != *"persona-ws"* ]] || false
   [[ "$output" == *"wdb-ops"* ]]
 }
 

@@ -79,6 +79,7 @@ EOF
 #!/usr/bin/env bash
 cat >"$CALLS.$SCOUT_NAME.$SCOUT_ROUND"
 echo "$SCOUT_NAME $SCOUT_ROUND" >>"$CALLS"
+case " $SCOUT_FAIL " in *" $SCOUT_NAME "*) echo "pane waiting at a trust screen" >&2; exit 6 ;; esac
 cand() { printf '{"kind":"%s","role":"%s","title":"%s","why":"w","evidence":["e1"],"form":"%s","strength":%s}' "$1" "$2" "$3" "${5:-agent}" "$4"; }
 case "$SCOUT_NAME/$SCOUT_ROUND" in
   volume/propose)   echo "{\"candidates\":[$(cand survey doc-scope-checker 'Checks survey scope' 2),$(cand chart-review chart-pr-reviewer 'Reviews chart PRs' 1)]}" ;;
@@ -119,7 +120,7 @@ assert "- x" not in d["packs"]["decisions"]
   run "$AS" quorum --json
   [ "$status" -eq 0 ]
   grep -q "사내 말고" "$CALLS.friction.propose"
-  ! grep -q "사내 말고" "$CALLS.handoff.propose"
+  ! grep -q "사내 말고" "$CALLS.handoff.propose" || false
   grep -q "survey scope: internal" "$CALLS.handoff.propose"
   echo "$output" | python3 -c '
 import json,sys
@@ -132,8 +133,10 @@ assert [v["scout"] for v in c["db-upgrade"]["against"]]==["handoff"]
 assert c["chart-review"]["result"]=="watch" and c["chart-review"]["support"]==1
 assert d["candidates"][0]["result"]=="pass" and d["candidates"][-1]["result"]=="watch"
 '
-  # the vote round asks only scouts that did not propose the kind
-  ! grep -q "db-upgrade" "$CALLS.friction.vote"
+  # the vote round asks only scouts that did not propose the idea (the kind id itself is in every pack)
+  ! grep -q '^- idea `widgetdb-plan-reviewer`' "$CALLS.friction.vote" || false
+  grep -q '^- idea `widgetdb-plan-reviewer`' "$CALLS.volume.vote"
+  ! grep -q '^- idea `chart-pr-reviewer`' "$CALLS.volume.vote" || false
   ls "$AGENT_SCOUT_HR"/quorum-2037-11-23.json "$AGENT_SCOUT_HR"/quorum-2037-11-23.md
   grep -q "^- volume | claude:opus | scout-volume | 접근: a | 상태: 수습" "$AGENT_SCOUT_ROSTER"
   grep -q "| friction | scan | proposed 2 · passed 2 · judge 0.88" "$AGENT_SCOUT_ROSTER"
@@ -157,7 +160,7 @@ assert all(g["result"]!="pass" for g in d["candidates"]), d["candidates"]
   mv "$AGENT_SCOUT_CMD" "$T/fake-scout.real"; mv "$T/wrap" "$AGENT_SCOUT_CMD"; chmod +x "$AGENT_SCOUT_CMD"
   run "$AS" quorum
   [ "$status" -eq 0 ]
-  [[ "$output" == *"member friction"*"ERROR"* ]]
+  [[ "$output" == *"member friction"*"ERROR"* ]] || false
   [[ "$output" != *"member handoff"* ]]
 }
 
@@ -170,7 +173,7 @@ assert all(g["result"]!="pass" for g in d["candidates"]), d["candidates"]
   grep -q "| ask_first | no |" "$d"
   run "$AS" check doc-scope-checker
   [ "$status" -eq 3 ]
-  [[ "$output" == *"TODO left"* ]]
+  [[ "$output" == *"TODO left"* ]] || false
   run "$AS" install doc-scope-checker
   [ "$status" -eq 3 ]
   python3 - "$d" <<'EOF'
@@ -185,8 +188,8 @@ EOF
   [ "$status" -eq 0 ]
   run "$AS" install doc-scope-checker                    # every install: the report first, then the user's OK
   [ "$status" -eq 3 ]
-  [[ "$output" == *"# 투입 보고: doc-scope-checker"* ]]
-  [[ "$output" == *"## 2. 평가 지표"* && "$output" == *"## 3. 선발·퇴출"* && "$output" == *"## 4. 근거"* ]]
+  [[ "$output" == *"# 투입 보고: doc-scope-checker"* ]] || false
+  [[ "$output" == *"## 2. 평가 지표"* && "$output" == *"## 3. 선발·퇴출"* && "$output" == *"## 4. 근거"* ]] || false
   [ ! -e "$AGENT_SCOUT_AGENTS/doc-scope-checker.md" ]
   run "$AS" install doc-scope-checker --user-approved
   [ "$status" -eq 0 ]
@@ -225,7 +228,7 @@ open(p,"w").write(s)
 EOF
   run "$AS" install widgetdb-plan-reviewer
   [ "$status" -eq 3 ]
-  [[ "$output" == *"ask-first area 'WidgetDB'"* ]]
+  [[ "$output" == *"ask-first area 'WidgetDB'"* ]] || false
   [ ! -e "$AGENT_SCOUT_AGENTS/widgetdb-plan-reviewer.md" ]
   grep -q "| layer | L3 |" "$d"
   run "$AS" install widgetdb-plan-reviewer --user-approved
@@ -238,7 +241,7 @@ EOF
 @test "judge: grades blind (no member names in its prompt); a judge that is a member is refused" {
   run "$AS" convene --json
   [ "$status" -eq 0 ]
-  ! grep -q LEAK "$CALLS"
+  ! grep -q LEAK "$CALLS" || false
   echo "$output" | python3 -c '
 import json,sys
 d=json.load(sys.stdin); g={x["id"]:x for x in d["judge"]["grades"]}
@@ -248,7 +251,7 @@ assert g["P1"]["member"]=="volume" and g["P3"]["member"]=="friction", g
   rm "$CALLS"
   run "$AS" convene --json
   [ "$status" -eq 0 ]
-  ! grep -q "judge judge" "$CALLS"
+  ! grep -q "judge judge" "$CALLS" || false
   [[ "$output" == *"is also a member"* ]]
 }
 
@@ -303,15 +306,49 @@ assert r["friction"]["corrected"]==1 and r["friction"]["hired"]==1 and r["handof
   [ "$status" -eq 0 ]
 }
 
+@test "failed meeting: no member sat, so it is saved as failed-convene and neither due nor review counts it" {
+  SCOUT_FAIL="volume friction handoff" run "$AS" convene
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not counted"* ]] || false
+  [ -f "$AGENT_SCOUT_HR/failed-convene-2037-11-23.json" ] && [ ! -e "$AGENT_SCOUT_HR/quorum-2037-11-23.json" ]
+  ! grep -q "상태: 수습" "$AGENT_SCOUT_ROSTER" || false                     # nobody sat: no probation starts
+  grep -q "| volume | scan | proposed 0 · passed 0 · error | ref:failed-convene-2037-11-23" "$AGENT_SCOUT_ROSTER"
+  SCOUT_FAIL="volume friction handoff" run "$AS" convene         # a second try the same day keeps the first record
+  [ -f "$AGENT_SCOUT_HR/failed-convene2-2037-11-23.json" ]
+  run "$AS" due
+  [ "$status" -eq 0 ]
+  # a record from before this fix: every member errored under the quorum- name
+  mv "$AGENT_SCOUT_HR/failed-convene-2037-11-23.json" "$AGENT_SCOUT_HR/quorum-2037-11-22.json"
+  run "$AS" due
+  [ "$status" -eq 0 ]
+  run "$AS" review --json --no-apply
+  echo "$output" | python3 -c 'import json,sys; assert all(x["runs"]==0 and x["verdict"]=="wait" for x in json.load(sys.stdin))'
+}
+
+@test "partial meeting: a member whose pane failed did not sit; the others' run counts" {
+  SCOUT_FAIL="handoff" "$AS" convene >/dev/null
+  run "$AS" due
+  [ "$status" -eq 1 ]
+  ! grep -q "^- handoff |.*상태: 수습" "$AGENT_SCOUT_ROSTER" || false
+  grep -q "^- volume |.*상태: 수습" "$AGENT_SCOUT_ROSTER"
+  run "$AS" review --json --no-apply
+  echo "$output" | python3 -c '
+import json,sys
+r={x["member"]:x for x in json.load(sys.stdin)}
+assert r["handoff"]["runs"]==0 and r["handoff"]["verdict"]=="wait", r["handoff"]
+assert r["volume"]["runs"]==1
+'
+}
+
 @test "one control path: every member (claude or codex) runs on a sib pane; never headless" {
   unset AGENT_SCOUT_CMD CMUX_WORKSPACE_ID
   sed -i.bak '/| volume |/d; /| friction |/d' "$AGENT_SCOUT_CONFIG"
   sed -i.bak 's/^- judge: claude:fable/- judge: off/' "$AGENT_SCOUT_CONFIG"
   mkdir -p "$T/bin"; printf '#!/bin/sh\necho called >>"%s"\n' "$T/codex-called" >"$T/bin/codex"; chmod +x "$T/bin/codex"
   PATH="$T/bin:$PATH" run "$AS" convene
-  [[ "$output" == *"run on cmux panes via sib"* ]]
+  [[ "$output" == *"run on cmux panes via sib"* ]] || false
   [ ! -e "$T/codex-called" ]
-  ! grep -q '"codex", "exec"' "$AS"
+  ! grep -q '"codex", "exec"' "$AS" || false
   ! grep -q '"claude", "-p"' "$AS"
 }
 
@@ -329,7 +366,7 @@ s=s.replace("filled\n", "Read the request. " * 20 + "\n"); open(p,"w").write(s)
 EOF
   run "$AS" install pub --user-approved
   [ "$status" -eq 3 ]
-  [[ "$output" == *"L1 is public"* ]]
+  [[ "$output" == *"L1 is public"* ]] || false
   [ ! -e "$T/l1/pub.md" ]
   sed -i.bak 's/for acme/for anyone/' "$d"
   run "$AS" install pub --user-approved
@@ -338,8 +375,9 @@ EOF
 }
 
 @test "judge hold: a passed kind the judge rates unfit is held; making it needs the user's OK" {
-  printf '\n' >>"$AGENT_SCOUT_CONFIG"; sed -i.bak 's/^- slices: 3/- slices: 3\n- hold_below: 1/' "$AGENT_SCOUT_CONFIG"
-  grep -q "hold_below: 1" "$AGENT_SCOUT_CONFIG" || printf -- '- hold_below: 1\n' >>"$AGENT_SCOUT_CONFIG"
+  # awk, not sed: a "\n" in a sed replacement is a newline in GNU sed and a plain "n" in BSD sed
+  awk '{print} /^- slices: 3$/{print "- hold_below: 1"}' "$AGENT_SCOUT_CONFIG" >"$AGENT_SCOUT_CONFIG.tmp" && mv "$AGENT_SCOUT_CONFIG.tmp" "$AGENT_SCOUT_CONFIG"
+  grep -qx -- "- slices: 3" "$AGENT_SCOUT_CONFIG" && grep -qx -- "- hold_below: 1" "$AGENT_SCOUT_CONFIG"
   sed -i.bak 's/{"id":"P1","evidence":2,"fit":2/{"id":"P1","evidence":2,"fit":0/; s/{"id":"P3","evidence":2,"fit":1/{"id":"P3","evidence":2,"fit":0/' "$AGENT_SCOUT_CMD"
   run "$AS" convene --json
   echo "$output" | python3 -c '
@@ -372,13 +410,13 @@ PY
   fill "$d"
   run "$AS" install scope-helper
   [ "$status" -eq 3 ]
-  [[ "$output" == *"agent-scout evaluate scope-helper"* ]]
+  [[ "$output" == *"agent-scout evaluate scope-helper"* ]] || false
   run "$AS" evaluate scope-helper --json
   [ "$status" -eq 0 ]
-  ! grep -q LEAK "$CALLS"
+  ! grep -q LEAK "$CALLS" || false
   grep -q "Checks scope." "$CALLS.handoff.evaluate"            # every member reads the draft
   grep -q "사내 말고" "$CALLS.friction.evaluate"                 # its own pack, narrowed to the draft's kind
-  ! grep -q "오래 걸려" "$CALLS.friction.evaluate"
+  ! grep -q "오래 걸려" "$CALLS.friction.evaluate" || false
   echo "$output" | python3 -c '
 import json,sys
 d=json.load(sys.stdin); x=d["results"]["scope-helper"]
@@ -390,7 +428,7 @@ assert r["handoff"]["verdict"]=="reject" and r["handoff"]["counted"] is False an
   ls "$AGENT_SCOUT_HR"/eval-2037-11-23-1.md
   grep -q "| scope-helper | evaluate | approve · hire 2 · revise 0 · reject 0 of 2 counted | ref:eval-2037-11-23-1" "$AGENT_SCOUT_ROSTER"
   run "$AS" report scope-helper
-  [[ "$output" == *"위원회 평가 eval-2037-11-23-1: **approve**"* && "$output" == *"- handoff: reject"*"세지 않음"* ]]
+  [[ "$output" == *"위원회 평가 eval-2037-11-23-1: **approve**"* && "$output" == *"- handoff: reject"*"세지 않음"* ]] || false
   run "$AS" install scope-helper --user-approved
   [ "$status" -eq 0 ]
   grep -q "| scope-helper | hire | backers: volume,friction | eval-2037-11-23-1 approve |" "$AGENT_SCOUT_ROSTER"
@@ -408,10 +446,10 @@ assert r["volume"]["judge"]==1.0 and r["volume"]["verdict"]=="keep", r["volume"]
   fill "$AGENT_SCOUT_HR/agents/scope-helper.md"
   EVAL_FRICTION=revise run "$AS" evaluate scope-helper
   [ "$status" -eq 0 ]
-  [[ "$output" == *"[revise ] scope-helper"* ]]
+  [[ "$output" == *"[revise ] scope-helper"* ]] || false
   run "$AS" install scope-helper
   [ "$status" -eq 3 ]
-  [[ "$output" == *"verdict on scope-helper is \`revise\`"* ]]
+  [[ "$output" == *"verdict on scope-helper is \`revise\`"* ]] || false
   EVAL_FRICTION=hire run "$AS" evaluate scope-helper
   [ -f "$AGENT_SCOUT_HR/eval-2037-11-23-2.json" ]
   run "$AS" install scope-helper --user-approved
@@ -423,10 +461,11 @@ assert r["volume"]["judge"]==1.0 and r["volume"]["verdict"]=="keep", r["volume"]
 }
 
 @test "rounds: an evaluate-only member sits out convene; bench still rewrites the status column" {
-  sed -i.bak 's/^| handoff | codex | scout-handoff | default | c | decisions | on |$/&\n| craft | claude | scout-craft | haiku | d | briefs | on | evaluate |/' "$AGENT_SCOUT_CONFIG"
-  grep -q "^| craft |" "$AGENT_SCOUT_CONFIG"
+  awk '{print} /^\| handoff \| codex \| scout-handoff \| default \| c \| decisions \| on \|$/{print "| craft | claude | scout-craft | haiku | d | briefs | on | evaluate |"}' \
+    "$AGENT_SCOUT_CONFIG" >"$AGENT_SCOUT_CONFIG.tmp" && mv "$AGENT_SCOUT_CONFIG.tmp" "$AGENT_SCOUT_CONFIG"
+  grep -qx "| craft | claude | scout-craft | haiku | d | briefs | on | evaluate |" "$AGENT_SCOUT_CONFIG"
   "$AS" convene >/dev/null
-  ! grep -q "^craft " "$CALLS"
+  ! grep -q "^craft " "$CALLS" || false
   "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
   "$AS" evaluate scope-helper >/dev/null
   grep -q "^craft evaluate" "$CALLS"
@@ -440,8 +479,8 @@ assert r["volume"]["judge"]==1.0 and r["volume"]["verdict"]=="keep", r["volume"]
   printf '#!/bin/sh\nexit 1\n' >"$AGENT_SCOUT_CMD"
   run "$AS" evaluate scope-helper
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no evaluation recorded"* ]]
-  ! ls "$AGENT_SCOUT_HR"/eval-*.json 2>/dev/null
+  [[ "$output" == *"no evaluation recorded"* ]] || false
+  ! ls "$AGENT_SCOUT_HR"/eval-*.json 2>/dev/null || false
   ! grep -q "| scope-helper | evaluate |" "$AGENT_SCOUT_ROSTER" 2>/dev/null
 }
 
@@ -469,7 +508,7 @@ assert all(p["role"]!="root-cause-first" for p in c["scope-checker"]["proposals"
 '
   run "$AS" show survey                 # a kind with two ideas is ambiguous
   [ "$status" -eq 2 ]
-  [[ "$output" == *"2 ideas"* ]]
+  [[ "$output" == *"2 ideas"* ]] || false
   run "$AS" show root-cause-first
   [ "$status" -eq 0 ]
 }
@@ -487,7 +526,7 @@ assert all(p["role"]!="root-cause-first" for p in c["scope-checker"]["proposals"
   printf '\n## Layers\n- L1: %s\n' "$T/l1" >>"$AGENT_SCOUT_CONFIG"
   run "$AS" new widgetdb-claim-checker --by-user --title "Checks widgetdb claims" --kind db-upgrade --area A --layer L1
   [ "$status" -eq 3 ]
-  [[ "$output" == *"ask-first area 'WidgetDB'"*"never holds it"* ]]
+  [[ "$output" == *"ask-first area 'WidgetDB'"*"never holds it"* ]] || false
   [ ! -e "$AGENT_SCOUT_HR/agents/widgetdb-claim-checker.md" ]
   # a draft moved to L1 by hand is refused at install, even with the user's OK
   "$AS" new widgetdb-claim-checker --by-user --title "Checks widgetdb claims" --kind db-upgrade --area A --layer L2 --home "$T/l2" >/dev/null
@@ -496,7 +535,7 @@ assert all(p["role"]!="root-cause-first" for p in c["scope-checker"]["proposals"
   sed -i.bak "s#| layer | L2 |#| layer | L1 |#" "$d"
   run "$AS" install widgetdb-claim-checker --user-approved
   [ "$status" -eq 3 ]
-  [[ "$output" == *"L1 is public"* ]]
+  [[ "$output" == *"L1 is public"* ]] || false
   [ ! -e "$T/l1/widgetdb-claim-checker.md" ] && [ ! -e "$AGENT_SCOUT_AGENTS/widgetdb-claim-checker.md" ]
 }
 
@@ -555,8 +594,8 @@ assert n["asked"]==1 and n["baseline"]==round(7/21,2)
 assert d["result"].startswith("잠정 계약"), d["result"]
 '
   run "$AS" measure rsc --since 2037-11-24
-  [[ "$output" == *"uses       3"*"Agent/Task subagent_type=rsc"* ]]
-  [[ "$output" == *"- 12-01 | rsc | verdict | 창 11-24..12-01 · uses 3 · ok 1/1 · corrected 0 · repeat ? (기준 0.33/7일, uncalled ?) · asked 1 | 잠정"* ]]
+  [[ "$output" == *"uses       3"*"Agent/Task subagent_type=rsc"* ]] || false
+  [[ "$output" == *"- 12-01 | rsc | verdict | 창 11-24..12-01 · uses 3 · ok 1/1 · corrected 0 · repeat ? (기준 0.33/7일, uncalled ?) · asked 1 | 잠정"* ]] || false
   run "$AS" measure rsc --since 2037-11-24 --write      # provisional numbers are never written
   [ "$status" -eq 3 ]
   ! grep -q "| rsc | verdict |" "$AGENT_SCOUT_ROSTER"
@@ -568,7 +607,7 @@ assert d["result"].startswith("잠정 계약"), d["result"]
   run "$AS" measure rsc --since 2037-11-24 --judge --write
   [ "$status" -eq 0 ]
   grep -q "ok when the user keeps the scope" "$CALLS.judge.measure"    # the judge grades by the card's done_when
-  ! grep -q "C1 (ok|miss" "$CALLS.judge.measure"                          # a call the desk already logged is not re-graded
+  ! grep -q "C1 (ok|miss" "$CALLS.judge.measure" || false                          # a call the desk already logged is not re-graded
   grep -q "^- 12-01 | rsc | verdict | 창 11-24..12-01 · uses 3 · ok 1/3 · corrected 1 · repeat 1 (기준 0.33/7일, uncalled 1) · asked 1 | 재평가 opus (5.6) | by:user$" "$AGENT_SCOUT_ROSTER"
 }
 
@@ -583,7 +622,7 @@ d=json.load(sys.stdin); n=d["counts"]
 assert n["uses"]==0 and n["ok"]==0 and n["judged"]==0, n
 assert [r for _,_,r in d["unmatched_use_lines"]]==["ok"], d["unmatched_use_lines"]'
   run "$AS" measure rsc --since 2037-11-24
-  [[ "$output" == *"uses 0 · ok 0/0 ·"* ]]
+  [[ "$output" == *"uses 0 · ok 0/0 ·"* ]] || false
   [[ "$output" == *"세션을 찾지 못한 use 줄 1건은 uses 가 아니라 세지 않음"*"ref:scope-job ok"* || "$output" == *"세션을 찾지 못한 use 줄 1건은 uses 가 아니라 세지 않음"*"scope-job ok"* ]]
 }
 
@@ -647,6 +686,7 @@ case "$cmd" in
     IFS=- read -r _ who rnd _ <<<"$slug"
     SCOUT_NAME=$who SCOUT_ROUND=$rnd "$FAKE" <"$w/task.md" >"$w/answer.json" ;;
   kill) [ -f "$T/owner.$slug" ] && { ws=$(cat "$T/owner.$slug"); grep -vw -- "$ws" "$WS" >"$WS.n"; mv "$WS.n" "$WS"; }; echo "✓ killed $slug" ;;
+  trusted) [ -z "$UNTRUSTED" ] || { echo "not trusted: $slug" >&2; exit 1; } ;;
 esac
 EOF
   chmod +x "$T/bin/cmux" "$T/bin/sib"
@@ -685,7 +725,7 @@ codex_models() {
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
   FAIL_FIRST=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
   echo "$output"
-  [[ "$output" == *"sib spawn failed"* ]]
+  [[ "$output" == *"sib spawn failed"* ]] || false
   for f in "$T"/tries.*; do [ "$(cat "$f")" -eq 1 ]; done       # no retry: sib already says why it failed
   [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]
 }
@@ -697,9 +737,23 @@ codex_models() {
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
   PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" convene
   [ "$status" -eq 0 ]
-  [[ "$output" == *"member volume"*"proposed 2"* ]]           # members answered on sib panes
+  [[ "$output" == *"member volume"*"proposed 2"* ]] || false           # members answered on sib panes
   [ "$(wc -l <"$T/made")" -eq 1 ]                              # the committee's one workspace
   [ "$(cat "$WS")" = "$(printf '  workspace:1  caller\n* workspace:2  other  [selected]')" ]
+}
+
+@test "panes: a pane root sib does not pre-trust stops the meeting before any pane opens" {
+  sed -i.bak 's/^- judge: claude:fable/- judge: off/; s/^- vote: on/- vote: off/' "$AGENT_SCOUT_CONFIG"
+  mv "$AGENT_SCOUT_CMD" "$T/fake-scout.real"; panes_stub
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  UNTRUSTED=1 PATH="$T/bin:$PATH" run "$AS" convene
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"not pre-trusted"*"trusted-dirs"* ]] || false
+  grep -q "^trusted $T/work/2037-11-23-member-round-0" "$T/sib-args"   # asked about a member folder's shape
+  ! grep -q "^spawn" "$T/sib-args" || false
+  [ -z "$(ls "$AGENT_SCOUT_HR" 2>/dev/null | grep -E 'quorum|failed')" ]   # no meeting record: none was held
+  UNTRUSTED=1 PATH="$T/bin:$PATH" run "$AS" evaluate x
+  [ "$status" -eq 6 ]
 }
 
 @test "trial: one call of a draft on its own sib pane; the answer is kept and the pane closes" {
@@ -711,7 +765,7 @@ codex_models() {
   [ "$status" -eq 0 ]
   ans=$(echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["closed"]; print(d["answer"])')
   [ "$(cat "$ans")" = "trial answer" ]
-  [[ "$ans" == "$T/hr/trial/2037-11-23-trial-survey-helper-"*"/answer.md" ]]
+  [[ "$ans" == "$T/hr/trial/2037-11-23-trial-survey-helper-"*"/answer.md" ]] || false
   grep -q "You help with surveys." "$T/trial-task" && grep -q "count last week's surveys" "$T/trial-task"
   grep -q "^spawn trial-survey-helper-[0-9]* --no-report --workdir $T/work/.* --new-workspace --model opus" "$T/sib-args"
   grep -q "^kill trial-survey-helper-" "$T/sib-args"
@@ -725,7 +779,7 @@ codex_models() {
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
   TRIAL_SILENT=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=0.2 run "$AS" trial survey-helper --task t
   [ "$status" -eq 1 ]
-  [[ "$output" == *"left open for the desk"* ]]
+  [[ "$output" == *"left open for the desk"* ]] || false
   ! grep -q "^kill" "$T/sib-args"
 }
 
@@ -737,7 +791,7 @@ codex_models() {
   [ "$status" -eq 2 ]
   run "$AS" trial nobody --task t
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no definition"* ]]
+  [[ "$output" == *"no definition"* ]] || false
   CMUX_WORKSPACE_ID= run "$AS" trial survey-helper --task t
   [ "$status" -eq 1 ]
   [[ "$output" == *"via sib"* ]]
@@ -753,26 +807,39 @@ codex_models() {
   echo "9999 Mon Nov 23 10:00:00 2037     zsh -c echo agent-scout evaluate not-a-meeting" >>"$T/ps"
   printf '#!/bin/sh\necho "SLUG AGENT SURFACE WORKTREE"\necho "scout-friction-evaluate-4242 claude surface:1 /w (up)"\n' >"$T/bin/sib"
   chmod +x "$T/bin/sib"
-  echo '{"date":"2037-11-22","candidates":[{"n":1,"result":"pass","role":"survey-helper","support":2,"backers":["volume","friction"]},{"n":2,"result":"drop","role":"gone","support":0,"backers":[]}]}' >"$T/hr/quorum-2037-11-22.json"
+  echo '{"date":"2037-11-22","scouts":[{"name":"volume"}],"candidates":[{"n":1,"result":"pass","role":"survey-helper","support":2,"backers":["volume","friction"]},{"n":2,"result":"drop","role":"gone","support":0,"backers":[]}]}' >"$T/hr/quorum-2037-11-22.json"
   echo '{"id":"eval-2037-11-22-1","results":{"survey-helper":{"result":"approve","counts":{"hire":2,"revise":0,"reject":0},"counted":2}}}' >"$T/hr/eval-2037-11-22-1.json"
   printf -- '---\nname: survey-helper\n---\n' >"$T/hr/agents/survey-helper.md"
   before=$(cd "$T" && find . -type f | sort | xargs cksum)
   PATH="$T/bin:$PATH" AGENT_SCOUT_PS="$T/ps" run "$AS" board
   [ "$status" -eq 0 ]
-  [[ "$output" == *"진행 중: 평가 회의"* ]]
-  [[ "$output" == *"심사 대상: survey-helper"* ]]
-  [[ "$output" != *"not-a-meeting"* ]]                          # a shell line that mentions agent-scout is no meeting
-  [[ "$output" == *"위원 1/3 답함"* ]]
+  [[ "$output" == *"진행 중: 평가 회의"* ]] || false
+  [[ "$output" == *"심사 대상: survey-helper"* ]] || false
+  [[ "$output" != *"not-a-meeting"* ]] || false                          # a shell line that mentions agent-scout is no meeting
+  [[ "$output" == *"위원 1/3 답함"* ]] || false
   echo "$output" | grep -E '^  volume .*답함 .*창 닫힘 .*survey-helper hire'
   echo "$output" | grep -E '^  friction .*작업 중 .*창 열림'
   echo "$output" | grep -E '^  handoff .*대기'
   echo "$output" | grep -E '^  심판 .*위원 답을 기다리는 중'
-  [[ "$output" == *"[통과] survey-helper"* && "$output" != *"gone"* ]]
-  [[ "$output" == *"[승인] survey-helper · hire 2"* ]]
-  [[ "$output" == *"survey-helper: 승인됨"*"--user-approved"* ]]
+  [[ "$output" == *"[통과] survey-helper"* && "$output" != *"gone"* ]] || false
+  [[ "$output" == *"[승인] survey-helper · hire 2"* ]] || false
+  [[ "$output" == *"survey-helper: 승인됨"*"--user-approved"* ]] || false
   [ "$before" = "$(cd "$T" && find . -type f | sort | xargs cksum)" ]   # read only: nothing written
   AGENT_SCOUT_PS="$T/empty" run "$AS" board
   [[ "$output" == *"진행 중인 회의 없음"* ]]
+}
+
+@test "board: a meeting run by Homebrew's framework Python (argv[0] .../MacOS/Python) is still live" {
+  mkdir -p "$T/bin"
+  py=/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python
+  echo "4242 Mon Nov 23 10:00:00 2026     $py /x/bin/agent-scout evaluate research-helper --days 21" >"$T/ps"
+  printf '#!/bin/sh\necho "SLUG AGENT SURFACE WORKTREE"\n' >"$T/bin/sib"
+  chmod +x "$T/bin/sib"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_PS="$T/ps" run "$AS" board
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "진행 중: 평가 회의"        # grep, not [[ ]]: bash 3.2 ignores a failed [[ ]] mid-test
+  echo "$output" | grep -q "심사 대상: research-helper"
+  ! echo "$output" | grep -q "진행 중인 회의 없음"
 }
 
 desk_fixture() {  # fake `brief audit`: 11-23 has LEFT closes the desk left with work, plus one by the user
@@ -797,23 +864,23 @@ EOF
   desk_fixture
   run "$AS" measure desk
   [ "$status" -eq 0 ]
-  [[ "$output" == *"일 남은 채 닫음  3"* && "$output" == *"고쳐 말함 99"* ]]     # board: shown, not counted
-  [[ "$output" == *"v1 정답 90% harm 2 괜히 물음 0 새 harm 0"* ]]
-  [[ "$output" == *"| desk | verdict | 창 11-17..11-23 · 일 남은 채 닫음 3 · 끝났는데 열어 둠 1 "*"| 수정 (일 남은 채 닫음 3 > 1) | by:user"* ]]
+  [[ "$output" == *"일 남은 채 닫음  3"* && "$output" == *"고쳐 말함 99"* ]] || false     # board: shown, not counted
+  [[ "$output" == *"v1 정답 90% harm 2 괜히 물음 0 새 harm 0"* ]] || false
+  [[ "$output" == *"| desk | verdict | 창 11-17..11-23 · 일 남은 채 닫음 3 · 끝났는데 열어 둠 1 "*"| 수정 (일 남은 채 닫음 3 > 1) | by:user"* ]] || false
   run "$AS" measure desk --write                    # nobody writes its own verdict: not without the user
   [ "$status" -eq 3 ]
-  ! grep -q "| desk | verdict" "$AGENT_SCOUT_ROSTER"
+  ! grep -q "| desk | verdict" "$AGENT_SCOUT_ROSTER" || false
   run "$AS" measure desk --write --by user
   [ "$status" -eq 0 ]
   grep -q "| desk | verdict | .*| 수정 .*| by:user$" "$AGENT_SCOUT_ROSTER"
   run "$AS" measure desk                            # revised last time and it came back: replacement candidate
-  [[ "$output" == *"| 교체 후보 (수정 뒤 재발: 일 남은 채 닫음 3) | by:user"* ]]
+  [[ "$output" == *"| 교체 후보 (수정 뒤 재발: 일 남은 채 닫음 3) | by:user"* ]] || false
   export LEFT=5
   run "$AS" measure desk --since 2037-11-22
-  [[ "$output" == *"| 교체 후보 (일 남은 채 닫음 5 ≥ 5) | by:user"* ]]
+  [[ "$output" == *"| 교체 후보 (일 남은 채 닫음 5 ≥ 5) | by:user"* ]] || false
   export LEFT=0
   run "$AS" measure desk --since 2037-11-22
-  [[ "$output" == *"| 유지 | by:user"* ]]
+  [[ "$output" == *"| 유지 | by:user"* ]] || false
   AGENT_SCOUT_TODAY=2037-12-01 run "$AS" measure desk   # no fresh desk-eval: said, not guessed
   [[ "$output" == *"유지 — 이 창의 desk-eval 없음"* && "$output" == *"창보다 오래됨"* ]]
 }
@@ -836,10 +903,10 @@ EOF
 EOF
   run "$AS" measure lead
   [ "$status" -eq 0 ]
-  [[ "$output" == *"11-20 09:00 ← by:desk 11-20 09:05"* && "$output" == *"11-21 10:00 ← reversed_by:the user chose a skill"* ]]
-  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 1 (하루 0.1) | 1단계로 되돌림"*"| by:user"* ]]
+  [[ "$output" == *"11-20 09:00 ← by:desk 11-20 09:05"* && "$output" == *"11-21 10:00 ← reversed_by:the user chose a skill"* ]] || false
+  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 1 (하루 0.1) | 1단계로 되돌림"*"| by:user"* ]] || false
   run "$AS" measure lead:A --since 2037-11-22
-  [[ "$output" == *"by:lead 1 · 뒤집힘 0 (0%)"*"| 다음 단계 조건 충족 | by:user"* ]]
+  [[ "$output" == *"by:lead 1 · 뒤집힘 0 (0%)"*"| 다음 단계 조건 충족 | by:user"* ]] || false
   run "$AS" measure lead --write
   [ "$status" -eq 3 ]
 }
@@ -850,7 +917,7 @@ EOF
   printf '## Log\n- 11-20 | committee | lifted | kind a was `hold` | by:user | ref:q\n- 11-21 | committee | lifted | kind b was `hold` | by:user | ref:q\n' >"$AGENT_SCOUT_ROSTER"
   run "$AS" measure judge
   [ "$status" -eq 0 ]
-  [[ "$output" == *"채점 정확도 지표 없음"* ]]
+  [[ "$output" == *"채점 정확도 지표 없음"* ]] || false
   [[ "$output" == *"| judge | verdict | 창 11-10..11-23 · claude:fable · hold 1 · lifted 2 · 채점 정확도 지표 없음 | 교체 검토 (lifted 2 ≥ 2) | by:user"* ]]
 }
 
@@ -904,14 +971,14 @@ assert c["survey"]["result"]=="pass"          # the form does not touch the quor
   "$AS" quorum >/dev/null
   run "$AS" new scope-checker --from survey --area A --layer L2 --home "$T/l2"
   [ "$status" -eq 3 ]
-  [[ "$output" == *"as a \`tool\`, not an agent"*"agent-scout handoff 1"* ]]
+  [[ "$output" == *"as a \`tool\`, not an agent"*"agent-scout handoff 1"* ]] || false
   [ ! -e "$AGENT_SCOUT_HR/agents/scope-checker.md" ]
   run "$AS" handoff widgetdb-plan-reviewer            # an agent candidate is not handed off
   [ "$status" -eq 3 ]
-  [[ "$output" == *"agent-scout new widgetdb-plan-reviewer"* ]]
+  [[ "$output" == *"agent-scout new widgetdb-plan-reviewer"* ]] || false
   run "$AS" handoff survey --target /home/u/survey
   [ "$status" -eq 0 ]
-  [[ "$output" == *"next: a session runs \`/make-lint $AGENT_SCOUT_HR/handoff/scope-checker.md\`"* ]]
+  [[ "$output" == *"next: a session runs \`/make-lint $AGENT_SCOUT_HR/handoff/scope-checker.md\`"* ]] || false
   j="$AGENT_SCOUT_HR/handoff/scope-checker.md"
   grep -q "^# 넘김: scope-checker → /make-lint" "$j"
   grep -q "^| candidate | $AGENT_SCOUT_HR/quorum-2037-11-23.json #1 — " "$j"
@@ -930,7 +997,7 @@ assert c["survey"]["result"]=="pass"          # the form does not touch the quor
   "$AS" quorum >/dev/null
   run "$AS" handoff survey
   [ "$status" -eq 0 ]
-  [[ "$output" == *"names no builder for \`skill\`"* ]]
+  [[ "$output" == *"names no builder for \`skill\`"* ]] || false
   grep -q "| scope-checker | handoff | skill → none |" "$AGENT_SCOUT_ROSTER"
 }
 
@@ -947,7 +1014,7 @@ assert c["survey"]["result"]=="pass"          # the form does not touch the quor
   [ "$status" -eq 2 ]
   run "$AS" install tool-maker --user-approved
   [ "$status" -eq 3 ]
-  [[ "$output" == *"is a \`skill\` now"* ]]
+  [[ "$output" == *"is a \`skill\` now"* ]] || false
   [ ! -e "$AGENT_SCOUT_AGENTS/tool-maker.md" ]
   run "$AS" board
   [[ "$output" != *"tool-maker"* ]]

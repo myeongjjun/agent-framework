@@ -58,8 +58,8 @@ pending() {  # a patrol line is waiting: snapshot, then a new session appears
   pending
   STUB_MODE=empty run python3 "$BRIEF" patrol --read
   [ "$status" -eq 4 ]
-  [[ "$output" == "brief: cmux current 를 3번 읽지 못함(빈 출력)"* ]]
-  [[ "$output" != *Traceback* ]]
+  [[ "$output" == "brief: cmux current 를 3번 읽지 못함(빈 출력)"* ]] || false
+  [[ "$output" != *Traceback* ]] || false
   [ "$(wc -l < "$STUB/current-calls" | tr -d ' ')" = "3" ]
   grep -q "$B:new" "$HOME/.cache/cmux/brief-patrol.json"
   run python3 "$BRIEF" patrol --read      # cmux is back: the kept line is delivered
@@ -73,8 +73,8 @@ pending() {  # a patrol line is waiting: snapshot, then a new session appears
   STUB_MODE=hang run python3 "$BRIEF" patrol --read
   [ "$status" -eq 4 ]
   [ $(( $(date +%s) - start )) -lt 15 ]
-  [[ "$output" == *"exit 124"*"응답 없음"* ]]
-  [[ "$output" != *Traceback* ]]
+  [[ "$output" == *"exit 124"*"응답 없음"* ]] || false
+  [[ "$output" != *Traceback* ]] || false
   grep -q "$B:new" "$HOME/.cache/cmux/brief-patrol.json"
   run python3 "$BRIEF" patrol --read
   [[ "$output" == *'"ev":"new"'*"$B"* ]]
@@ -84,13 +84,13 @@ pending() {  # a patrol line is waiting: snapshot, then a new session appears
   pending
   STUB_MODE=flaky STUB_BAD=2 run python3 "$BRIEF" patrol --read
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"ev":"new"'*"$B"* ]]
+  [[ "$output" == *'"ev":"new"'*"$B"* ]] || false
   [ ! -s "$HOME/.cache/cmux/brief-patrol.json" ] || ! grep -q "$B:new" "$HOME/.cache/cmux/brief-patrol.json"
 }
 
 @test "sessions: other commands that read sessions fail the same way, not with a traceback" {
   STUB_MODE=empty run python3 "$BRIEF" sessions
   [ "$status" -eq 4 ]
-  [[ "$output" == "brief: cmux current"* ]]
+  [[ "$output" == "brief: cmux current"* ]] || false
   [[ "$output" != *Traceback* ]]
 }

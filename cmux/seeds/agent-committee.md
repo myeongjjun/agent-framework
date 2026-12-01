@@ -42,7 +42,7 @@ a member sits in — `propose` (convene) and/or `evaluate`; empty means both.
 - days: 21      # history window
 - slices: 3     # time slices in the sessions pack
 - hold_below: 1 # a passed kind with mean judge fit (0-2) below this is held for the user (0 = off)
-- exclude: /tmp/|/private/var/
+- exclude: /tmp/|/private/var/   # sessions whose cwd (or path below the history root) matches are left out
 
 ## Evaluate
 `agent-scout evaluate <draft>...`: every member with `evaluate` in its rounds reviews the drafts with its
@@ -88,7 +88,7 @@ that would replace a member is evaluated with `evaluate --replacing <member>`, w
                 # one session in the agent-tooling area that runs `/agent-scout` (meeting, then `agent-scout review`).
 
 ## Panes
-- root: /private/tmp/agent-scout   # member panes work in folders under here; pick a parent Claude and Codex already trust
+- root: ~/.local/share/cmux/hr/panes   # member panes work in folders under here; must be under $HOME and in sib's trusted-dirs as `<root>/*`
 Each meeting opens its own cmux workspace for the member panes, so they do not squeeze the caller's
 workspace. A pane is closed once its answer is read; a pane that does not answer stays open.
 
@@ -97,7 +97,7 @@ Where an installed agent's source goes. The committee itself is L1; the agents i
 the layer of their work: L1 for company-free roles (public repo), L2 for the persona, L3 for a
 domain (the project's `.claude/agents`, active only in that project). `install` refuses L1 when the
 card carries ask-first context or matches `private`.
-- L1: ~/personal/agent-framework/agents
+# L1 defaults to the agents folder of the agent-framework clone that runs agent-scout.
 - L2:              # the persona repo's agents folder, set in the local copy
 - private:         # regex of company words that must not reach L1, set in the local copy
 

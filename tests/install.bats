@@ -27,7 +27,7 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
 @test "fresh install deploys every L1 surface into an empty HOME" {
   run "$INSTALL"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"L1 install complete."* ]]
+  [[ "$output" == *"L1 install complete."* ]] || false
 
   for s in "$FW"/skills/*/; do
     s="${s%/}"; n="$(basename "$s")"
@@ -110,7 +110,7 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   echo "persona copy" > "$h"
   run "$INSTALL"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"written by another layer — kept"* ]]
+  [[ "$output" == *"written by another layer — kept"* ]] || false
   [ "$(cat "$h")" = "persona copy" ]
   run "$VERIFY"
   [ "$status" -eq 0 ]
@@ -152,7 +152,7 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   echo "user tool" > "$HOME/.local/bin/sib"
   run "$INSTALL"
   [ "$status" -eq 3 ]
-  [[ "$output" == *"bin sib"*"not a symlink"* ]]
+  [[ "$output" == *"bin sib"*"not a symlink"* ]] || false
   [ "$(cat "$HOME/.local/bin/sib")" = "user tool" ]
   # The refusal does not stop the other sections.
   [ -s "$HOME/.claude/.framework-checksums" ]
@@ -172,7 +172,7 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   [ "$(cat "$HOME/.claude/skills/$n/SKILL.md")" = persona ]
   run "$VERIFY"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"other layer: $HOME/.claude/skills/$n"* ]]
+  [[ "$output" == *"other layer: $HOME/.claude/skills/$n"* ]] || false
 
   run "$INSTALL" --force
   [ "$status" -eq 0 ]
@@ -197,5 +197,22 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   grep -q "extra line" "$HOME/.codex/AGENTS.md"
   grep -q "keep me" "$HOME/.codex/AGENTS.md"
   run "$VERIFY"
+  [ "$status" -eq 0 ]
+}
+
+@test "unattended panes: install lists the committee and office-art roots in sib's allowlist once, and moves the old /tmp root" {
+  mkdir -p "$HOME/.local/share/cmux/orch"
+  sed 's|^- root: .*|- root: /private/tmp/agent-scout   # old default|' "$FW/cmux/seeds/agent-committee.md" \
+    > "$HOME/.local/share/cmux/orch/agent-committee.md"
+  "$INSTALL" >/dev/null
+  grep -qx '~/.local/share/cmux/hr/panes/\*' "$HOME/.config/sib/trusted-dirs"
+  grep -qx -- '- root: ~/.local/share/cmux/hr/panes' "$HOME/.local/share/cmux/orch/agent-committee.md"
+  "$INSTALL" >/dev/null
+  [ "$(grep -c 'hr/panes' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
+  [ "$(grep -c 'office-art/jobs' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
+  mkdir -p "$HOME/.local/share/cmux/hr/panes" "$HOME/.local/share/cmux/office-art/jobs"
+  SIB_EXTRA_PATH= run "$HOME/.local/bin/sib" trusted "$HOME/.local/share/cmux/hr/panes/2026-11-25-jobs-propose-1"
+  [ "$status" -eq 0 ]
+  SIB_EXTRA_PATH= run "$HOME/.local/bin/sib" trusted "$HOME/.local/share/cmux/office-art/jobs/office-art-12345"
   [ "$status" -eq 0 ]
 }
