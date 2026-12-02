@@ -245,6 +245,14 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   expect((await ui.find({ type: 'Text', text: /^평가/ }))?.text).toBe('평가  명부 14 · 판정 밀림 2 · 7일 안 판정 1')
   expect((await ui.find({ type: 'Text', text: /판정 줄 없음/ }))?.text).toBe('  판정일 지남, 판정 줄 없음: 12-01 desk, helper-agent')
 
+  // TODO lists only sessions not already shown above; number keys still reach each session once.
+  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1 · 숫자 키로 그 세션에')
+  expect(await ui.find({ key: 'todo-go-1' } as any)).toBeFalsy()
+  expect((await ui.find({ key: 'dec-go-0' } as any))?.props.hotkey).toBe('1')
+  expect((await ui.find({ key: 'todo-go-2' } as any))?.props.hotkey).toBe('2')
+  // 예약 sits with the running work, above the finished list.
+  const order = [...new Set((await ui.findAll({ type: 'Text', text: /^(예약 \d| 끝남 \d)/ })).map(x => x.text.split(' ').filter(Boolean)[0]))]
+  expect(order).toEqual(['예약', '끝남'])
   await ui.press({ key: 'todo-go-2' } as any)
   await ui.press({ key: 'run-go-0' } as any)
   // A queue row with a session has its own `→ N번` button to that pane; one without has none.

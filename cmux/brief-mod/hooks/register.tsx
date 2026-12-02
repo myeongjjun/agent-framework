@@ -442,6 +442,17 @@ export const register: Register = on => {
     )
     const open = view.decisions.map((text, i) => ({ text, i })).filter(d => !view.answered[d.i])
     const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
+    // TODO 번호가 위 칸(내 차례·돌아감)에 이미 나온 세션은 TODO 목록에서 뺀다(R3). 숫자 키는 그 번호가
+    // 처음 보이는 버튼 하나에 붙는다: 내 차례의 `→ N번`, 아니면 돌아감 줄, 아니면 TODO 줄.
+    const decNos = new Set(open.map(d => todoOf(d.text)).filter(n => n > 0))
+    const runNos = new Set(view.running.map(itemNo).filter(n => n > 0))
+    const covered = new Set([...decNos, ...runNos].filter(n => view.todo.some(it => it.n === n)))
+    const rest = view.todo.filter(it => !it.done && !covered.has(it.n))
+    const keyOf = (n: number, where: 'dec' | 'run' | 'todo'): string | undefined => {
+      if (n < 1 || n > 9) return undefined
+      const owner = decNos.has(n) ? 'dec' : runNos.has(n) ? 'run' : 'todo'
+      return owner === where ? String(n) : undefined
+    }
     const answered = view.decisions.map((text, i) => ({ text, i })).filter(d => view.answered[d.i])
     const worse = worsening(view.board)
     const closed = closedToday(view.board)
@@ -542,7 +553,7 @@ export const register: Register = on => {
                     </Text>
                   </Button>
                 </Box>
-                {d.n > 0 && <Button key={`dec-go-${i}`} plain dimColor onPress={go(d.n)}>{`→ ${d.n}번`}</Button>}
+                {d.n > 0 && <Button key={`dec-go-${i}`} plain dimColor hotkey={open.findIndex(o => todoOf(o.text) === d.n) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(d.n)}>{`→ ${d.n}번`}</Button>}
               </Box>
             )
           })}
@@ -560,12 +571,15 @@ export const register: Register = on => {
             const nx = nextCheck(t)
             return (
               <Box flexDirection="column">
-                {n > 0 ? <Button key={`run-go-${k}`} plain onPress={go(n)}>{label}</Button> : <Text wrap="wrap">{label}</Text>}
+                {n > 0 ? <Button key={`run-go-${k}`} plain hotkey={view.running.findIndex(t2 => itemNo(t2) === n) === k ? keyOf(n, 'run') : undefined} onPress={go(n)}>{label}</Button> : <Text wrap="wrap">{label}</Text>}
                 {nx && <Text wrap="wrap" dimColor>{`   다음 확인: ${nx}`}</Text>}
               </Box>
             )
           })}
         </Box>
+
+        {block('예약', view.standing)}
+        {view.shelf.length > 0 && block('선반', view.shelf)}
 
         <Box flexDirection="column" marginTop={1}>
           {head('끝남', view.finished.length, 'success', closed !== null && closed !== view.finished.length ? `데스크 문서 ${view.finished.length} · 닫은 세션 ${closed}` : '')}
@@ -625,19 +639,19 @@ export const register: Register = on => {
         </Box>
 
         <Box flexDirection="column" marginTop={1}>
-          <Text bold>{`TODO ${view.todo.filter(it => !it.done).length}/${view.todo.length}`}</Text>
-          <Text dimColor>줄을 누르면 그 세션으로 갑니다. 패널에 포커스가 있으면 숫자 키로도 갑니다.</Text>
-          {view.todo.map(it => (
+          <Text>
+            <Text bold>{`그 밖 TODO ${rest.length}`}</Text>
+            <Text dimColor>{`  전체 ${view.todo.filter(it => !it.done).length}/${view.todo.length} · 위 칸에 나온 ${covered.size} · 숫자 키로 그 세션에`}</Text>
+          </Text>
+          {rest.map(it => (
             <Box flexDirection="column">
-              <Button key={`todo-go-${it.n}`} plain dimColor={it.done} hotkey={it.n <= 9 ? String(it.n) : undefined} onPress={go(it.n)}>
-                {`${it.n > 9 ? `${it.n}: ` : ''}${it.title}${it.review ? ' · 완료 검토 중' : ''}`}
+              <Button key={`todo-go-${it.n}`} plain hotkey={keyOf(it.n, 'todo')} onPress={go(it.n)}>
+                {`${it.n}번 ${it.title}${it.review ? ' · 완료 검토 중' : ''}`}
               </Button>
               {it.do && <Text wrap="wrap" dimColor>{`   ${it.do}`}</Text>}
             </Box>
           ))}
         </Box>
-        {block('예약', view.standing)}
-        {view.shelf.length > 0 && block('선반', view.shelf)}
       </Box>
     )
   })
