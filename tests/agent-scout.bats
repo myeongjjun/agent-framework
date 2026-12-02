@@ -1077,6 +1077,28 @@ EOF
   [ -f "$d" ] && [ ! -e "$AGENT_SCOUT_AGENTS/doc-scope-checker.md" ]
 }
 
+@test "install: a home copy equal to the draft is not deployed — that repo's flow deploys it after approval" {
+  "$AS" quorum >/dev/null
+  "$AS" new doc-scope-checker --from survey --area A --layer L2 --home "$T/l2" >/dev/null
+  d="$AGENT_SCOUT_HR/agents/doc-scope-checker.md"
+  python3 - "$d" <<'EOF'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s=s.replace('"TODO: one paragraph — what this agent does, when to call it (trigger), what it never does."','"Checks survey scope before survey starts."')
+s=re.sub(r"TODO: [^|\n]*", "filled", s)
+s=s.replace("filled\n", "Read the request. " * 20 + "\n")
+open(p,"w").write(s)
+EOF
+  mkdir -p "$T/l2"; cp "$d" "$T/l2/doc-scope-checker.md"          # a revision merged with --no-deploy
+  echo "approved revision" >"$AGENT_SCOUT_AGENTS/doc-scope-checker.md"
+  run "$AS" install doc-scope-checker --user-approved
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"already holds this draft. That repo owns doc-scope-checker"*"nothing deployed"* ]] || false
+  [ "$(cat "$AGENT_SCOUT_AGENTS/doc-scope-checker.md")" = "approved revision" ]
+  [ -f "$d" ]
+  ! grep -q "doc-scope-checker | hire" "$AGENT_SCOUT_ROSTER"
+}
+
 @test "trial: the owner's copy runs before a leftover draft (roster 원본, deployed, then the draft)" {
   panes_stub
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"

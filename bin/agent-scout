@@ -1562,6 +1562,11 @@ def cmd_install(args):
               f"deploy it with that repo's flow, and move the draft to {os.path.join(HR, 'agents', 'archive')}/.",
               file=sys.stderr)
         return 3
+    if os.path.exists(src):  # same text: the repo already owns it, and may hold it back (--no-deploy) for approval
+        print(f"refused: {src} already holds this draft. That repo owns {name} (user rule 12-02): deploy it with that "
+              f"repo's flow after the user approves; nothing deployed. Move the draft to "
+              f"{os.path.join(HR, 'agents', 'archive')}/.", file=sys.stderr)
+        return 3
     shutil.copyfile(path, src)  # the layer's repo holds the source; that repo's own flow commits it
     dst = src
     if layer in ("L1", "L2"):  # L3 agents load from their project folder; nothing global to deploy
