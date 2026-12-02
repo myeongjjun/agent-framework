@@ -333,3 +333,52 @@ TR
   [ "$status" -eq 0 ]
   [ -s "$HOME/.config/cmux/sidebars/sessions.js" ]
 }
+
+@test "board --json: each charted row carries a 7-day series by calendar day, null where no record, today live" {
+  day=$(python3 -c 'import time;print(time.strftime("%Y-%m-%d",time.localtime(time.time()-5*3600)))')
+  d2=$(python3 -c 'import time;print(time.strftime("%Y-%m-%d",time.localtime(time.time()-5*3600-2*86400)))')
+  mkdir -p "$HOME/.local/share/cmux"
+  # Two days ago is on record; yesterday is not. Today's stored line is stale (stale=99) and must be replaced live.
+  printf '{"day":"%s","stale":4,"unverified":2,"at":1}\n{"day":"%s","stale":99,"at":2}\n' "$d2" "$day" > "$HOME/.local/share/cmux/board.jsonl"
+  run python3 "$BRIEF" board --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json, sys
+rows = {r["k"]: r for r in json.load(sys.stdin)}
+s = rows["세션"]["series"]
+assert s["key"] == "stale" and s["label"] == "하루 넘게 멈춤" and s["worse"] == "up", s
+assert len(s["days"]) == 7 and s["days"][-1] == sys.argv[1] and s["days"][-3] == sys.argv[2], s["days"]
+assert s["values"][-3] == 4 and s["values"][-2] is None and s["values"][-1] != 99, s["values"]
+assert rows["오늘 완료"]["series"]["values"][-3] == 2
+' "$day" "$d2"
+}
+
+@test "evals --json: overdue only when the due day passed with no verdict line on or after it; gauges from the replacement line" {
+  mkdir -p "$HOME/.config/cmux"
+  today=$(python3 -c 'import datetime;print(datetime.date.today().strftime("%m-%d"))')
+  past=$(python3 -c 'import datetime;print((datetime.date.today()-datetime.timedelta(days=3)).strftime("%m-%d"))')
+  soon=$(python3 -c 'import datetime;print((datetime.date.today()+datetime.timedelta(days=3)).strftime("%m-%d"))')
+  cat > "$HOME/.config/cmux/orch-roster.md" <<R
+# Agent roster
+## Roles
+- late-one | agent | L2 | A | 상태: 수습 | 판정 $past | 교체선: 5.3 표
+- judged-one | agent | L2 | A | 상태: 수습 | 판정 $past | 교체선: 5.3 표
+- soon-one | agent | L2 | A | 상태: 수습 | 판정 $soon | 교체선: 5.3 표
+## Standing
+- desk | orch | L1 | 전체 | 상태: 계약 | 판정 $past부터 7일마다(월) | 교체선: 7일 일 남은 채 닫음(데스크) ≤ 1 유지 · 2~4 수정 · ≥ 5 또는 수정 뒤 재발 교체 후보 | 판정자: user
+## Log
+- $today | judged-one | verdict | 창 · keep | by:user
+- $today | late-one | use | ref:x | ok
+R
+  run python3 "$BRIEF" evals
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+assert v["members"] == 4, v
+assert sorted(x["name"] for x in v["overdue"]) == ["desk", "late-one"], v["overdue"]
+assert [x["name"] for x in v["soon"]] == ["soon-one"], v["soon"]
+g = v["gauges"][0]
+assert g == {"name": "desk", "label": "일 남은 채 닫음", "metric": "wrong_close", "days": 7, "keep": 1, "revise": [2, 4], "replace": 5}, g
+'
+}

@@ -9,14 +9,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { DeskView, TodoItem } from '../types'
+import type { BoardRow, DeskView, Evals, Event, Gauge, Series, TodoItem } from '../types'
 
 const PANE = 'desk'
-const desk = atom({ plugin: 'brief-nav', key: 'desk' } as const, null, { shape: 'desk-3' })
+const desk = atom({ plugin: 'brief-nav', key: 'desk' } as const, null, { shape: 'desk-5' })
+// 띠 아래 두 줄에 보이는 결정(열린 결정 중 몇 번째). [n] 이나 패널의 줄로 고른다.
+const pick = atom({ plugin: 'brief-nav', key: 'pick' } as const, 0, { shape: 'pick-1' })
 const SEP = '\u001e'
 // 가장 최근 데스크 문서와 TODO 파일을 한 번에 읽는다.
 // 문서 경로는 brief 에 묻는다: 세션의 cwd 가 바뀌어도(orch 가 cd 한 경우) 같은 문서를 읽어야 한다.
-const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null`
+const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" evals 2>/dev/null`
 
 const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished' | 'shelf'> = {
   '결정 필요': 'decisions',
@@ -30,20 +32,149 @@ const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished'
 const plain = (line: string) =>
   line.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*|`/g, '').trim()
 
-// 데스크 문서에서 타임라인 위쪽(지금 상태)만 읽는다.
+// 패널 `최근` 에 보이는 타임라인 줄 수.
+const RECENT = 3
+
+// 타임라인 한 줄에서 일어난 일만: 데스크가 한 일(` → …`)과 근거(`[사실: …]`)는 뺀다.
+export const eventText = (text: string): string =>
+  plain(text).replace(/\s*\[(?:사실|추정)[^\]]*\]\s*$/, '').split(' → ')[0]?.trim() ?? ''
+
+// 결정 줄 하나를 화면에 쓸 조각으로 나눈다. 지금 문서 형식(산문)에서 읽을 수 있는 것만 읽고, 없으면 빈 값.
+export type Decision = { head: string; n: number; options: string[]; late: string }
+export function parseDecision(text: string): Decision {
+  const parts = text.split(' · ')
+  const pickPart = parts.find(p => /^\s*선택\s*[:：]/.test(p)) ?? ''
+  const body = pickPart.replace(/^.*?선택\s*[:：]\s*/, '')
+  const circled = body.split(/[①②③④⑤⑥⑦⑧⑨]/).map(o => o.trim()).filter(Boolean)
+  const options = (circled.length > 1 || /[①②③]/.test(body) ? circled : body.split(/\s+\/\s+/))
+    .map(o => o.trim()).filter(Boolean)
+  const late = /미루면\s*[:：]\s*(.*)$/.exec(parts.find(p => /미루면\s*[:：]/.test(p)) ?? '')?.[1] ?? ''
+  return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
+}
+
+// 선택지 이름: 괄호 앞까지.
+export const optionName = (o: string): string => (o.split(/[(（]/)[0] ?? o).trim()
+
+// 진행 중·끝난 줄의 세션 이름(첫 `…`)과 번호, 다음 확인, 확인 시각.
+export const itemName = (text: string): string =>
+  /`([^`]+)`/.exec(text)?.[1] ?? (text.split(' — ')[0] ?? '').replace(/\s*\([^)]*\)\s*$/, '').trim()
+export const itemNo = (text: string): number => Number(/\((\d+)번/.exec(text)?.[1] ?? 0)
+export const nextCheck = (text: string): string => /다음 확인\s*[:：]\s*(.*)$/.exec(text)?.[1]?.trim() ?? ''
+export const checkedAt = (text: string): string => /\[확인 ([0-9:]+)\]/.exec(text)?.[1] ?? ''
+
+// 7일 막대. 0 에서 시작하고 높이 두 줄(16단계). null 은 기록 없음(··), 0 은 __.
+const SPARK = '▁▂▃▄▅▆▇█'
+export function bars(values: (number | null)[]): { top: string[]; bottom: string[]; max: number } {
+  const max = Math.max(0, ...values.filter((v): v is number => v !== null))
+  const top: string[] = []
+  const bottom: string[] = []
+  for (const v of values) {
+    if (v === null) { top.push('  '); bottom.push('··'); continue }
+    if (v <= 0 || max <= 0) { top.push('  '); bottom.push('__'); continue }
+    const lv = Math.max(1, Math.round((v / max) * 16))
+    bottom.push(lv >= 8 ? '██' : (SPARK[lv - 1] ?? '▁').repeat(2))
+    top.push(lv > 8 ? (SPARK[lv - 9] ?? '▁').repeat(2) : '  ')
+  }
+  return { top, bottom, max }
+}
+
+// 오늘과 어제. 둘 중 하나라도 기록이 없으면 비교하지 않는다.
+export function change(s: Series): { today: number | null; prev: number | null; mark: string; worse: boolean } {
+  const today = s.values[s.values.length - 1] ?? null
+  const prev = s.values[s.values.length - 2] ?? null
+  if (today === null || prev === null) return { today, prev, mark: '', worse: false }
+  const d = today - prev
+  const worse = s.worse === 'up' ? d > 0 : d < 0
+  return { today, prev, mark: d > 0 ? `▲${fmt(d)}` : d < 0 ? `▼${fmt(-d)}` : '=', worse }
+}
+const fmt = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1))
+
+// 어제보다 나빠진 지표(나빠짐).
+export const worsening = (board: BoardRow[]): { label: string; today: number; prev: number; mark: string }[] =>
+  board.flatMap(r => {
+    if (!r.series) return []
+    const c = change(r.series)
+    return c.worse && c.today !== null && c.prev !== null ? [{ label: r.series.label, today: c.today, prev: c.prev, mark: c.mark }] : []
+  })
+
+// 터미널 칸 수: 한글·한자·전각은 두 칸.
+export const cells = (s: string): number =>
+  [...s].reduce((w, ch) => w + (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹏＀-｠￠-￦]/.test(ch) ? 2 : 1), 0)
+export const pad = (s: string, w: number): string => s + ' '.repeat(Math.max(0, w - cells(s)))
+
+const WEEKDAY = '일월화수목금토'
+export const weekday = (day: string): string => WEEKDAY[new Date(`${day}T12:00:00`).getDay()] ?? '?'
+
+// 지표 글에 붙은 그림문자 추이(` · 7일 ▃█…`): 막대를 따로 그릴 때는 뺀다.
+export const stripSpark = (text: string): string => text.replace(/ · \d+일 [▁▂▃▄▅▆▇█]+/, '')
+
+// 오늘 완료 줄의 닫은 세션 수(`brief board`). 데스크 문서의 `오늘 끝난 것` 과 세는 방법이 다르다.
+export const closedToday = (board: BoardRow[]): number | null => {
+  const m = /^(\d+)건/.exec(board.find(r => r.k === '오늘 완료')?.text ?? '')
+  return m ? Number(m[1]) : null
+}
+
+// `brief evals --json` 을 읽는다. 모양이 맞지 않으면 null(평가 줄을 그리지 않음).
+export function parseEvals(raw: string): Evals | null {
+  try {
+    const v = JSON.parse(raw) as Partial<Evals> | null
+    if (!v || typeof v.members !== 'number') return null
+    const dues = (xs: unknown) => (Array.isArray(xs) ? xs : []).map((x: any) => ({ name: String(x?.name ?? ''), due: String(x?.due ?? ''), status: String(x?.status ?? '') }))
+    const gauges = (Array.isArray(v.gauges) ? v.gauges : []).filter((g: any) =>
+      g && typeof g.keep === 'number' && typeof g.replace === 'number' && Array.isArray(g.revise) && g.revise.length === 2) as Gauge[]
+    return { members: v.members, overdue: dues(v.overdue), soon: dues(v.soon), gauges }
+  } catch {
+    return null
+  }
+}
+
+// 교체선 구간: 유지·수정·교체 가운데 어디인가.
+export const zone = (g: Gauge, value: number): 'keep' | 'revise' | 'replace' =>
+  value >= g.replace ? 'replace' : value > g.keep ? 'revise' : 'keep'
+export const ZONE_KO = { keep: '유지', revise: '수정', replace: '교체 후보' } as const
+
+// 교체선 띠: 0 부터 교체선 너머까지를 칸으로 나누고 값의 자리에 ◆. 칸마다 구간 색을 붙인다.
+export function gaugeCells(g: Gauge, value: number, width = 20): { ch: string; zone: 'keep' | 'revise' | 'replace' }[] {
+  const top = g.replace + Math.max(1, Math.ceil(g.replace / 3))
+  const at = Math.min(width - 1, Math.round((Math.min(value, top) / top) * (width - 1)))
+  return Array.from({ length: width }, (_, k) => {
+    const v = (k / (width - 1)) * top
+    return { ch: k === at ? '◆' : '━', zone: zone(g, Math.round(v)) }
+  })
+}
+
+// 판정일별로 묶은 이름: "12-01 a, b · 11-30 c".
+export const dueGroups = (xs: { name: string; due: string }[]): string => {
+  const by = new Map<string, string[]>()
+  for (const x of xs) by.set(x.due, [...(by.get(x.due) ?? []), x.name])
+  return [...by].map(([d, ns]) => `${d} ${ns.join(', ')}`).join(' · ')
+}
+
+// 결정 줄의 할 일 꼬리표: 세션 pane 에서 답하기, 직접 하기, 고르면 데스크가 배치.
+export const verbOf = (text: string): '답' | '직접' | '고름' =>
+  todoOf(text) > 0 ? '답' : /직접|사용자만/.test(text) ? '직접' : '고름'
+
+// 데스크 문서의 위 블록(지금 상태)과 타임라인의 최신 몇 줄을 읽는다.
 export function parseDesk(raw: string): DeskView {
-  const [docPart = '', planPart = '', boardPart = '', answeredPart = ''] = raw.split(SEP)
+  const [docPart = '', planPart = '', boardPart = '', answeredPart = '', evalsPart = ''] = raw.split(SEP)
   const lines = docPart.split('\n')
   const view: DeskView = {
     file: (lines.shift() ?? '').trim(), updated: '', now: '',
-    decisions: [], running: [], standing: [], finished: [], shelf: [], todo: [], board: [], answered: [],
+    decisions: [], running: [], standing: [], finished: [], shelf: [], recent: [], todo: [], board: [], answered: [], evals: null,
   }
   let section = ''
+  let timeline = false
   for (const line of lines) {
     const head = /^#{1,3}\s+(.*)$/.exec(line)
+    if (timeline) {
+      if (head) break
+      const ev = /^\s*[-*]\s+(\d{1,2}:\d{2})\s+(.*)$/.exec(line)
+      if (ev && view.recent.length < RECENT) view.recent.push({ at: ev[1] ?? '', text: eventText(ev[2] ?? '') })
+      continue
+    }
     if (head) {
       const title = (head[1] ?? '').trim()
-      if (title.startsWith('타임라인')) break
+      if (title.startsWith('타임라인')) { timeline = true; continue }
       const at = /갱신\s*([0-9:]+)/.exec(title)
       if (at) view.updated = at[1] ?? ''
       section = Object.keys(SECTIONS).find(k => title.startsWith(k)) ?? ''
@@ -74,11 +205,23 @@ export function parseDesk(raw: string): DeskView {
     view.answered = view.decisions.map(() => '')
   }
   try {
-    const rows = JSON.parse(boardPart) as { k?: string; text?: string; warn?: boolean }[]
-    view.board = rows.map(r => ({ k: r.k ?? '', text: r.text ?? '', warn: !!r.warn }))
+    const rows = JSON.parse(boardPart) as { k?: string; text?: string; warn?: boolean; series?: Partial<Series> }[]
+    view.board = rows.map((r): BoardRow => {
+      const row: BoardRow = { k: r.k ?? '', text: r.text ?? '', warn: !!r.warn }
+      const sr = r.series
+      // 막대는 날짜와 값이 짝이 맞을 때만 그린다. 모자란 series 는 버리고 글 줄만 남긴다.
+      if (sr && Array.isArray(sr.days) && Array.isArray(sr.values) && sr.days.length === sr.values.length && sr.values.length > 0) {
+        row.series = {
+          key: sr.key ?? '', label: sr.label || row.k, days: sr.days.map(String),
+          values: sr.values.map(v => (typeof v === 'number' ? v : null)), worse: sr.worse === 'down' ? 'down' : 'up',
+        }
+      }
+      return row
+    })
   } catch {
     view.board = []
   }
+  view.evals = parseEvals(evalsPart)
   return view
 }
 
@@ -151,6 +294,13 @@ async function press($: EngineInterface, argv: string[]): Promise<void> {
   void refresh($)
 }
 
+// 띠의 a/b 키: 고른 답을 프롬프트에 넣는다(보내지는 않는다). Enter 를 누르면 데스크가 받아 그 세션에 전한다.
+async function answer($: EngineInterface, d: Decision, letter: string, option: string): Promise<void> {
+  const text = `${d.n > 0 ? `${d.n}번 ` : ''}${d.head} → ${letter}. ${option}`
+  const { isFilled } = await $.prompt.fill({ text })
+  $.ui.toast(isFilled ? 'Enter 를 누르면 데스크에 보냅니다.' : '프롬프트에 넣지 못했습니다(대화 상자가 떠 있음).')
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     for (const spec of COMMANDS) await $.command.register({ ...spec, immediate: true })
@@ -187,36 +337,66 @@ export const register: Register = on => {
     if (e.props.hasSurvey || view === null || (!view.now && view.todo.length === 0)) return next(e)
 
     const { Box, Text, Button } = $.ui.resolve(e)
-    const left = view.todo.filter(it => !it.done).length
-    const open = view.decisions.filter((_, i) => !view.answered[i])
-    const shown = open.slice(0, 3)
-    const waiting = view.decisions.length - open.length
-    const counts = [
-      `결정 ${open.length}`, waiting ? `답함 ${waiting}` : '', `진행 ${view.running.length}`, `예약 ${view.standing.length}`,
-      `끝남 ${view.finished.length}`, `TODO ${left}/${view.todo.length}`,
-      view.updated ? `갱신 ${view.updated}` : '',
-    ].filter(Boolean).join(' · ')
+    const open = view.decisions.map((text, i) => ({ text, i })).filter(d => !view.answered[d.i])
+    const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
+    const cur = open[at]
+    const dec = cur ? parseDecision(cur.text) : null
+    const worse = worsening(view.board)
+    // Desk 패널이 옆에 보이면 네 갈래 숫자는 패널 제목에 있다. 패널이 자리를 못 잡았을 때만 띠가 대신 보인다(R3).
+    let panelUp = false
+    try {
+      panelUp = (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)
+    } catch {
+      panelUp = false
+    }
+    const closed = closedToday(view.board)
+    const chip = (label: string, n: number | null, color: 'warning' | 'suggestion' | 'success' | 'error') => (
+      <Text backgroundColor={color} color="inverseText" bold>{` ${label} ${n === null ? '-' : n} `}</Text>
+    )
+    const first = worse[0]
+    const LETTERS = 'abcdefg'
 
     return (
       <Box flexDirection="column">
         {view.now && (
+          // 데스크 문서의 **지금** 은 두 문장까지다. 자르지 않고 접어 보인다(R4: 잘린 글 없음).
           <Text wrap="wrap">
             <Text bold color="claude">☀ 지금 </Text>
             {view.now}
+            {view.updated ? <Text dimColor>{`  ${view.updated}`}</Text> : null}
           </Text>
         )}
-        {shown.map((text, i) => {
-          const label = `▸ ${decisionHead(text)}`
-          const n = todoOf(text)
-          // 세션이 딸린 결정은 누르면 그 pane 으로 간다. 띠에는 단축키를 두지 않는다(빈 프롬프트의 숫자 입력을 가로챈다).
-          return n > 0
-            ? <Button key={`band-go-${i}`} plain onPress={() => void press($, ['go', String(n)])}><Text color="warning">{label}</Text></Button>
-            : <Text color="warning" wrap="truncate-end">{label}</Text>
-        })}
-        {open.length > shown.length && (
-          <Text dimColor>{`  … 결정 ${open.length - shown.length}건 더 (/desk)`}</Text>
+        {!panelUp && (
+          <Box flexDirection="row" columnGap={1}>
+            {chip('내 차례', open.length, 'warning')}
+            {chip('돌아감', view.running.length, 'suggestion')}
+            {chip('끝남', closed ?? view.finished.length, 'success')}
+            {chip('나빠짐', view.board.some(r => r.series) ? worse.length : null, 'error')}
+          </Box>
         )}
-        <Text dimColor>{counts}</Text>
+        {first && (
+          <Text wrap="truncate-end" color="error">
+            {`▲ ${first.label} ${fmt(first.today)}`}
+            <Text dimColor>{` 어제 ${fmt(first.prev)}${worse.length > 1 ? ` · 나빠진 지표 ${worse.length - 1}개 더` : ''}`}</Text>
+          </Text>
+        )}
+        {dec && (
+          <Text wrap="truncate-end">
+            <Text color="warning" bold>{`▶ ${at + 1}/${open.length} `}</Text>
+            <Text bold>{`${dec.n > 0 ? `${dec.n}번 ` : ''}${dec.head}`}</Text>
+          </Text>
+        )}
+        {dec && (
+          <Box flexDirection="row" columnGap={2}>
+            {dec.options.slice(0, LETTERS.length).map((o, k) => (
+              <Button key={`band-opt-${k}`} plain hotkey={LETTERS[k]}
+                onPress={() => void answer($, dec, LETTERS[k] ?? '', o)}>{optionName(o)}</Button>
+            ))}
+            {dec.options.length === 0 && dec.late ? <Text dimColor wrap="truncate-end">{`미루면: ${dec.late}`}</Text> : null}
+            {dec.n > 0 && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', String(dec.n)])}>pane 으로</Button>}
+            {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
+          </Box>
+        )}
       </Box>
     )
   })
@@ -254,47 +434,219 @@ export const register: Register = on => {
         ))}
       </Box>
     )
+    const head = (title: string, n: number, color: 'warning' | 'suggestion' | 'success' | 'error', note = '') => (
+      <Text>
+        <Text backgroundColor={color} color="inverseText" bold>{` ${title} ${n} `}</Text>
+        {note ? <Text dimColor>{`  ${note}`}</Text> : null}
+      </Text>
+    )
+    const open = view.decisions.map((text, i) => ({ text, i })).filter(d => !view.answered[d.i])
+    const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
+    // TODO 번호가 위 칸(내 차례·돌아감)에 이미 나온 세션은 TODO 목록에서 뺀다(R3). 숫자 키는 그 번호가
+    // 처음 보이는 버튼 하나에 붙는다: 내 차례의 `→ N번`, 아니면 돌아감 줄, 아니면 TODO 줄.
+    const decNos = new Set(open.map(d => todoOf(d.text)).filter(n => n > 0))
+    const runNos = new Set(view.running.map(itemNo).filter(n => n > 0))
+    const covered = new Set([...decNos, ...runNos].filter(n => view.todo.some(it => it.n === n)))
+    const rest = view.todo.filter(it => !it.done && !covered.has(it.n))
+    const keyOf = (n: number, where: 'dec' | 'run' | 'todo'): string | undefined => {
+      if (n < 1 || n > 9) return undefined
+      const owner = decNos.has(n) ? 'dec' : runNos.has(n) ? 'run' : 'todo'
+      return owner === where ? String(n) : undefined
+    }
+    const answered = view.decisions.map((text, i) => ({ text, i })).filter(d => view.answered[d.i])
+    const worse = worsening(view.board)
+    const closed = closedToday(view.board)
+    const withSeries = view.board.filter(r => r.series)
+    // 막대는 어제보다 나빠진 지표와 교체선이 걸린 지표만. 나머지는 한 줄로(R3).
+    const gauged = new Set((view.evals?.gauges ?? []).map(g => g.metric))
+    const charted = withSeries.filter(r => change(r.series as Series).worse || gauged.has(r.series?.key ?? ''))
+    const calm = withSeries.filter(r => !charted.includes(r))
+    const LABEL_W = Math.max(8, ...withSeries.map(r => cells(r.series?.label ?? '')))
+    const lead = LABEL_W + 10 // 이름, 오늘 값(4), 어제 대비(5), 칸 하나
+
+    const metric = (r: BoardRow, note = '') => {
+      const s = r.series as Series
+      const b = bars(s.values)
+      const c = change(s)
+      const last = s.values.length - 1
+      const bar = (row: string[]) => row.map((g, k) => (
+        <Text color={k === last ? (c.worse ? 'error' : 'suggestion') : undefined} dimColor={k !== last}>{`${g} `}</Text>
+      ))
+      return (
+        <Box flexDirection="column" key={`metric-${s.key}`}>
+          <Text>
+            <Text bold={r.warn}>{pad(s.label, LABEL_W)}</Text>
+            <Text bold>{(c.today === null ? '-' : fmt(c.today)).padStart(4)}</Text>
+            <Text color={c.mark.startsWith('▲') ? (c.worse ? 'error' : 'success') : c.mark.startsWith('▼') ? (c.worse ? 'error' : 'success') : undefined} dimColor={!c.mark || c.mark === '='}>
+              {` ${(c.mark || '기록없음'.slice(0, 0)).padEnd(4)} `}
+            </Text>
+            {bar(b.top)}
+          </Text>
+          <Text>
+            <Text dimColor>{pad(`  최대 ${fmt(b.max)}`, lead)}</Text>
+            {bar(b.bottom)}
+            {note ? <Text dimColor>{` ${note}`}</Text> : null}
+          </Text>
+        </Box>
+      )
+    }
+
+    // 교체선이 있는 지표: 그 창의 합과 유지·수정·교체 구간 띠. 판정이 밀렸으면 그 말을 붙인다(측정값은 판정이 아니다).
+    const gaugeRow = (g: Gauge, sr: Series) => {
+      const win = sr.values.slice(-g.days)
+      const known = win.filter((v): v is number => v !== null)
+      const total = known.reduce((x, y) => x + y, 0)
+      const z = zone(g, total)
+      const late = view.evals?.overdue.some(o => o.name === g.name)
+      return (
+        <Box flexDirection="column">
+          <Text>
+            <Text dimColor>{pad('', 2)}</Text>
+            {`${g.name} 교체선 · ${g.days}일 합 `}
+            <Text bold color={z === 'keep' ? 'success' : z === 'revise' ? 'warning' : 'error'}>{fmt(total)}</Text>
+            {known.length < win.length ? <Text dimColor>{` (기록 없는 날 ${win.length - known.length})`}</Text> : null}
+          </Text>
+          <Text>
+            <Text>{'  '}</Text>
+            {gaugeCells(g, total).map(c => (
+              <Text color={c.zone === 'keep' ? 'success' : c.zone === 'revise' ? 'warning' : 'error'}>{c.ch}</Text>
+            ))}
+            <Text bold color={z === 'keep' ? 'success' : z === 'revise' ? 'warning' : 'error'}>{`  ${ZONE_KO[z]}`}</Text>
+            {late ? <Text dimColor>  판정 전</Text> : null}
+          </Text>
+          <Text dimColor>{`  유지 ≤${g.keep}  수정 ${g.revise[0]}~${g.revise[1]}  교체 ≥${g.replace}`}</Text>
+        </Box>
+      )
+    }
 
     return (
       <Box flexDirection="column">
         <Text dimColor>{[view.file, view.updated && `갱신 ${view.updated}`].filter(Boolean).join(' · ')}</Text>
         {view.now && <Text bold wrap="wrap">{view.now}</Text>}
-        {view.board.length > 0 && (
-          <Box flexDirection="column" marginTop={1}>
-            <Text bold>지표</Text>
-            {view.board.map(row => (
-              <Text wrap="wrap" color={row.warn ? 'warning' : undefined}>
-                <Text dimColor={!row.warn}>{`${row.warn ? '!' : '·'} ${row.k}  `}</Text>
-                {row.text}
-              </Text>
-            ))}
-          </Box>
-        )}
+
         <Box flexDirection="column" marginTop={1}>
-          <Text bold color="warning">{`결정 필요 ${view.decisions.filter((_, i) => !view.answered[i]).length}`}</Text>
-          {view.decisions.length === 0 && <Text dimColor>  없음</Text>}
-          {view.decisions.map((text, i) => (
-            <Box flexDirection="column">
-              {view.answered[i]
-                ? <Text wrap="wrap" dimColor>{`✓ ${decisionHead(text, true)} · ${ANSWERED} (${view.answered[i]} 입력)`}</Text>
-                : <Text wrap="wrap" color="warning">{`· ${decisionHead(text, true)}`}</Text>}
-              {todoOf(text) > 0 && (
-                <Button key={`dec-go-${i}`} plain dimColor onPress={go(todoOf(text))}>{`   → ${todoOf(text)}번 세션으로 가기`}</Button>
-              )}
-            </Box>
+          <Text bold>최근</Text>
+          {view.recent.length === 0 && <Text dimColor>  기록 없음</Text>}
+          {view.recent.map(ev => (
+            <Text wrap="wrap"><Text dimColor>{`${ev.at}  `}</Text>{ev.text}</Text>
           ))}
         </Box>
-        {block('진행 중', view.running)}
-        {block('예약', view.standing)}
-        {block('오늘 끝난 것', view.finished)}
-        {view.shelf.length > 0 && block('선반', view.shelf)}
+
         <Box flexDirection="column" marginTop={1}>
-          <Text bold>{`TODO ${view.todo.filter(it => !it.done).length}/${view.todo.length}`}</Text>
-          <Text dimColor>줄을 누르면 그 세션으로 갑니다. 패널에 포커스가 있으면 숫자 키로도 갑니다.</Text>
-          {view.todo.map(it => (
+          {head('내 차례', open.length, 'warning', [answered.length ? `답함 ${answered.length}` : '', open.length ? '줄을 누르면 띠에 올림' : ''].filter(Boolean).join(' · '))}
+          {open.length === 0 && <Text dimColor>  없음</Text>}
+          {open.map(({ text, i }, k) => {
+            const d = parseDecision(text)
+            const verb = verbOf(text)
+            const tail = d.options.length ? d.options.slice(0, 7).map((_, j) => 'abcdefg'[j]).join(' ') : ''
+            // 줄을 누르면 띠에 올리고, 세션이 딸린 줄은 끝의 `→ N번` 이 그 pane 으로 간다(R7: 누른 대로).
+            return (
+              <Box flexDirection="row" columnGap={1}>
+                <Box flexShrink={1}>
+                  <Button key={`dec-pick-${i}`} plain onPress={() => void update($, pick, () => k)}>
+                    <Text wrap="truncate-end">
+                      <Text color="warning" bold>{k === at ? '▶' : ' '}</Text>
+                      <Text bold>{String(k + 1).padStart(3)} </Text>
+                      <Text color="warning">{pad(verb, 5)}</Text>
+                      {`${d.n > 0 ? `${d.n}번 ` : ''}${d.head}`}
+                      {tail ? <Text dimColor>{`  ${tail}`}</Text> : null}
+                    </Text>
+                  </Button>
+                </Box>
+                {d.n > 0 && <Button key={`dec-go-${i}`} plain dimColor hotkey={open.findIndex(o => todoOf(o.text) === d.n) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(d.n)}>{`→ ${d.n}번`}</Button>}
+              </Box>
+            )
+          })}
+          {answered.map(({ text, i }) => (
+            <Text wrap="wrap" dimColor>{`  ✓ ${decisionHead(text)} · ${ANSWERED} (${view.answered[i]} 입력)`}</Text>
+          ))}
+        </Box>
+
+        <Box flexDirection="column" marginTop={1}>
+          {head('돌아감', view.running.length, 'suggestion')}
+          {view.running.length === 0 && <Text dimColor>  없음</Text>}
+          {view.running.map((t, k) => {
+            const n = itemNo(t)
+            const label = `● ${n ? `${n} ` : ''}${itemName(t)}`
+            const nx = nextCheck(t)
+            return (
+              <Box flexDirection="column">
+                {n > 0 ? <Button key={`run-go-${k}`} plain hotkey={view.running.findIndex(t2 => itemNo(t2) === n) === k ? keyOf(n, 'run') : undefined} onPress={go(n)}>{label}</Button> : <Text wrap="wrap">{label}</Text>}
+                {nx && <Text wrap="wrap" dimColor>{`   다음 확인: ${nx}`}</Text>}
+              </Box>
+            )
+          })}
+        </Box>
+
+        {block('예약', view.standing)}
+        {view.shelf.length > 0 && block('선반', view.shelf)}
+
+        <Box flexDirection="column" marginTop={1}>
+          {head('끝남', view.finished.length, 'success', closed !== null && closed !== view.finished.length ? `데스크 문서 ${view.finished.length} · 닫은 세션 ${closed}` : '')}
+          {view.finished.length === 0 && <Text dimColor>  없음</Text>}
+          {view.finished.map(t => (
+            <Text wrap="wrap">{`✓ ${itemName(t)}`}{checkedAt(t) ? <Text dimColor>{`  ${checkedAt(t)}`}</Text> : null}</Text>
+          ))}
+        </Box>
+
+        <Box flexDirection="column" marginTop={1}>
+          {head('나빠짐', worse.length, 'error', withSeries.length ? '0 기준 7일 · 오늘만 색' : '')}
+          {withSeries.length === 0 && <Text dimColor>  기록 없음</Text>}
+          {withSeries.length > 0 && (
+            <Text dimColor>
+              {pad('', lead)}
+              {(withSeries[0]?.series?.days ?? []).map(d => `${weekday(d)} `).join('')}
+            </Text>
+          )}
+          {charted.map(r => {
+            const g = view.evals?.gauges.find(x => x.metric === r.series?.key)
+            return (
+              <Box flexDirection="column" key={`worse-${r.series?.key}`}>
+                {metric(r, g ? '' : '기준 없음')}
+                {g ? gaugeRow(g, r.series as Series) : null}
+              </Box>
+            )
+          })}
+          {calm.length > 0 && (
+            <Text wrap="wrap" dimColor>
+              {`그 밖: ${calm.map(r => { const c = change(r.series as Series); return `${r.series?.label} ${c.today === null ? '-' : fmt(c.today)}${c.mark ? ` ${c.mark}` : ''}` }).join(' · ')}`}
+            </Text>
+          )}
+          {view.board.filter(r => !r.series).map(row => (
+            <Text wrap="wrap" color={row.warn ? 'warning' : undefined}>
+              <Text dimColor={!row.warn}>{`${row.warn ? '!' : '·'} ${row.k}  `}</Text>
+              {row.text}
+            </Text>
+          ))}
+          {view.evals && (
+            <Box flexDirection="column" marginTop={1}>
+              <Text>
+                <Text bold>평가</Text>
+                <Text dimColor>{`  명부 ${view.evals.members} · `}</Text>
+                <Text color={view.evals.overdue.length ? 'error' : undefined}>{`판정 밀림 ${view.evals.overdue.length}`}</Text>
+                <Text dimColor>{` · 7일 안 판정 ${view.evals.soon.length}`}</Text>
+              </Text>
+              {view.evals.overdue.length > 0 && (
+                <Text wrap="wrap" dimColor>
+                  {`  판정일 지남, 판정 줄 없음: ${dueGroups(view.evals.overdue)}`}
+                </Text>
+              )}
+              {view.evals.soon.length > 0 && (
+                <Text wrap="wrap" dimColor>{`  곧 판정: ${dueGroups(view.evals.soon)}`}</Text>
+              )}
+            </Box>
+          )}
+        </Box>
+
+        <Box flexDirection="column" marginTop={1}>
+          <Text>
+            <Text bold>{`그 밖 TODO ${rest.length}`}</Text>
+            <Text dimColor>{`  전체 ${view.todo.filter(it => !it.done).length}/${view.todo.length} · 위 칸에 나온 ${covered.size} · 숫자 키로 그 세션에`}</Text>
+          </Text>
+          {rest.map(it => (
             <Box flexDirection="column">
-              <Button key={`todo-go-${it.n}`} plain dimColor={it.done} hotkey={it.n <= 9 ? String(it.n) : undefined} onPress={go(it.n)}>
-                {`${it.n > 9 ? `${it.n}: ` : ''}${it.title}${it.review ? ' · 완료 검토 중' : ''}`}
+              <Button key={`todo-go-${it.n}`} plain hotkey={keyOf(it.n, 'todo')} onPress={go(it.n)}>
+                {`${it.n}번 ${it.title}${it.review ? ' · 완료 검토 중' : ''}`}
               </Button>
               {it.do && <Text wrap="wrap" dimColor>{`   ${it.do}`}</Text>}
             </Box>

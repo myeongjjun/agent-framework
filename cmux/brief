@@ -125,6 +125,9 @@
                             항목이, 닫힌 세션의 줄에는 닫힐 때의 대조(check) 또는 검토 기록(verified)이 붙는다.
                             순찰을 읽어 온 데스크가 살아 있는 동안 ☀ 워크스페이스에 뜬 두 번째 데스크는 읽지 못한다
                             (exit 3, 아무것도 비우지 않음). `brief desk`·`brief report` 도 먼저 읽어 온 데스크를 고른다.
+  brief evals               명부(orch-roster.md)의 평가 상태(JSON): 판정일이 지났는데 그 뒤 verdict 줄이 없는 것(overdue),
+                            7일 안에 판정일이 오는 것(soon), 'N일 <지표> ≤ a 유지 · b~c 수정 · ≥ d' 꼴 교체선(gauges).
+                            Desk 패널이 읽는다. 판정은 짐작하지 않는다.
   brief answered            오늘 데스크 문서 `결정 필요`의 줄마다(문서 순서, i) 그 줄이 올라온 뒤 그 세션(TODO 번호 n)의
                             pane 에 사용자 입력이 있었는지(JSON). 있으면 answered·input_at. Desk 패널이 이 값으로
                             그 줄을 "답함, 확인 대기"로 흐리게 그린다(데스크가 문서를 고치기 전에도).
@@ -164,7 +167,7 @@
   brief render              Sessions 패널 파일을 다시 생성한다(install.sh 가 호출).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
-import contextlib, json, os, re, subprocess, sys, tempfile, time
+import contextlib, datetime, json, os, re, subprocess, sys, tempfile, time
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
 HOME = os.path.expanduser("~")
@@ -795,6 +798,24 @@ def board_set(pairs, day):
     board_write(hist)
 
 
+# 막대 그래프용 이름(series 의 label). 모두 늘면 나빠지는 값이다.
+SERIES_LABEL = {"avoidable": "데스크 몫 넘김", "stale": "하루 넘게 멈춤", "unverified": "검토 없이 완료",
+                "wrong_close": "일 남은 채 닫음", "held_open": "끝났는데 열어 둠", "decisions": "결정 대기",
+                "corrections": "고쳐 말함"}
+
+
+def series(key, hist, today, live=None, days=7):
+    """막대 그래프용 7일 값: 오늘까지 달력 날짜 순, 기록이 없는 날은 None(R8: 지어내지 않는다).
+    live 는 오늘의 지금 값(기록 줄은 30분까지 늦다)."""
+    t = time.mktime(time.strptime(today, "%Y-%m-%d")) + 12 * 3600
+    ds = [time.strftime("%Y-%m-%d", time.localtime(t - i * 86400)) for i in range(days - 1, -1, -1)]
+    by = {h.get("day"): h.get(key) for h in hist}
+    vals = [by.get(d) if isinstance(by.get(d), (int, float)) else None for d in ds]
+    if live is not None:
+        vals[-1] = live
+    return {"key": key, "label": SERIES_LABEL.get(key, SERIES.get(key, key)), "days": ds, "values": vals, "worse": "up"}
+
+
 def spark(key, hist, days=7):
     """최근 며칠의 값을 작은 막대로. 이틀치가 안 되면 빈 문자열."""
     vals = [h[key] for h in hist[-days:] if isinstance(h.get(key), (int, float))]
@@ -971,7 +992,8 @@ def board(log=False):
         shown = {k: cur[k] if k in cur.get("manual", []) else m[k] for k in ("asked", "avoidable")}
         kinds = " · ".join(f"{k} {av.count(k)}" for k in AVOIDABLE if av.count(k))
         rows.append({"k": "사용자에게 넘김", "text": f"오늘 {shown['asked']}건 · 데스크가 할 수 있었던 것 {shown['avoidable']}"
-                     + (f" ({kinds})" if kinds else "") + spark("avoidable", hist), "warn": shown["avoidable"] > 0})
+                     + (f" ({kinds})" if kinds else "") + spark("avoidable", hist), "warn": shown["avoidable"] > 0,
+                     "series": series("avoidable", hist, day, shown["avoidable"])})
     ss = sessions()
     work = sum(x["state"] == "working" for x in ss)
     cut = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 86400))  # last_activity 는 UTC ISO 문자열
@@ -979,7 +1001,7 @@ def board(log=False):
     codex = sum(x["agent"] == "codex" for x in ss)
     m.update(sessions=len(ss), working=work, stale=stale)
     rows.append({"k": "세션", "text": f"{len(ss)}개 · 일하는 중 {work} · 하루 넘게 멈춤 {stale}"
-                 + (f" · Codex {codex}" if codex else "") + spark("stale", hist), "warn": False})
+                 + (f" · Codex {codex}" if codex else "") + spark("stale", hist), "warn": False, "series": series("stale", hist, day, stale)})
     try:
         recs = [json.loads(l) for l in open(CLOSED) if l.strip()]
     except (OSError, ValueError):
@@ -994,7 +1016,8 @@ def board(log=False):
     if dec is not None:
         m["decisions"] = dec
     rows.append({"k": "오늘 완료", "text": f"{len(today)}건 (검토 거침 {ver} · 검토 없이 {len(today) - ver}) · 검토 중 {rev}"
-                 f" · TODO {m['todo_left']}/{len(items)}" + spark("unverified", hist), "warn": len(today) > ver})
+                 f" · TODO {m['todo_left']}/{len(items)}" + spark("unverified", hist), "warn": len(today) > ver,
+                 "series": series("unverified", hist, day, len(today) - ver)})
     # 닫기 검사 두 줄의 7일 그림도 적어 둔 값이 아니라 다시 센 값으로 그린다(표 `--trend` 와 같은 숫자)
     ahist = audit_recount([h for h in hist[-7:] if h.get("day") != day], day)
     try:  # 닫기 검사: 데스크가 아닌 도구가 오늘 닫힌 세션을 다시 판정한 결과(brief audit)
@@ -1003,7 +1026,7 @@ def board(log=False):
         m.update(closed_desk=n["closed_desk"], wrong_close=left, closed_noreport=norep, audit_v=AUDIT_V)
         rows.append({"k": "닫기 검사", "text": f"데스크가 닫음 {n['closed_desk']} · 일이 남은 채 닫음 {left} · 보고 없이 닫음 {norep}"
                      + spark("wrong_close", ahist + [{"wrong_close": left}]) + (" (brief audit)" if left or norep else ""),
-                     "warn": left > 0 or norep > 0})
+                     "warn": left > 0 or norep > 0, "series": series("wrong_close", ahist, day, left)})
     except Exception:
         pass
     try:  # 끝났는데 열어 둠: 완료 보고나 '남은 일 없음' 뒤 HELD_MIN 분 넘게 열어 둔 세션(오늘 닫힌 것 + 지금 열린 것)
@@ -1013,11 +1036,12 @@ def board(log=False):
         names = ", ".join(f"{x['title'][:24]} {held_text(h).split(' (')[0]}" for x, h in live[:3])
         rows.append({"k": "끝났는데 열어 둠", "text": f"{late + len(live)}건 (닫힌 것 {late} · 지금 열림 {len(live)}"
                      + (f": {names}" if names else "") + f") · 기준 {HELD_MIN:g}분" + spark("held_open", ahist + [{"held_open": late + len(live)}]),
-                     "warn": late + len(live) > 0})
+                     "warn": late + len(live) > 0, "series": series("held_open", ahist, day, late + len(live))})
     except Exception:
         pass
     if dec is not None:
-        rows.append({"k": "결정 대기", "text": f"{dec}건" + spark("decisions", hist), "warn": False})
+        rows.append({"k": "결정 대기", "text": f"{dec}건" + spark("decisions", hist), "warn": False,
+                     "series": series("decisions", hist, day, dec)})
     ls = md_sections(LESSONS)
     if ls:
         les = ls.get("교훈", [])
@@ -1031,7 +1055,7 @@ def board(log=False):
         rows.append({"k": "개선: orch", "text": f"교훈 {len(les)} (지킴 {ok} · 어김 {miss}) · 제안 {prop}"
                      f" · 글쓰기 조정 {len(ws.get('조정', []))} · 피드백 {len(ws.get('피드백', []))} · 고친 날 {at}"
                      + (f" · 고쳐 말함 {last['corrections']}회({last['day'][5:]})" + spark("corrections", hist) if last else ""),
-                     "warn": prop > 0 or miss > 0})
+                     "warn": prop > 0 or miss > 0, **({"series": series("corrections", hist, day)} if last else {})})
     try:
         st = json.load(open(os.path.join(GUARD, "state.json")))
         last = st.get("last_report") or {}
@@ -2976,6 +3000,75 @@ def role_fates(roster_text, drafts):
     return fate
 
 
+def _mmdd_date(mmdd, today):
+    """명부의 MM-DD 를 날짜로: 오늘에서 반년 안쪽이 되도록 해를 고른다."""
+    m, d = (int(x) for x in mmdd.split("-"))
+    y = today.year
+    try:
+        cand = datetime.date(y, m, d)
+    except ValueError:
+        return None
+    if (cand - today).days > 183:
+        cand = cand.replace(year=y - 1)
+    elif (today - cand).days > 183:
+        cand = cand.replace(year=y + 1)
+    return cand
+
+
+def evals(roster=None, today=None):
+    """명부(orch-roster.md)에서 평가 상태: 판정일이 지났는데 그 뒤 verdict 줄이 없는 것(밀림),
+    7일 안에 판정일이 오는 것, 교체선이 'N일 <지표> ≤ a 유지 · b~c 수정 · ≥ d' 꼴인 것의 구간.
+    판정은 사용자가 쓴다. 이 함수는 줄이 있는지만 보고 판정을 짐작하지 않는다(R8)."""
+    roster = roster or ROSTER_MD
+    today = today or datetime.date.today()
+    try:
+        text = open(roster).read()
+    except OSError:
+        return None
+    members, verdicts, sec = [], {}, ""
+    for ln in text.splitlines():
+        if ln.startswith("## "):
+            sec = ln[3:].strip()
+            continue
+        if not ln.startswith("- "):
+            continue
+        f = [x.strip() for x in ln[2:].split("|")]
+        if sec == "Log" and len(f) > 2 and f[2] == "verdict":
+            d = _mmdd_date(f[0], today) if re.fullmatch(r"\d\d-\d\d", f[0]) else None
+            if d:
+                verdicts.setdefault(f[1], []).append(d)
+        elif sec in ("Roles", "Standing", "Committee") and f and f[0]:
+            members.append(f)
+    out = {"members": len(members), "overdue": [], "soon": [], "gauges": []}
+    for f in members:
+        name = f[0]
+        cells = {x.split(":", 1)[0].strip(): x.split(":", 1)[1].strip() for x in f if ":" in x}
+        first = next((x for x in f if x.startswith("판정 ")), "")
+        m = re.match(r"판정 (\d\d-\d\d)(?:부터 (\d+)일마다)?", first)
+        due = None
+        if m:
+            due = _mmdd_date(m.group(1), today)
+            every = int(m.group(2)) if m.group(2) else 0
+            if due and every:
+                while due + datetime.timedelta(days=every) <= today:
+                    due += datetime.timedelta(days=every)
+        if due:
+            judged = any(v >= due for v in verdicts.get(name, []))
+            row = {"name": name, "due": due.strftime("%m-%d"), "status": cells.get("상태", "")}
+            if due <= today and not judged:
+                out["overdue"].append(row)
+            elif today < due <= today + datetime.timedelta(days=7):
+                out["soon"].append(row)
+        line = cells.get("교체선", "")
+        g = re.search(r"(\d+)일\s*(.+?)\s*(?:\([^)]*\))?\s*≤\s*(\d+)\s*유지\s*·\s*(\d+)\s*~\s*(\d+)\s*수정\s*·\s*≥\s*(\d+)", line)
+        if g:
+            key = next((k for k, lab in SERIES_LABEL.items() if lab in g.group(2)), "")
+            out["gauges"].append({"name": name, "label": g.group(2).strip(), "metric": key, "days": int(g.group(1)),
+                                  "keep": int(g.group(3)), "revise": [int(g.group(4)), int(g.group(5))],
+                                  "replace": int(g.group(6))})
+    return out
+
+
 def committee_archive(hr=None, roster=None):
     """사무실 '기록 보관소': 끝난 위원회 회의를 새것부터. 회의실은 회의가 끝나면 사라지지만 이 기록은 남는다."""
     hr, roster = hr or HR, roster or ROSTER_MD
@@ -4780,6 +4873,11 @@ def main(argv):
                   "데스크는 한 번에 하나입니다. 기동 경로 시험이었다면 이 pane 을 닫으세요.", file=sys.stderr)
             sys.exit(3)
         patrol("--read" in argv)
+    elif cmd == "evals":  # Desk 패널의 평가 줄: 판정 밀림·곧 판정·교체선 구간(JSON)
+        try:
+            print(json.dumps(evals(), ensure_ascii=False, separators=(",", ":")))
+        except Exception:
+            print("null")
     elif cmd == "answered":  # Desk 패널이 읽는다(P12)
         try:
             print(json.dumps(answered(), ensure_ascii=False, separators=(",", ":")))
