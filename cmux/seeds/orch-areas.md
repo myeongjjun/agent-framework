@@ -9,6 +9,8 @@
      - MM-DD HH:MM | <kind> | by:<user|desk|session|lead> | <what was decided> | ref:<session title or commit>[ | asked][ | reversed_by:<ref>]
      kind: place | answer | close | commit | rules
      `by:lead` = the area lead (`brief lead`) decided it; only the tool writes these lines.
+     `by:user` lines for a choice made in a session pane come from `brief decided` (`brief report` takes the
+     session's selection-dialog picks; the session records a decision the user typed). Do not log those again.
      `asked` = the desk put it under 결정 필요 before it was decided.
      `reversed_by` = a later decision or fact undid it (add it to the old line, and log the new decision too). -->
 

@@ -359,8 +359,10 @@ def slice_of(day, start, end, n):
 
 
 def decisions(start, end):
-    """what the desk and sessions handed to the user: desk docs' 결정 필요, area decision logs, asked.json."""
-    out = []
+    """what the desk and sessions handed to the user: desk docs' 결정 필요, area decision logs, asked.json.
+    The user's own decisions (area log `by:user` lines) come first, newest first: the pack is cut at a fixed
+    length, and a member must not re-propose what the user already chose (one proposal came back three times)."""
+    out, mine = [], []
     desk = E("AGENT_SCOUT_DESK")
     if not desk:
         env = os.path.join(HOME, ".config/cmux/local.env")
@@ -397,7 +399,7 @@ def decisions(start, end):
                 on = "decision log" in l.lower()
                 continue
             if on and l.startswith("- "):
-                out.append(f"log [{area}] | {clean(l)[2:260]}")
+                (mine if "| by:user" in l else out).append(f"log [{area}] | {clean(l)[2:260]}")
     except OSError:
         pass
     try:
@@ -408,7 +410,7 @@ def decisions(start, end):
                     out.append(f"asked {day} | {q[:200]} → {a or '(no answer)'}")
     except (OSError, ValueError, AttributeError):
         pass
-    return out
+    return mine[::-1] + out
 
 
 def existing():

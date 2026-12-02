@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""brief decided — a decision the user made in a session pane goes to its area's Decision log as `by:user`.
+
+  brief decided "<what the user decided>" [--said "<user's words>"] [--kind K] [--area A] [--asked] [--ref R]
+  brief decided harvest --transcript <jsonl> [--ref R] [--area A] [--dry-run] [--json]
+
+Two ways in, one writer (the Decision log of ~/.config/cmux/orch-areas.md, the file `brief lead` writes):
+- harvest: `brief report` runs it on the session's own transcript. Each selection dialog (AskUserQuestion) whose
+  answer is one of the offered options becomes one `by:user` line. An answer typed into "Other" is not taken: it
+  may be a question or a tweak, not a choice (a typed question was once logged as a pick and had to be undone).
+  Those are counted and left to the session.
+- the plain form: the session records a decision the user typed as an answer to its judgment question.
+
+`asked`: the session ran `brief lead` from this pane and the lead did not decide (advise, escalate), so the
+question went up to the user. The first decision after that call takes `asked`, and the call's area and kind.
+`--asked` forces it (the desk had the question under 결정 필요).
+Area: --area, else that lead call's area, else the area whose Scope `Covers:` paths hold the session's folder.
+No area → nothing is written. A dialog is written once (its tool_use id is remembered).
+
+Test overrides: BRIEF_AREAS, BRIEF_LEAD_CALLS (lead call record), BRIEF_DECIDED_STATE, BRIEF_DECIDED_NOW (MM-DD HH:MM).
+"""
+import datetime as dt, json, os, re, sys, time, types
+from importlib.machinery import SourceFileLoader
+
+HOME = os.path.expanduser("~")
+HERE = os.path.dirname(os.path.realpath(__file__))
+_l = SourceFileLoader("brief_lead", os.path.join(HERE, "brief-lead"))
+lead = types.ModuleType("brief_lead")
+lead.__file__ = _l.path
+_l.exec_module(lead)
+
+AREAS = lead.AREAS
+CALLS = lead.CALLS
+STATE = os.environ.get("BRIEF_DECIDED_STATE") or os.path.join(HOME, ".local/share/cmux/decided.json")
+ASKED_WINDOW = 6 * 3600  # a lead call older than this is not the question the user is answering now
+
+
+def load_state():
+    try:
+        d = json.load(open(STATE))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(st):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(st, f, ensure_ascii=False)
+    os.replace(tmp, STATE)
+
+
+def epoch(ts):
+    try:
+        return dt.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+
+
+def stamp(t):
+    return os.environ.get("BRIEF_DECIDED_NOW") or time.strftime("%m-%d %H:%M", time.localtime(t or time.time()))
+
+
+def area_of_cwd(text, cwd):
+    """(area key) whose Scope `Covers:` paths hold cwd; the longest path wins. None when no area covers it."""
+    if not cwd:
+        return None
+    cwd = os.path.realpath(os.path.expanduser(cwd))
+    best = (0, None)
+    area = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            area = line[3:].strip()
+        elif area and line.lstrip().startswith("- Covers:"):
+            for p in re.findall(r"`([~/][^`]*)`", line):
+                p = os.path.realpath(os.path.expanduser(p.rstrip("/*")))
+                if (cwd == p or cwd.startswith(p + os.sep)) and len(p) > best[0]:
+                    best = (len(p), area)
+    return best[1]
+
+
+def lead_call(panel, before, used):
+    """the latest lead call from this pane, before `before`, that went up to the user and is not used yet."""
+    if not panel:
+        return None
+    hit = None
+    try:
+        for l in open(CALLS):
+            try:
+                c = json.loads(l)
+            except ValueError:
+                continue
+            if (c.get("panel", "").lower() == panel.lower() and c.get("verdict") in ("advise", "escalate")
+                    and before - ASKED_WINDOW <= c.get("at", 0) <= before and str(c.get("at")) not in used):
+                hit = c
+    except OSError:
+        pass
+    return hit
+
+
+def picks(path):
+    """[(tool_use_id, answered_at, cwd, [(question, picked labels or None, raw answer)])] from a Claude transcript."""
+    out = []
+    try:
+        lines = open(path, errors="replace")
+    except OSError:
+        return out
+    cwd = None
+    for line in lines:
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        cwd = o.get("cwd") or cwd
+        r = o.get("toolUseResult")
+        if o.get("type") != "user" or not isinstance(r, dict) or "answers" not in r or "questions" not in r:
+            continue
+        c = (o.get("message") or {}).get("content")
+        tid = next((b.get("tool_use_id") for b in (c if isinstance(c, list) else [])
+                    if isinstance(b, dict) and b.get("type") == "tool_result"), None) or o.get("uuid")
+        qs = []
+        for q in r.get("questions") or []:
+            text = q.get("question", "")
+            ans = str((r.get("answers") or {}).get(text, "")).strip()
+            labels = [x.get("label", "") for x in q.get("options") or []]
+            got = [a.strip() for a in ans.split(",")] if q.get("multiSelect") else [ans]
+            chosen = got if ans and all(g in labels for g in got) else None
+            qs.append((text, chosen, ans))
+        out.append((tid, epoch(o.get("timestamp")), cwd, qs))
+    return out
+
+
+def write(area, kind, what, ref, asked, at):
+    line = f"- {stamp(at)} | {kind} | by:user | {lead.one_line(what, 300)} | ref:{lead.one_line(ref or '-', 120)}"
+    lead.append_log(AREAS, area, line + (" | asked" if asked else ""))
+    return line + (" | asked" if asked else "")
+
+
+def area_key(text, name):
+    """a key find_area accepts for a `## ` title (its letter, else the title)."""
+    m = re.match(r"^([A-Za-z0-9]+)\.", name or "")
+    return m.group(1) if m else name
+
+
+def harvest(opts, flags):
+    panel = os.environ.get("CMUX_PANEL_ID", "")
+    try:
+        text = open(AREAS).read()
+    except OSError:
+        print(f"영역 프로파일 없음: {AREAS}", file=sys.stderr)
+        return 1
+    st = load_state()
+    seen, used = st.setdefault("dialogs", {}), st.setdefault("lead_used", {})
+    res = {"logged": [], "typed": [], "no_area": 0}
+    for tid, at, cwd, qs in picks(opts["transcript"]):
+        if not tid or tid in seen:
+            continue
+        chosen = [(q, c) for q, c, _ in qs if c]
+        res["typed"] += [{"question": lead.one_line(q, 160), "answer": lead.one_line(a, 160)} for q, c, a in qs if not c and a]
+        if not chosen:
+            seen[tid] = "typed"
+            continue
+        call = lead_call(panel, at, used)
+        name = opts.get("area") or (call and call.get("area")) or area_of_cwd(text, cwd)
+        if not name or not lead.find_area(text, area_key(text, name)):
+            res["no_area"] += 1
+            seen[tid] = "no-area"
+            continue
+        what = "; ".join(f"{lead.one_line(q, 140)} → {', '.join(c)}" for q, c in chosen) + " (선택 창)"
+        kind = (call and call.get("kind")) or "answer"
+        if "dry-run" in flags:
+            res["logged"].append(f"(dry-run) [{name}] {what}")
+            continue
+        line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call), at)
+        text = open(AREAS).read()
+        seen[tid] = line
+        if call:
+            used[str(call["at"])] = tid
+        res["logged"].append(line)
+    if "dry-run" not in flags:
+        save_state(st)
+    if "json" in flags:
+        print(json.dumps(res, ensure_ascii=False))
+    else:
+        for l in res["logged"]:
+            print("Decision log 에 남김: " + l)
+        if res["typed"]:
+            print(f"brief: 선택지 밖에 직접 쓴 답 {len(res['typed'])}건은 남기지 않음 — 그 답이 결정이면 "
+                  f"`brief decided \"<정한 것>\" --said \"<사용자의 말>\"` 로 남기세요", file=sys.stderr)
+        if res["no_area"]:
+            print(f"brief: 영역을 찾지 못한 선택 {res['no_area']}건은 남기지 않음({AREAS} 의 Covers)", file=sys.stderr)
+    return 0
+
+
+def record(what, opts, flags):
+    panel = os.environ.get("CMUX_PANEL_ID", "")
+    try:
+        text = open(AREAS).read()
+    except OSError:
+        print(f"영역 프로파일 없음: {AREAS}", file=sys.stderr)
+        return 1
+    now = time.time()
+    st = load_state()
+    used = st.setdefault("lead_used", {})
+    call = lead_call(panel, now, used)
+    name = opts.get("area") or (call and call.get("area")) or area_of_cwd(text, opts.get("cwd") or os.getcwd())
+    if not name or not lead.find_area(text, area_key(text, name)):
+        print(f"brief: 이 폴더를 덮는 영역이 없어 남기지 않음 — --area 로 영역을 주세요({AREAS})", file=sys.stderr)
+        return 1
+    kind = opts.get("kind") or (call and call.get("kind")) or "answer"
+    if kind not in lead.KINDS:
+        print(f"kind 는 {', '.join(lead.KINDS)} 중 하나", file=sys.stderr)
+        return 1
+    if opts.get("said"):
+        what = f"{what}(\"{opts['said']}\")"
+    line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call) or "asked" in flags, now)
+    if call:
+        used[str(call["at"])] = "typed"
+    save_state(st)
+    print("Decision log 에 남김: " + line)
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    args, opts, flags = [], {}, set()
+    it = iter(argv[1:])
+    for a in it:
+        if a in ("--said", "--kind", "--area", "--ref", "--transcript", "--cwd"):
+            opts[a[2:]] = next(it, "")
+        elif a in ("--asked", "--dry-run", "--json"):
+            flags.add(a[2:])
+        else:
+            args.append(a)
+    if args[:1] == ["harvest"]:
+        if not opts.get("transcript"):
+            print("쓰임: brief decided harvest --transcript <jsonl> [--ref R] [--area A] [--dry-run] [--json]", file=sys.stderr)
+            return 1
+        return harvest(opts, flags)
+    what = " ".join(args).strip()
+    if not what:
+        print("쓰임: brief decided \"<정한 것>\" [--said \"<사용자의 말>\"] [--kind K] [--area A] [--asked] [--ref R]",
+              file=sys.stderr)
+        return 1
+    return record(what, opts, flags)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
