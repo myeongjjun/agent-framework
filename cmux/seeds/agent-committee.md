@@ -27,7 +27,7 @@ writes its answer to a file. There is no headless path (`claude -p`, `codex exec
 | jobs | codex | scout-jobs | astra | jobs-to-be-done: what the user hands off and what comes back | decisions,briefs | on | propose,evaluate |
 | portfolio | claude | scout-portfolio | opus | portfolio gap: where the hours go vs the roles that exist | sessions,briefs | on | propose,evaluate |
 | replay | codex | scout-replay | astra | replay: walk past sessions turn by turn; would the agent have avoided the correction | corrections,sessions | on | evaluate |
-| redteam | codex | scout-redteam | astra | red team: overreach, user decisions taken, wrong confidence, rule conflicts | decisions,corrections | on | evaluate |
+| safety | codex | scout-safety | astra | grounded red team: harms cited in the draft or packs only; recorded user decisions are not findings; check code before claiming; no repeats | decisions,corrections | on | evaluate |
 | craft | claude | scout-craft | opus | reader test: read the definition literally; can a session call it and follow it as written, with no gap filled from outside | briefs | on | evaluate |
 
 Evidence packs (`agent-scout scan`): `sessions` (volume of each kind of work), `briefs` (tasks

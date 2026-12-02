@@ -245,7 +245,7 @@ PY
 
 @test "tree: a pane from yesterday's desk reads as the desk; committee panes meet in their own room by name and role" {
   # D was spawned by a closed surface (yesterday's desk): its sib output is in the desk's transcript.
-  # E is a committee member pane started by A (agent-scout): own meeting room, named member · round, role scout-redteam.
+  # E is a committee member pane started by A (agent-scout): own meeting room, named member · round, role scout-safety.
   printf '{"items":[%s,%s,%s,%s]}' \
     "$(item Desk "$HOME/desk" idle d $DESK)" \
     "$(item "Tool work" "$HOME/tools" working a $A)" \
@@ -253,18 +253,18 @@ PY
     "$(item "You are a member of the agent scouting committee" "$HOME/tools" working f EEEE-PANEL)" > "$STUB/current.json"
   printf 'slug=old-work\nagent=claude\nsurface=surface:5\nworktree_managed=0\nspawner_surface=surface:99\n' > "$BRIEF_SIB_STATE/old-work.env"
   mkdir -p "$HOME/meet"; printf '=== draft `tool-builder` ===\nbody\n=== end of `tool-builder` ===\n' > "$HOME/meet/task.md"
-  printf 'slug=scout-redteam-evaluate-42\nagent=codex\nsurface=surface:6\nworktree_managed=0\nspawner_surface=surface:2\nworkdir=%s\n' "$HOME/meet" > "$BRIEF_SIB_STATE/scout-redteam-evaluate-42.env"
+  printf 'slug=scout-safety-evaluate-42\nagent=codex\nsurface=surface:6\nworktree_managed=0\nspawner_surface=surface:2\nworkdir=%s\n' "$HOME/meet" > "$BRIEF_SIB_STATE/scout-safety-evaluate-42.env"
   sed -i.bak 's/{"ref":"surface:4","id":"CCCC-PANEL"}/{"ref":"surface:5","id":"DDDD-PANEL"},{"ref":"surface:6","id":"EEEE-PANEL"}/' "$BRIEF_CMUX" && rm -f "$BRIEF_CMUX.bak"
   proj="$HOME/.claude/projects/$(python3 -c 'import re,sys;print(re.sub(r"[^A-Za-z0-9]","-",sys.argv[1]))' "$HOME/.local/share/cmux/desk")"
   mkdir -p "$proj" "$HOME/.claude/agents"
   echo '{"x":"sib spawn old-work → W1 surface:5 [booted]"}' > "$proj/s1.jsonl"
-  printf -- '---\nname: scout-redteam\ndescription: Red-team reviewer.\n---\nbody\n' > "$HOME/.claude/agents/scout-redteam.md"
+  printf -- '---\nname: scout-safety\ndescription: Grounded red-team reviewer.\n---\nbody\n' > "$HOME/.claude/agents/scout-safety.md"
   run python3 "$BRIEF" tree --json
   [ "$status" -eq 0 ]
   [ "$(echo "$output" | q '[a["name"] for a in d["areas"]]')" = "['WidgetDB', 'A. Tools', '위원회 회의 42']" ]
   [ "$(echo "$output" | q '[s["spawned_by"]["label"] for s in d["areas"][1]["sessions"] if s["panel"]=="DDDD-PANEL"][0]')" = "데스크 (지난 데스크)" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["name"]')" = "redteam · evaluate" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["role"]')" = "scout-redteam" ]
+  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["name"]')" = "safety · evaluate" ]
+  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["role"]')" = "scout-safety" ]
   [ "$(echo "$output" | q 'd["areas"][2]["decides"]')" = "소집: Tool work · evaluate" ]
   [ "$(echo "$output" | q 'd["areas"][2]["topic"]')" = "초안 심사: tool-builder" ]   # what the meeting is about, from the member's task
   grep -q '"surface:99": true' "$HOME/.cache/cmux/brief-desk-refs.json"
@@ -284,17 +284,17 @@ PY
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, types, os, sys
 p = sys.argv[1]; l = importlib.machinery.SourceFileLoader("brief", p); m = types.ModuleType("brief"); m.__file__ = p; l.exec_module(m)
-job = m.art_step({"scout-redteam": "Red team.", "scout-replay": "Replay."}, now=1000)
-assert job and job["roles"] == ["scout-redteam", "scout-replay"], job
+job = m.art_step({"scout-safety": "Red team.", "scout-replay": "Replay."}, now=1000)
+assert job and job["roles"] == ["scout-replay", "scout-safety"], job
 assert "Red team." in open(os.path.join(job["dir"], "task.md")).read()
 good = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="9" fill="#d6453d"/></svg>'
 bad = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><image href="https://x/y.png"/></svg>'
-open(os.path.join(job["dir"], "scout-redteam.svg"), "w").write(good)
+open(os.path.join(job["dir"], "scout-safety.svg"), "w").write(good)
 open(os.path.join(job["dir"], "scout-replay.svg"), "w").write(bad)
-assert m.art_step({"scout-redteam": "", "scout-replay": ""}, now=1100)  # one still missing: the pane stays
-assert sorted(m.role_art_have()) == ["scout-redteam"]
-assert m.art_step({"scout-redteam": "", "scout-replay": ""}, now=1000 + 1300) is None  # timeout: pane closed, replay not retried today
-assert m.art_step({"scout-redteam": "", "scout-replay": ""}, now=1000 + 90000)  # next day: asked again
+assert m.art_step({"scout-safety": "", "scout-replay": ""}, now=1100)  # one still missing: the pane stays
+assert sorted(m.role_art_have()) == ["scout-safety"]
+assert m.art_step({"scout-safety": "", "scout-replay": ""}, now=1000 + 1300) is None  # timeout: pane closed, replay not retried today
+assert m.art_step({"scout-safety": "", "scout-replay": ""}, now=1000 + 90000)  # next day: asked again
 print("ok")
 PY
   [ "$status" -eq 0 ]
@@ -415,8 +415,8 @@ PY
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, types, json, os, sys
 p = sys.argv[1]; l = importlib.machinery.SourceFileLoader("brief", p); m = types.ModuleType("brief"); m.__file__ = p; l.exec_module(m)
-assert m.art_step({"scout-redteam": "Red team."}, now=1000) is None
-assert m.art_step({"scout-redteam": "Red team."}, now=1600) is None  # not asked again the same day
+assert m.art_step({"scout-safety": "Red team."}, now=1000) is None
+assert m.art_step({"scout-safety": "Red team."}, now=1600) is None  # not asked again the same day
 st = json.load(open(os.path.join(m.ROLE_ART, "state.json")))
 assert "not trusted" in st["untrusted"], st
 print("ok")

@@ -157,7 +157,7 @@ Output example:
 ```
 위원회 평가 eval-11-24-1 (위원 6명, 승인 hire 4)
  widgetdb-claim-checker approve  hire 5 · revise 1   — replay: 3개 중 2개 세션에서 교정을 막음
- widgetdb-values-rev   revise   hire 2 · revise 3   — redteam: 도구가 넓음, craft: 호출 시점이 모호
+ widgetdb-values-rev   revise   hire 2 · revise 3   — safety: 도구가 넓음, craft: 호출 시점이 모호
 ```
 
 ## Changing the committee
