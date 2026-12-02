@@ -42,7 +42,12 @@ Each file MUST sit at the top level of `agents/`, not in a subdirectory.
 | Agent | Purpose |
 |---|---|
 | `orch` | cmux session desk (`claude --agent orch`), launched by `cmux/morning-brief.sh`. |
-| `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. Set in `~/.config/cmux/agent-committee.md`. |
+| `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. These three also sit in `evaluate`. |
+| `scout-replay`, `scout-safety`, `scout-craft` | Committee members that sit only in `agent-scout evaluate` and review drafts the user made: replay (walk past sessions turn by turn), safety (grounded red team: findings cited in the draft or packs only), craft (reader test: read the definition literally). |
+| `scout-redteam` | Retired committee member, replaced by `scout-safety`. The file stays because this repo has no archive for retired definitions; the seed no longer seats it. |
+
+The members, their models and rounds are set in `~/.config/cmux/agent-committee.md`
+(seed: `cmux/seeds/agent-committee.md`).
 
 Agents that `agent-scout` makes from local history are not here: their source is
 `~/.local/share/cmux/hr/agents/` (local, may hold company context) and `agent-scout install`
