@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""launchd-job — register a per-user launchd job under a name macOS can show.
+
+macOS lists a legacy LaunchAgent in System Settings > General > Login Items &
+Extensions by the file name of the job's executable (`Program`, or the first
+item of `ProgramArguments`). A job that starts `/bin/bash script.sh` shows up
+as an anonymous "bash", and every such job looks the same. This tool gives each
+job its own launcher file named after the job, so the list shows that name.
+
+  launchd-job install <plist|-> [--name NAME] [--no-load] [--dry-run]
+      Read a rendered plist (any ProgramArguments, e.g. /bin/bash script arg).
+      Write a launcher <launchers>/<NAME> that execs the original argv, point
+      the job at that launcher alone, write <agents>/<Label>.plist and, unless
+      --no-load, reload it (launchctl bootout + bootstrap). NAME defaults to the
+      Label without a leading reverse-domain part ("com.", "org.", ...).
+      --no-load writes the files only; the caller loads the job itself later.
+      Prints "installed", "updated" or "unchanged" and the label and name.
+  launchd-job uninstall <Label> [--dry-run]
+      Unload the job and remove its plist and its launcher.
+  launchd-job check [<plist>...]
+      Report every job (default: all <agents>/*.plist) whose executable file
+      name is an interpreter (bash, sh, zsh, python3, node, env, ...). Such a
+      job is shown as that interpreter's name. Exit 1 when one is found.
+
+Paths: <agents> = $LAUNCHD_JOB_AGENTS or ~/Library/LaunchAgents,
+       <launchers> = $LAUNCHD_JOB_LAUNCHERS or ~/.local/libexec/launchd-jobs.
+Exit 0 ok, 1 check found jobs / launchctl failed, 2 usage or bad plist.
+"""
+import os
+import plistlib
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+INTERPRETERS = {
+    "bash", "sh", "zsh", "dash", "ksh", "fish", "env", "python", "node",
+    "ruby", "perl", "osascript", "deno", "bun", "uv", "uvx", "npx",
+}
+DOMAIN_PREFIXES = ("com.", "org.", "net.", "io.", "dev.")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+HEADER = "# launchd-job launcher for {label}: generated, do not edit.\n"
+
+
+def agents_dir():
+    return Path(os.environ.get("LAUNCHD_JOB_AGENTS") or Path.home() / "Library/LaunchAgents")
+
+
+def launchers_dir():
+    return Path(os.environ.get("LAUNCHD_JOB_LAUNCHERS") or Path.home() / ".local/libexec/launchd-jobs")
+
+
+def die(msg, code=2):
+    print(f"launchd-job: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def is_interpreter(path):
+    base = os.path.basename(path)
+    # python3, python3.12, node22 ... count as their interpreter.
+    return re.sub(r"[0-9.]+$", "", base) in INTERPRETERS
+
+
+def executable(job):
+    if job.get("Program"):
+        return job["Program"]
+    args = job.get("ProgramArguments") or []
+    return args[0] if args else ""
+
+
+def load_plist(src):
+    data = sys.stdin.buffer.read() if src == "-" else Path(src).read_bytes()
+    try:
+        job = plistlib.loads(data)
+    except Exception as e:  # plistlib raises several types
+        die(f"{src}: not a plist ({e})")
+    if not isinstance(job, dict) or not job.get("Label"):
+        die(f"{src}: no Label")
+    return job
+
+
+def default_name(label):
+    for p in DOMAIN_PREFIXES:
+        if label.startswith(p) and len(label) > len(p):
+            return label[len(p):]
+    return label
+
+
+def launchctl(*args, check=True):
+    r = subprocess.run(["launchctl", *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        die(f"launchctl {' '.join(args)}: {r.stderr.strip() or r.returncode}", 1)
+    return r
+
+
+def cmd_install(argv):
+    src, name, load, dry = None, None, True, False
+    it = iter(argv)
+    for a in it:
+        if a == "--name":
+            name = next(it, None) or die("--name needs a value")
+        elif a == "--no-load":
+            load = False
+        elif a == "--dry-run":
+            dry = True
+        elif src is None and (a == "-" or not a.startswith("-")):
+            src = a
+        else:
+            die(f"install: unknown argument {a}")
+    if src is None:
+        die("install: give a plist path or -")
+    job = load_plist(src)
+    label = job["Label"]
+    name = name or default_name(label)
+    if not NAME_RE.match(name) or is_interpreter(name):
+        die(f"install: bad name {name!r} (letters, digits, . _ -; not an interpreter name)")
+    argv0 = list(job.get("ProgramArguments") or [])
+    if job.get("Program"):
+        argv0 = [job["Program"]] + argv0[1:]
+    if not argv0:
+        die(f"{label}: no Program or ProgramArguments")
+
+    launcher = launchers_dir() / name
+    script = "#!/bin/sh\n" + HEADER.format(label=label) + "exec " + shlex.join(argv0) + ' "$@"\n'
+    job.pop("Program", None)
+    job["ProgramArguments"] = [str(launcher)]
+    dest = agents_dir() / f"{label}.plist"
+    body = plistlib.dumps(job, sort_keys=False)
+
+    if dry:
+        print(f"would write {launcher}:\n{script}")
+        print(f"would write {dest}:\n{body.decode()}")
+        return 0
+    same = (launcher.is_file() and launcher.read_text() == script
+            and dest.is_file() and dest.read_bytes() == body)
+    existed = dest.is_file()
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    launcher.write_text(script)
+    launcher.chmod(0o755)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(body)
+    if load:
+        domain = f"gui/{os.getuid()}"
+        launchctl("bootout", f"{domain}/{label}", check=False)
+        launchctl("bootstrap", domain, str(dest))
+    state = "unchanged" if same else ("updated" if existed else "installed")
+    print(f"{state} {label} as {name}{'' if load else ' (not loaded)'}")
+    return 0
+
+
+def cmd_uninstall(argv):
+    dry = "--dry-run" in argv
+    rest = [a for a in argv if a != "--dry-run"]
+    if len(rest) != 1:
+        die("uninstall: give one Label")
+    label = rest[0]
+    dest = agents_dir() / f"{label}.plist"
+    launcher = None
+    if dest.is_file():
+        exe = executable(plistlib.loads(dest.read_bytes()))
+        if exe and Path(exe).parent == launchers_dir():
+            launcher = Path(exe)
+    if dry:
+        print(f"would unload {label} and remove {dest}" + (f" and {launcher}" if launcher else ""))
+        return 0
+    launchctl("bootout", f"gui/{os.getuid()}/{label}", check=False)
+    for p in (dest, launcher):
+        if p and p.exists():
+            p.unlink()
+    print(f"removed {label}")
+    return 0
+
+
+def cmd_check(argv):
+    paths = [Path(a) for a in argv] or sorted(agents_dir().glob("*.plist"))
+    bad = 0
+    for p in paths:
+        try:
+            job = plistlib.loads(p.read_bytes())
+        except Exception:
+            continue  # not ours to judge; launchd ignores it too
+        exe = executable(job) if isinstance(job, dict) else ""
+        if exe and is_interpreter(exe):
+            bad += 1
+            print(f"{p}: runs as '{os.path.basename(exe)}', so macOS shows it under that name"
+                  f" — register it with: launchd-job install <plist>")
+    return 1 if bad else 0
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if len(sys.argv) >= 2 else 2
+    cmd, rest = sys.argv[1], sys.argv[2:]
+    if cmd == "install":
+        return cmd_install(rest)
+    if cmd == "uninstall":
+        return cmd_uninstall(rest)
+    if cmd == "check":
+        return cmd_check(rest)
+    die(f"unknown command {cmd}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
