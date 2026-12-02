@@ -195,6 +195,9 @@ EOF
   [ "$status" -eq 0 ]
   [ -f "$AGENT_SCOUT_AGENTS/doc-scope-checker.md" ]
   [ -f "$T/l2/doc-scope-checker.md" ]
+  [ ! -e "$d" ]                                                     # the layer repo owns it now: the draft is archived
+  cmp -s "$AGENT_SCOUT_HR/agents/archive/doc-scope-checker.md" "$T/l2/doc-scope-checker.md"
+  [[ "$output" == *"archived: $T/l2/doc-scope-checker.md owns doc-scope-checker"* ]] || false
   grep -q "^- doc-scope-checker | agent | L2 | A | 상태: 수습 | 시작 11-23 | 판정 11-30 | 연장 시 12-07 | 계약 판정 12-14부터 14일마다 | 재평가 모델: - | 지표: agent-scout measure doc-scope-checker | 교체선: 5.3·5.5 표 | 판정자: user (역할이 그대로인 결과만 desk 기록) | 원본: $T/l2/" "$AGENT_SCOUT_ROSTER"
   grep -q "| doc-scope-checker | hire |" "$AGENT_SCOUT_ROSTER"
   run "$AS" log doc-scope-checker ok --ref t1
@@ -1048,4 +1051,48 @@ assert c["survey"]["result"]=="pass"          # the form does not touch the quor
   [ ! -e "$AGENT_SCOUT_AGENTS/tool-maker.md" ]
   run "$AS" board
   [[ "$output" != *"tool-maker"* ]]
+}
+
+
+@test "install: a home copy that differs from the draft is never overwritten, --force or not" {
+  "$AS" quorum >/dev/null
+  "$AS" new doc-scope-checker --from survey --area A --layer L2 --home "$T/l2" >/dev/null
+  d="$AGENT_SCOUT_HR/agents/doc-scope-checker.md"
+  python3 - "$d" <<'EOF'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s=s.replace('"TODO: one paragraph — what this agent does, when to call it (trigger), what it never does."','"Checks survey scope before survey starts."')
+s=re.sub(r"TODO: [^|\n]*", "filled", s)
+s=s.replace("filled\n", "Read the request. " * 20 + "\n")
+open(p,"w").write(s)
+EOF
+  mkdir -p "$T/l2"; echo "owner's revision" >"$T/l2/doc-scope-checker.md"
+  for f in "" --force; do
+    run "$AS" install doc-scope-checker --user-approved $f
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"exists and differs. That repo owns doc-scope-checker"*"archive/"* ]] || false
+    [[ "$output" != *"use --force"* ]] || false
+  done
+  [ "$(cat "$T/l2/doc-scope-checker.md")" = "owner's revision" ]
+  [ -f "$d" ] && [ ! -e "$AGENT_SCOUT_AGENTS/doc-scope-checker.md" ]
+}
+
+@test "trial: the owner's copy runs before a leftover draft (roster 원본, deployed, then the draft)" {
+  panes_stub
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  mkdir -p "$T/hr/agents" "$T/l2"
+  printf -- '---\nname: survey-helper\n---\nSTALE DRAFT\n' >"$T/hr/agents/survey-helper.md"
+  printf -- '---\nname: survey-helper\n---\nDEPLOYED COPY\n' >"$AGENT_SCOUT_AGENTS/survey-helper.md"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" trial survey-helper --task t --json
+  [ "$status" -eq 0 ]
+  grep -q "DEPLOYED COPY" "$T/trial-task" && ! grep -q "STALE DRAFT" "$T/trial-task"
+  printf -- '---\nname: survey-helper\n---\nOWNER SOURCE\n' >"$T/l2/survey-helper.md"
+  printf '## Roles\n- survey-helper | agent | L2 | A | 상태: 수습 | 원본: %s/l2/survey-helper.md\n' "$T" >"$AGENT_SCOUT_ROSTER"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" trial survey-helper --task t --json
+  [ "$status" -eq 0 ]
+  grep -q "OWNER SOURCE" "$T/trial-task"
+  rm "$T/l2/survey-helper.md" "$AGENT_SCOUT_AGENTS/survey-helper.md"; : >"$AGENT_SCOUT_ROSTER"
+  PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=30 run "$AS" trial survey-helper --task t --json
+  [ "$status" -eq 0 ]
+  grep -q "STALE DRAFT" "$T/trial-task"                                  # a draft not yet installed still runs
 }

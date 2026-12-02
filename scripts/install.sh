@@ -362,17 +362,30 @@ fi
 
 # ---------------------------------------------------------------------------
 # 5b) Ownership manifest. An owned target that this run did not deploy has
-#     left L1: remove it if it is still exactly what L1 wrote.
+#     left L1: remove it if it is still exactly what L1 wrote. A copy that
+#     changed since is kept and named. An install that predates the manifest
+#     has only the source snapshot; its agents/ entries map to their
+#     ~/.claude/agents/ copies, so a retired agent leaves every machine.
 # ---------------------------------------------------------------------------
-if [[ -f "${OWNED_FILE}" ]]; then
-  while IFS= read -r line; do
-    old_sum="${line%%  *}"; old_dst="${line#*  }"
-    awk -v p="${old_dst}" '{sub(/^[^ ]+  /,""); if ($0==p) f=1} END{exit !f}' "${OWNED_NEW}" && continue
-    [[ -f "${old_dst}" && ! -L "${old_dst}" && "$(sha "${old_dst}")" == "${old_sum}" ]] || continue
-    run rm -f "${old_dst}"
-    ok "removed ${old_dst} (no longer in L1)"
-  done < "${OWNED_FILE}"
-fi
+owned_before() {
+  if [[ -f "${OWNED_FILE}" ]]; then cat "${OWNED_FILE}"
+  elif [[ -f "${SNAPSHOT_FILE}" ]]; then
+    awk -v d="${HOME}/.claude/agents/" '{h=$1; sub(/^[^ ]+  /,"")}
+      /^agents\/[^\/]+\.md$/ && $0 !~ /\/(README|INDEX)\.md$/ {sub(/^agents\//,""); print h "  " d $0}' "${SNAPSHOT_FILE}"
+  fi
+}
+while IFS= read -r line; do
+  [[ -n "${line}" ]] || continue
+  old_sum="${line%%  *}"; old_dst="${line#*  }"
+  awk -v p="${old_dst}" '{sub(/^[^ ]+  /,""); if ($0==p) f=1} END{exit !f}' "${OWNED_NEW}" && continue
+  [[ -f "${old_dst}" && ! -L "${old_dst}" ]] || continue
+  if [[ "$(sha "${old_dst}")" != "${old_sum}" ]]; then
+    note "${old_dst}: its source left L1, but the copy changed since L1 wrote it — kept; remove it by hand if retired"
+    continue
+  fi
+  run rm -f "${old_dst}"
+  ok "removed ${old_dst} (no longer in L1)"
+done < <(owned_before)
 if (( DRY_RUN == 0 )); then
   mkdir -p "${HOME}/.claude"
   sort -u -k2 "${OWNED_NEW}" > "${OWNED_FILE}"

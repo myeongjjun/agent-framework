@@ -149,6 +149,35 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   ! grep -q "/$n\$" "$HOME/.claude/.framework-owned"
 }
 
+@test "a deleted agent definition leaves ~/.claude/agents; a changed copy is kept and named" {
+  "$INSTALL" >/dev/null
+  printf -- '---\nname: gone\n---\n' > "$FW/agents/gone.md"
+  printf -- '---\nname: edited\n---\n' > "$FW/agents/edited.md"
+  "$INSTALL" >/dev/null
+  echo "local edit" >> "$HOME/.claude/agents/edited.md"
+  rm "$FW/agents/gone.md" "$FW/agents/edited.md"
+  run "$INSTALL" --dry-run
+  [ -f "$HOME/.claude/agents/gone.md" ]
+  run "$INSTALL"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.claude/agents/gone.md" ]
+  [[ "$output" == *"removed $HOME/.claude/agents/gone.md"* ]] || false
+  [ -f "$HOME/.claude/agents/edited.md" ]
+  [[ "$output" == *"agents/edited.md: its source left L1"*"kept"* ]] || false
+}
+
+@test "an install from before the manifest still removes a retired agent" {
+  printf -- '---\nname: gone\n---\n' > "$FW/agents/gone.md"
+  "$INSTALL" >/dev/null
+  rm "$HOME/.claude/.framework-owned"   # an older install wrote only the snapshot
+  echo "persona agent" > "$HOME/.claude/agents/l2-own.md"
+  rm "$FW/agents/gone.md"
+  run "$INSTALL"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.claude/agents/gone.md" ]
+  [ "$(cat "$HOME/.claude/agents/l2-own.md")" = "persona agent" ]
+}
+
 @test "a non-symlink bin target is refused (exit 3) until --force" {
   mkdir -p "$HOME/.local/bin"
   echo "user tool" > "$HOME/.local/bin/sib"
@@ -218,3 +247,4 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   SIB_EXTRA_PATH= run "$HOME/.local/bin/sib" trusted "$HOME/.local/share/cmux/office-art/jobs/office-art-12345"
   [ "$status" -eq 0 ]
 }
+

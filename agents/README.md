@@ -52,9 +52,11 @@ removed afterwards (`git log -- agents/scout-redteam.md`).
 The members, their models and rounds are set in `~/.config/cmux/agent-committee.md`
 (seed: `cmux/seeds/agent-committee.md`).
 
-Agents that `agent-scout` makes from local history are not here: their source is
-`~/.local/share/cmux/hr/agents/` (local, may hold company context) and `agent-scout install`
-copies them to `~/.claude/agents/`.
+Agents that `agent-scout` makes from local history are not here. They start as drafts in
+`~/.local/share/cmux/hr/agents/` (local, may hold company context; pre-install drafts only).
+`agent-scout install` copies a draft to its role card's `home` (the layer repo's `agents/`) and to
+`~/.claude/agents/`; from then on that layer repo owns the agent, and install moves the draft to
+`~/.local/share/cmux/hr/agents/archive/`.
 
 ## Deploy
 

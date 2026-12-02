@@ -24,7 +24,7 @@ committee reviews them. When the user asks for agents for a named area of work, 
 | Members, quorum, judge, review rule, schedule | `~/.config/cmux/agent-committee.md` (seed `cmux/seeds/agent-committee.md`) |
 | Member agents | `agents/scout-*.md` (one approach each) |
 | Run records | `~/.local/share/cmux/hr/quorum-<date>.{json,md}` (local only) |
-| Drafts (source of installed agents) | `~/.local/share/cmux/hr/agents/<role>.md` |
+| Drafts (pre-install only; the layer repo in `home` owns an installed agent) | `~/.local/share/cmux/hr/agents/<role>.md` (`install` moves it to `archive/`) |
 | Roster | `~/.config/cmux/orch-roster.md` |
 
 ## Flow

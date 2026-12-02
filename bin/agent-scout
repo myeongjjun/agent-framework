@@ -41,7 +41,9 @@ Who sits on the committee, the quorum, the judge, the review rule and the schedu
   agent-scout check <role|path>                    is the draft complete (role card filled, no TODO)?
   agent-scout report <role|path>                   the report the user reads before an agent goes in: role,
                                                    metrics, keep/remove rule, evidence (with the committee's verdict)
-  agent-scout install <role> --user-approved       copy the draft to ~/.claude/agents/ and add a roster line. Every
+  agent-scout install <role> --user-approved       copy the draft to its home (the layer repo, which owns it from then)
+                                                   and ~/.claude/agents/, move the draft to <HR>/agents/archive/ and add
+                                                   a roster line. A home copy that differs is never overwritten. Every
                                                    install needs the user's OK after the report (refused, exit 3,
                                                    without it; also when the latest evaluation is not `approve`, or
                                                    a made draft has none, unless the user overrules)
@@ -699,9 +701,15 @@ def close_panes():
 
 
 def trial_source(role):
-    """the definition a trial call runs: a draft (HR/agents or a path), else the installed or L1 agent."""
-    for f in (draft_path(role), os.path.join(AGENTS, f"{role}.md"), os.path.join(AGENT_SRC, f"{role}.md")):
-        if os.path.isfile(f):
+    """the definition a trial call runs: a path as given; else the owner's copy first (the roster's `원본`, the
+    deployed copy, the L1 source) and a draft last, so a leftover draft never stands in for an installed agent."""
+    if role.endswith(".md") or "/" in role:
+        return role if os.path.isfile(role) else None
+    line = next((l for l in roster_lines() if l.startswith(f"- {role} | ")), "")
+    owner = re.search(r"원본: (\S+)", line)
+    for f in (owner and owner.group(1), os.path.join(AGENTS, f"{role}.md"), os.path.join(AGENT_SRC, f"{role}.md"),
+              draft_path(role)):
+        if f and os.path.isfile(f):
             return f
     return None
 
@@ -1490,6 +1498,23 @@ def contract_cells(start, reeval):
             f"재평가 모델: {reeval}")
 
 
+def archive_draft(path, src):
+    """move an installed committee draft to HR/agents/archive/ (user rule 12-02: the layer repo owns an installed
+    agent; the committee folder keeps pre-install drafts only). A draft outside HR/agents stays where it is."""
+    drafts = os.path.join(HR, "agents")
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(drafts) or os.path.realpath(path) == os.path.realpath(src):
+        return None
+    arch = os.path.join(drafts, "archive")
+    os.makedirs(arch, exist_ok=True)
+    base = os.path.basename(path)[:-3]
+    dst, n = os.path.join(arch, f"{base}.md"), 1
+    while os.path.exists(dst):
+        n += 1
+        dst = os.path.join(arch, f"{base}.{mmdd(today())}-{n}.md")
+    shutil.move(path, dst)
+    return dst
+
+
 def cmd_install(args):
     if not args:
         die("usage: agent-scout install <role> [--user-approved]", 2)
@@ -1532,8 +1557,10 @@ def cmd_install(args):
         return 3
     os.makedirs(home, exist_ok=True)
     src = os.path.join(home, f"{name}.md")
-    if os.path.exists(src) and open(src).read() != text and "--force" not in args:
-        print(f"refused: {src} exists and differs (use --force)", file=sys.stderr)
+    if os.path.exists(src) and open(src).read() != text:  # no --force: the owner's copy is never overwritten by a draft
+        print(f"refused: {src} exists and differs. That repo owns {name} (user rule 12-02): edit {src}, commit and "
+              f"deploy it with that repo's flow, and move the draft to {os.path.join(HR, 'agents', 'archive')}/.",
+              file=sys.stderr)
         return 3
     shutil.copyfile(path, src)  # the layer's repo holds the source; that repo's own flow commits it
     dst = src
@@ -1541,6 +1568,7 @@ def cmd_install(args):
         os.makedirs(AGENTS, exist_ok=True)
         dst = os.path.join(AGENTS, f"{name}.md")
         shutil.copyfile(path, dst)
+    archived = archive_draft(path, src)
     day = today()
     roster_add("Roles", f"- {name} | agent | {layer} | {card.get('area')} | 상태: 수습 | 시작 {mmdd(day)} | "
                + contract_cells(day, reeval_model(card, args)) + f" | 지표: agent-scout measure {name} | {AGENT_LINE} | 원본: {src}",
@@ -1554,6 +1582,8 @@ def cmd_install(args):
                + " | user-approved")
     print(f"source  {src} ({layer}; commit it in that repo)")
     print(f"installed {dst}")
+    if archived:
+        print(f"draft   {archived} (archived: {src} owns {name} now)")
     print(f"call it: Agent(subagent_type=\"{name}\") inside a session (a sib pane) — no headless path")
     return 0
 
