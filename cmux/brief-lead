@@ -25,6 +25,9 @@ import json, os, re, shlex, subprocess, sys, tempfile, time
 HOME = os.path.expanduser("~")
 AREAS = os.environ.get("BRIEF_AREAS") or os.path.join(HOME, ".config/cmux/orch-areas.md")
 LOCAL = os.environ.get("BRIEF_LOCAL") or os.path.join(HOME, ".config/cmux/orch-local.md")
+# 호출 기록: `brief decided` 가 읽는다. 영역 담당이 정하지 않고 사용자에게 올라간 질문(advise·escalate)에 그 pane 에서
+# 사용자가 고른 것은 `asked` 로 남는다.
+CALLS = os.environ.get("BRIEF_LEAD_CALLS") or os.path.join(HOME, ".local/share/cmux/lead-calls.jsonl")
 KINDS = ("place", "answer", "close", "commit", "rules")
 
 # 어떤 권한표로도 영역 담당에게 넘어가지 않는 것(설계안 5.2, 데스크 정의의 Never·보안·바깥 일).
@@ -282,6 +285,19 @@ def append_log(path, key, line):
     os.replace(tmp, real)
 
 
+def note_call(res):
+    """호출 한 건을 CALLS 에 한 줄로 남긴다(곁기록: 실패해도 호출 결과는 그대로)."""
+    try:
+        os.makedirs(os.path.dirname(CALLS), exist_ok=True)
+        with open(CALLS, "a") as f:
+            f.write(json.dumps({"at": int(time.time()), "panel": os.environ.get("CMUX_PANEL_ID", ""),
+                                "area": res["area"], "kind": res["kind"], "verdict": res["verdict"],
+                                "question": one_line(res["question"], 300), "ref": res.get("ref", "")},
+                               ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(f"brief lead: 호출 기록을 못 남김({e})", file=sys.stderr)
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help", "help"):
         print(__doc__)
@@ -321,6 +337,8 @@ def main(argv):
            "logged": False}
 
     def out(code):
+        if res["verdict"] != "dry-run":
+            note_call(res)
         if "json" in flags:
             print(json.dumps(res, ensure_ascii=False))
         else:

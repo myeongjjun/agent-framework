@@ -7,7 +7,7 @@ LEAD="$BATS_TEST_DIRNAME/../cmux/brief-lead"
 
 setup() {
   export BRIEF_AREAS="$BATS_TEST_TMPDIR/orch-areas.md" BRIEF_LOCAL="$BATS_TEST_TMPDIR/orch-local.md"
-  export BRIEF_LEAD_NOW="11-24 10:00" CALLED="$BATS_TEST_TMPDIR/called" PROMPT="$BATS_TEST_TMPDIR/prompt"
+  export BRIEF_LEAD_CALLS="$BATS_TEST_TMPDIR/lead-calls.jsonl" BRIEF_LEAD_NOW="11-24 10:00" CALLED="$BATS_TEST_TMPDIR/called" PROMPT="$BATS_TEST_TMPDIR/prompt"
   cat >"$BRIEF_AREAS" <<'EOF'
 # orch area profiles
 
