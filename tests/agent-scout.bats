@@ -1138,7 +1138,7 @@ EOF
   ! grep -q "doc-scope-checker | hire" "$AGENT_SCOUT_ROSTER"
 }
 
-@test "trial: the owner's copy runs before a leftover draft (roster 원본, deployed, then the draft)" {
+@test "trial: the owner's copy runs before a leftover draft (roster source line, deployed, then the draft)" {
   panes_stub
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
   mkdir -p "$T/hr/agents" "$T/l2"

@@ -365,7 +365,7 @@ assert rows["오늘 완료"]["series"]["values"][-3] == 2
 - judged-one | agent | L2 | A | 상태: 수습 | 판정 $past | 교체선: 5.3 표
 - soon-one | agent | L2 | A | 상태: 수습 | 판정 $soon | 교체선: 5.3 표
 ## Standing
-- desk | orch | L1 | 전체 | 상태: 계약 | 판정 $past부터 7일마다(월) | 교체선: 7일 일 남은 채 닫음(데스크) ≤ 1 유지 · 2~4 수정 · ≥ 5 또는 수정 뒤 재발 교체 후보 | 판정자: user
+- desk | orch | L1 | 전체 | 상태: 계약 | 판정 ${past}부터 7일마다(월) | 교체선: 7일 일 남은 채 닫음(데스크) ≤ 1 유지 · 2~4 수정 · ≥ 5 또는 수정 뒤 재발 교체 후보 | 판정자: user
 ## Log
 - $today | judged-one | verdict | 창 · keep | by:user
 - $today | late-one | use | ref:x | ok
