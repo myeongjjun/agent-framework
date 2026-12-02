@@ -136,6 +136,13 @@ for agent in "${FRAMEWORK_ROOT}/agents"/*.md; do
   case "$(basename "$agent")" in README.md|INDEX.md) continue ;; esac
   check_copy "${HOME}/.claude/agents/$(basename "$agent")" "${agent}"
 done
+# An installed agent is owned by its layer repo; a committee draft left next
+# to it can go stale (user rule 12-02). Warn only: never move it, never fail.
+HR_AGENTS="${AGENT_SCOUT_HR:-${HOME}/.local/share/cmux/hr}/agents"
+for draft in "${HR_AGENTS}"/*.md; do
+  [[ -f "${draft}" && -f "${HOME}/.claude/agents/$(basename "${draft}")" ]] || continue
+  say "[verify] leftover draft: ${draft} — the agent is installed; move the draft to ${HR_AGENTS}/archive/"
+done
 if [[ -d "${FRAMEWORK_ROOT}/cmux" ]]; then
   check_symlink "${HOME}/.local/bin/brief" "${FRAMEWORK_ROOT}/cmux/brief"
   check_symlink "${HOME}/.config/cmux/morning-brief.sh" "${FRAMEWORK_ROOT}/cmux/morning-brief.sh"

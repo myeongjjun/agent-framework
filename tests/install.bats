@@ -248,3 +248,15 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   [ "$status" -eq 0 ]
 }
 
+@test "verify warns about a committee draft left next to an installed agent, without failing" {
+  "$INSTALL" >/dev/null
+  hr="$HOME/.local/share/cmux/hr/agents"
+  mkdir -p "$hr/archive"
+  echo draft > "$hr/orch.md"            # installed: warned
+  echo draft > "$hr/not-installed.md"   # still a pre-install draft: silent
+  run "$VERIFY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"leftover draft: $hr/orch.md"*"$hr/archive/"* ]] || false
+  [[ "$output" != *"not-installed"* ]] || false
+  [ -f "$hr/orch.md" ]
+}
