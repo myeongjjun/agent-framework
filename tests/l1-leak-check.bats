@@ -159,6 +159,18 @@ EOF
   [[ "$output" == *"docs.md:2: [wdb-ops] ask in wdb-ops"* ]]
 }
 
+@test "a worktree of L1 under another folder name does not take the main checkout for a lower layer" {
+  git worktree add -q "$T/wt-other" -b wt-other
+  cd "$T/wt-other"
+  run "$LC" --words
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"l2-repo:l1"* ]] || false
+  [[ "$output" == *$'persona-ws\tl2-repo:persona-ws'* ]] || false
+  echo 'the l1 repo' >notes.md && git add notes.md && git commit -qm 'name l1'
+  run "$LC" --tree
+  [ "$status" -eq 0 ]
+}
+
 @test "L1_LEAK_L2 replaces the repos read from the profile" {
   export L1_LEAK_L2=""
   run "$LC" --words

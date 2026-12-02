@@ -94,14 +94,21 @@ def upstream():
     return "origin/main" if r else ""
 
 
+def common_dir(repo):
+    """the repository's shared .git directory: the same for a main checkout and each of its worktrees."""
+    d = git("-C", repo, "rev-parse", "--git-common-dir", check=False).strip()
+    return os.path.realpath(os.path.join(repo, d)) if d else None
+
+
 def l2_repos(text):
     env = os.environ.get("L1_LEAK_L2")
     if env is not None:
         return [d for d in env.split(":") if d]
-    seen = []
+    seen, mine = [], common_dir(ROOT)
     for p in re.findall(r"`(~/[^`\s]+)`", text):
         d = os.path.realpath(os.path.expanduser(p))
-        if d != os.path.realpath(ROOT) and os.path.isdir(os.path.join(d, ".git")) and d not in seen:
+        if d != os.path.realpath(ROOT) and os.path.isdir(os.path.join(d, ".git")) and d not in seen \
+                and common_dir(d) != mine:  # a worktree's main checkout is L1 itself, not a lower layer
             seen.append(d)
     return seen
 
