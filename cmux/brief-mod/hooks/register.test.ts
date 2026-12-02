@@ -1,5 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
+import { bars, change, parseDecision } from './register'
+
 function harness(on: any, calls: string[][], answer = { exitCode: 0, stdout: '이동: 세션\n', stderr: '' }) {
   const registered: string[] = []
   on('command.register', (_: unknown, e: any) => {
@@ -69,39 +71,131 @@ test('/done 2 keep maps to --keep and a session name passes through', async ($, 
   expect(bare.text).toContain('/done')
 })
 
-test('the band shows the desk document: now line, decisions, counts', async ($, on) => {
-  const doc = [
-    'Desk/261112.md',
-    '# Desk 11-12  ·  갱신 14:20',
-    '**지금**: 2번 세션이 결정을 기다린다. 미루면 다음 일이 밀린다.',
-    '## 결정 필요',
-    '- **정할 것 하나** — `세션 A` · 권고: 고정',
-    '- **정할 것 둘** — `세션 B`(2번) · 권고: 시험',
-    '## 진행 중',
-    '- `세션 B` — 작업 중',
-    '## 예약',
-    '없음',
-    '## 오늘 끝난 것',
-    '## 타임라인 (최신이 위)',
-    '- 14:20 무시되어야 하는 줄',
-    '\u001e',
-    JSON.stringify({ items: [{ title: 'A', do: 'x', done: true }, { title: 'B', do: 'y', done: false }] }),
-  ].join('\n')
+const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12 }
+const band = ($: any, bodyColumns: number) =>
+  $.ui.mount({ plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal', props: { ...BAND, bodyColumns } } as any)
+const pane = ($: any) =>
+  $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
+
+// 7일 기록: 어제 8 → 오늘 9 (하루 넘게 멈춤은 늘면 나빠짐), 결정 대기는 29 → 16, 첫날은 기록 없음.
+const series = (key: string, label: string, values: (number | null)[]) => ({
+  key, label, worse: 'up', values,
+  days: ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
+})
+const BOARD = [
+  { k: '세션', text: '19개 · 일하는 중 0 · 하루 넘게 멈춤 9 · 7일 ▃████▁▁', warn: false, series: series('stale', '하루 넘게 멈춤', [null, 16, 16, 16, 16, 8, 9]) },
+  { k: '오늘 완료', text: '21건 (검토 거침 3 · 검토 없이 18) · 검토 중 0 · TODO 20/20', warn: true, series: series('unverified', '검토 없이 완료', [2, 0, 0, 0, 0, 36, 18]) },
+  { k: '결정 대기', text: '16건', warn: false, series: series('decisions', '결정 대기', [24, 24, 24, 24, 24, 29, 16]) },
+  { k: '닫기 검사', text: '데스크가 닫음 4 · 일이 남은 채 닫음 2', warn: true, series: series('wrong_close', '일 남은 채 닫음', [1, 0, 0, 0, 0, 2, 2]) },
+  { k: '개선: 차단 훅', text: 'w48 · 확인함', warn: false },
+]
+const EVALS = {
+  members: 14,
+  overdue: [{ name: 'desk', due: '12-01', status: '계약' }, { name: 'helper-agent', due: '12-01', status: '수습' }],
+  soon: [{ name: 'judge', due: '12-07', status: '계약' }],
+  gauges: [{ name: 'desk', label: '일 남은 채 닫음', metric: 'wrong_close', days: 7, keep: 1, revise: [2, 4], replace: 5 }],
+}
+
+const DOC = (board: unknown = BOARD, answered: unknown = [], evals: unknown = EVALS) => [
+  'Desk/261202.md',
+  '# Desk 12-02  ·  갱신 12:52',
+  '**지금**: 1번이 배포할지 묻습니다.',
+  '## 결정 필요',
+  '- **5차 판을 배포할지** — `협업`(1번) · 12:10 선택 창 · 선택: ① 뒤집고 배포(점검 재개) ② 배포 보류 ③ 6차 개정 · 권고(세션): ① · 미루면: 점검이 꺼진 채 남습니다',
+  '- **답글 두 줄을 정정할지** — 맡은 세션 없음 · 선택: 기존 답글 수정 / 정정 답글 / 그대로 둠',
+  '- **남은 선택 6가지에 답하기** — `문서`(5번) · 09:45 보고: 남은 선택: ① 자동 실행 ② 옛 사본 정리 · 미루면: 변화 없음',
+  '## 진행 중',
+  '- `desk-view-merge-build`(21번, agent-framework) — 구현 중 · 다음 확인: 턴이 끝나면',
+  '- `Generic desk slots`(collab 일꾼) — 읽고 넘어가실 때까지 · 다음 확인: 사용자가 됐다고 하면 닫기',
+  '## 예약',
+  '- 12-08 → 위원회',
+  '## 오늘 끝난 것',
+  '- `Cmux desk 시인성 재설계` — 시안 4판 · 산출물: 링크 [확인 12:50]',
+  '## 선반',
+  '없음',
+  '## 타임라인 (최신이 위)',
+  '- 12:52 19번이 ready 로 보고: 사용자가 합침안을 고름 → 선반 카드 확인 뒤 닫음 [사실: 보고, 카드 파일]',
+  '- 12:13 순찰 8건: 1번이 선택 창을 띄움 → 결정 필요 [사실: brief patrol]',
+  '\u001e',
+  JSON.stringify({ items: [{ title: 'A', do: 'x', done: true }, { title: 'B', do: 'y', done: false }] }),
+  '\u001e', JSON.stringify(board), '\u001e', JSON.stringify(answered), '\u001e', JSON.stringify(evals),
+].join('\n')
+
+test('parseDecision reads the head, TODO number, options after 선택: and the 미루면 clause from today\'s prose', () => {
+  const d = parseDecision('**5차 판을 배포할지** — `협업`(1번) · 선택: ① 뒤집고 배포(점검 재개) ② 배포 보류 · 미루면: 꺼진 채'.replace(/\*\*/g, ''))
+  expect(d).toEqual({ head: '5차 판을 배포할지', n: 1, options: ['뒤집고 배포(점검 재개)', '배포 보류'], late: '꺼진 채' })
+  expect(parseDecision('정정할지 — 맡은 세션 없음 · 선택: 수정 / 정정 / 둠').options).toEqual(['수정', '정정', '둠'])
+  // `남은 선택:` 은 따로 답할 질문 목록이지 고르는 선택지가 아니다. 키로 답하게 하지 않는다.
+  expect(parseDecision('답하기 — `문서`(5번) · 보고: 남은 선택: ① 가 ② 나').options).toEqual([])
+  // 꼬리가 하나도 없는 옛 줄도 깨지지 않는다.
+  expect(parseDecision('그냥 결정')).toEqual({ head: '그냥 결정', n: 0, options: [], late: '' })
+})
+
+test('bars start at zero, mark a missing day and a zero day, and today\'s change is against yesterday', () => {
+  const b = bars([null, 0, 16, 32])
+  expect(b.max).toBe(32)
+  expect(b.bottom).toEqual(['··', '__', '██', '██'])
+  expect(b.top).toEqual(['  ', '  ', '  ', '██'])
+  // 지난 기록의 최소값이 아니라 0 이 바닥이다: 24 와 16 은 거의 같은 높이로 보인다.
+  expect(bars([24, 16]).bottom).toEqual(['██', '██'])
+  expect(change(series('stale', 's', [1, 2, 3, 4, 5, 8, 9]) as any)).toEqual({ today: 9, prev: 8, mark: '▲1', worse: true })
+  expect(change(series('stale', 's', [1, 2, 3, 4, 5, null, 9]) as any).mark).toBe('')
+})
+
+test('the band: now, the worst metric, and the next decision with a/b keys; chips only while the Desk pane is not placed', async ($, on) => {
   const calls: string[][] = []
-  harness(on, calls, { exitCode: 0, stdout: doc, stderr: '' })
+  harness(on, calls, { exitCode: 0, stdout: DOC(), stderr: '' })
+  on('prompt.fill', (_: unknown, e: any) => { calls.push(['fill', e.text]); return { isFilled: true } })
+  on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await band($, 100)
 
-  const ui = await $.ui.mount({
-    plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
-  } as any)
+  const now = await ui.find({ type: 'Text', text: /1번이 배포할지/ })
+  expect(now?.text).toContain('지금')
+  // The desk writes up to two sentences there: the line wraps, it is never cut.
+  expect(now?.props.wrap).toBe('wrap')
+  // The pane is not placed in this harness, so the four counts stand in for it.
+  expect((await ui.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 3 ')
+  expect((await ui.find({ type: 'Text', text: /^ 끝남/ }))?.text).toBe(' 끝남 21 ')
+  expect((await ui.find({ type: 'Text', text: /^▲/ }))?.text).toBe('▲ 하루 넘게 멈춤 9 어제 8')
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 5차 판을 배포할지')
 
-  expect((await ui.find({ type: 'Text', text: /2번 세션이 결정을/ }))?.text).toContain('지금')
-  // 결정에는 자기 번호가 없다: 세션이 딸린 결정은 그 세션의 TODO 번호로, 아니면 번호 없이 보인다.
-  expect((await ui.find({ type: 'Text', text: /정할 것 하나/ }))?.text).toBe('▸ 정할 것 하나')
-  expect((await ui.find({ type: 'Text', text: /정할 것 둘/ }))?.text).toBe('▸ 2번 정할 것 둘')
-  expect((await ui.find({ type: 'Text', text: /TODO/ }))?.text).toBe('결정 2 · 진행 1 · 예약 0 · 끝남 0 · TODO 1/2 · 갱신 14:20')
-  expect(await ui.find({ type: 'Text', text: /무시되어야/ })).toBeFalsy()
+  await ui.press({ key: 'band-opt-1' } as any)
+  expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', '1번 5차 판을 배포할지 → b. 배포 보류'])
+  await ui.press({ key: 'band-go' } as any)
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '1']])
+
+  // [n] next: a decision with no session has a/b/c keys and no key to its pane.
+  await ui.press({ key: 'band-next' } as any)
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 2/3 답글 두 줄을 정정할지')
+  expect(await ui.find({ key: 'band-go' } as any)).toBeFalsy()
+  await ui.unmount()
+})
+
+test('the band drops the four counts while the Desk pane is placed beside it', async ($, on) => {
+  harness(on, [], { exitCode: 0, stdout: DOC(), stderr: '' })
+  on('ui.panes', () => ({ value: [{ id: 'desk', title: 'Desk', isShown: true, isFocused: false, isPlaced: true }] }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await band($, 100)
+
+  expect(await ui.find({ type: 'Text', text: /^ 내 차례/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 5차 판을 배포할지')
+  await ui.unmount()
+})
+
+test('the band degrades: no board, no timeline, only old prose lines', async ($, on) => {
+  const doc = ['Desk/261112.md', '# Desk 11-12  ·  갱신 14:20', '**지금**: x.', '## 결정 필요', '- **정할 것 하나** — `세션 A` · 권고: 고정',
+    '\u001e', JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }] })].join('\n')
+  harness(on, [], { exitCode: 0, stdout: doc, stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await band($, 80)
+
+  expect((await ui.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 1 ')
+  // No record: the count is '-', not a made-up 0.
+  expect((await ui.find({ type: 'Text', text: /^ 나빠짐/ }))?.text).toBe(' 나빠짐 - ')
+  expect(await ui.find({ type: 'Text', text: /^▲/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/1 정할 것 하나')
+  expect(await ui.find({ key: 'band-opt-0' } as any)).toBeFalsy()
   await ui.unmount()
 })
 
@@ -123,47 +217,65 @@ test('desk document edits fold to one line; other edits and ctrl+o stay as they 
   }
 })
 
-test('pressing a TODO row in the Desk pane runs `brief go <n>`', async ($, on) => {
-  const doc = ['Desk/261112.md', '# Desk 11-12  ·  갱신 14:20', '**지금**: x.', '## 결정 필요',
-    '- **시험 먼저 할지** — `리뷰`(2번) · 권고: 시험', '\u001e',
-    JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }, { title: 'B', do: 'y', done: false }] })].join('\n')
+test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars with the replacement line and overdue verdicts', async ($, on) => {
   const calls: string[][] = []
-  harness(on, calls, { exitCode: 0, stdout: doc, stderr: '' })
+  harness(on, calls, { exitCode: 0, stdout: DOC(), stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  const ui = await $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
+  const ui = await pane($)
+
+  expect((await ui.find({ type: 'Text', text: /^최근$/ }))).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /순찰 8건/ }))?.text).toBe('12:13  순찰 8건: 1번이 선택 창을 띄움')
+  // One queue in the desk's order; the tag says what to do: 답 (in its pane), 고름 (desk places), 직접.
+  expect((await ui.find({ type: 'Text', text: /5차 판을/ }))?.text).toBe('▶  1 답   1번 5차 판을 배포할지  a b c')
+  expect((await ui.find({ type: 'Text', text: /답글 두 줄/ }))?.text).toBe('   2 고름 답글 두 줄을 정정할지  a b c')
+  expect((await ui.find({ type: 'Text', text: /남은 선택 6가지/ }))?.text).toBe('   3 답   5번 남은 선택 6가지에 답하기')
+  expect((await ui.find({ type: 'Text', text: /데스크 문서 1/ }))?.text).toBe(' 끝남 1   데스크 문서 1 · 닫은 세션 21')
+  // Bars: name, today, change, top cells; the bottom row starts with the max.
+  // Only metrics that got worse or carry a replacement line get bars; the rest share one line.
+  expect(await ui.find({ type: 'Text', text: /^결정 대기 +16/ })).toBeFalsy()
+  expect((await ui.find({ type: 'Text', text: /^그 밖/ }))?.text).toBe('그 밖: 검토 없이 완료 18 ▼18 · 결정 대기 16 ▼13')
+  expect((await ui.find({ type: 'Text', text: /최대 16/ }))?.text).toMatch(/최대 16 +·· ██ ██ ██ ██ ██ ██  기준 없음$/)
+  expect((await ui.find({ type: 'Text', text: /^하루 넘게 멈춤/ }))?.text).toMatch(/^하루 넘게 멈춤 +9 ▲1 +██ ██ ██ ██ {4}▁▁ $/)
+  expect((await ui.find({ type: 'Text', text: /목 금 토/ }))?.text).toMatch(/목 금 토 일 월 화 수 $/)
+  // A metric with a replacement line shows the window sum, its zone, and that no verdict is written yet.
+  expect((await ui.find({ type: 'Text', text: /교체선 ·/ }))?.text).toBe('  desk 교체선 · 7일 합 5')
+  expect((await ui.find({ type: 'Text', text: /◆/ }))?.text).toMatch(/◆.*  교체 후보  판정 전$/)
+  expect((await ui.find({ type: 'Text', text: /유지 ≤1/ }))?.text).toBe('  유지 ≤1  수정 2~4  교체 ≥5')
+  expect((await ui.find({ type: 'Text', text: /차단 훅/ }))?.text).toBe('· 개선: 차단 훅  w48 · 확인함')
+  expect((await ui.find({ type: 'Text', text: /^평가/ }))?.text).toBe('평가  명부 14 · 판정 밀림 2 · 7일 안 판정 1')
+  expect((await ui.find({ type: 'Text', text: /판정 줄 없음/ }))?.text).toBe('  판정일 지남, 판정 줄 없음: 12-01 desk, helper-agent')
 
   await ui.press({ key: 'todo-go-2' } as any)
-  await ui.press({ key: 'dec-go-0' } as any)
-
-  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '2'], ['go', '2']])
-  expect((await ui.find({ type: 'Text', text: /시험 먼저/ }))?.text).toBe('· 2번 시험 먼저 할지 — 리뷰(2번) · 권고: 시험')
+  await ui.press({ key: 'run-go-0' } as any)
+  // A queue row with a session has its own `→ N번` button to that pane; one without has none.
+  await ui.press({ key: 'dec-go-2' } as any)
+  expect(await ui.find({ key: 'dec-go-1' } as any)).toBeFalsy()
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '2'], ['go', '21'], ['go', '5']])
+  // A queue row puts that decision on the band.
+  await ui.press({ key: 'dec-pick-2' } as any)
   await ui.unmount()
+  const b = await band($, 100)
+  expect((await b.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 3/3 5번 남은 선택 6가지에 답하기')
+  await b.unmount()
 })
 
 test('a decision the user already answered in its pane is drawn as answered, not as open', async ($, on) => {
-  const doc = ['Desk/261123.md', '# Desk 11-23  ·  갱신 14:20', '**지금**: x.', '## 결정 필요',
-    '- **푸시할지** — `리뷰`(2번) · 권고: 푸시', '- **지울지** — `정리`(1번) · 권고: 둠', '- **세션 없는 결정** — 권고: 보류', '\u001e',
-    JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }, { title: 'B', do: 'y', done: false }] }), '\u001e', '[]', '\u001e',
-    // i=0 is answered; i=1 claims TODO 2 but the line says 1번 (the document changed in between), so it is ignored.
-    JSON.stringify([{ i: 0, n: 2, answered: true, input_at: '11-23 14:31' }, { i: 1, n: 2, answered: true, input_at: '11-23 14:32' }, { i: 2, n: 0 }]),
-  ].join('\n')
-  const calls: string[][] = []
-  harness(on, calls, { exitCode: 0, stdout: doc, stderr: '' })
+  // i=0 is answered; i=2 claims TODO 2 but the line says 5번 (the document changed in between), so it is ignored.
+  const doc = DOC([], [{ i: 0, n: 1, answered: true, input_at: '12-02 14:31' }, { i: 2, n: 2, answered: true, input_at: '12-02 14:32' }])
+  harness(on, [], { exitCode: 0, stdout: doc, stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const pane = await $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
-  expect((await pane.find({ type: 'Text', text: /푸시할지/ }))?.text).toBe('✓ 2번 푸시할지 — 리뷰(2번) · 권고: 푸시 · 답함, 확인 대기 (14:31 입력)')
-  expect((await pane.find({ type: 'Text', text: /지울지/ }))?.text).toBe('· 1번 지울지 — 정리(1번) · 권고: 둠')
-  expect((await pane.find({ type: 'Text', text: /^결정 필요/ }))?.text).toBe('결정 필요 2')
-  await pane.unmount()
+  const p = await pane($)
+  expect((await p.find({ type: 'Text', text: /5차 판/ }))?.text).toBe('  ✓ 1번 5차 판을 배포할지 · 답함, 확인 대기 (14:31 입력)')
+  expect((await p.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 2   답함 1 · 줄을 누르면 띠에 올림')
+  // 지표 기록이 없으면 나빠짐은 '기록 없음'이다(지어내지 않는다).
+  expect((await p.find({ type: 'Text', text: /^  기록 없음$/ }))).toBeTruthy()
+  await p.unmount()
 
-  const band = await $.ui.mount({
-    plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
-  } as any)
-  expect(await band.find({ type: 'Text', text: /푸시할지/ })).toBeFalsy()
-  expect((await band.find({ type: 'Text', text: /TODO/ }))?.text).toBe('결정 2 · 답함 1 · 진행 0 · 예약 0 · 끝남 0 · TODO 2/2 · 갱신 14:20')
-  await band.unmount()
+  const b = await band($, 140)
+  expect(await b.find({ type: 'Text', text: /5차 판/ })).toBeFalsy()
+  expect((await b.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 2 ')
+  await b.unmount()
 })
 
 test('the shelf line is drawn in the Desk pane and is not counted as a decision', async ($, on) => {
@@ -180,19 +292,16 @@ test('the shelf line is drawn in the Desk pane and is not counted as a decision'
     '\u001e',
     JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }] }),
   ].join('\n')
-  const calls: string[][] = []
-  harness(on, calls, { exitCode: 0, stdout: doc, stderr: '' })
+  harness(on, [], { exitCode: 0, stdout: doc, stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
-  const band = await $.ui.mount({
-    plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10 },
-  } as any)
-  expect((await band.find({ type: 'Text', text: /TODO/ }))?.text).toMatch(/^결정 0 · /)
-  await band.unmount()
+  const b = await band($, 140)
+  expect((await b.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 0 ')
+  expect(await b.find({ type: 'Text', text: /^▶/ })).toBeFalsy()
+  await b.unmount()
 
-  const pane = await $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
-  expect((await pane.find({ type: 'Text', text: /^선반 1$/ }))?.text).toBe('선반 1')
-  expect((await pane.find({ type: 'Text', text: /아이디어 선반/ }))?.text).toContain('brief shelf open 2')
-  await pane.unmount()
+  const p = await pane($)
+  expect((await p.find({ type: 'Text', text: /^선반 1$/ }))?.text).toBe('선반 1')
+  expect((await p.find({ type: 'Text', text: /아이디어 선반/ }))?.text).toContain('brief shelf open 2')
+  await p.unmount()
 })
