@@ -9,8 +9,8 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
   Check with `echo "${CMUX_PANEL_ID:-none}"` before you report; if it is
   `none`, ignore this rule.
 - The desk itself (the `orch` agent) follows its own definition, not this rule.
-- A `/collab` worker (git branch `sib/<slug>` in its own worktree) reports to
-  the session that spawned it, not to the desk.
+- A `/collab` worker (git branch `sib/<slug>` in its own worktree) sends
+  `brief report` too; brief sends it to the session that spawned it, not to the desk.
 
 ## What to do
 
@@ -30,6 +30,10 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
   in this pane instead.
 - A session MUST NOT close its own pane: the desk checks the report against
   reality and closes it.
+- When you talk to the user, you MUST use the reply language in
+  `~/.config/cmux/orch-local.md` (`## Language`), whatever language the task text uses.
+- When the user answers a judgment question in text, the session MUST record
+  the decision with `brief decided`.
 - Findings outside the task are not fixed and not listed as remaining: register
   each with `brief note "<one line: what and where>"`.
 
