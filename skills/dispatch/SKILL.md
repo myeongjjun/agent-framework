@@ -73,6 +73,11 @@ Do not use this skill for:
 - **Never split an unrelated workspace.** If the task's working directory
   differs from a candidate workspace's cwd, do not place the sibling
   there. Resolve the target workspace explicitly (Step 3) before spawning.
+- **Never place a sibling in the desk's workspace.** The desk's workspace
+  is the one a `claude --agent orch` process runs in. When the caller is
+  the desk, the "split the caller" row of Step 3c does not apply. sib
+  enforces this rule: a default spawn moves to the workdir's workspace or
+  a new one, and `--workspace <desk's>` is refused.
 - Do not pass `--worktree` to sib — that's reserved for /collab. A
   dispatched sibling shares the target directory's working tree.
 - Never pass `--no-report`. sib appends the completion contract by
@@ -193,7 +198,7 @@ and titles/statusline text are not cwd sources.
 | Situation | Placement | sib invocation |
 |---|---|---|
 | A workspace already has cwd == workdir | reuse it | `sib spawn <slug> --workspace <ws>` |
-| The caller's own workspace has cwd == workdir | split the caller | `sib spawn <slug>` (default) |
+| The caller's own workspace has cwd == workdir (and is not the desk's) | split the caller | `sib spawn <slug>` (default) |
 | No workspace matches workdir | dedicated new workspace | `sib spawn <slug> --workdir <workdir> --new-workspace` |
 
 **Confirmation policy — do not ask when the target is explicit.** When

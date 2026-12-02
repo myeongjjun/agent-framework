@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# ps stub for sib bats tests: the process table sib reads to find the desk
+# (a `claude --agent orch` process) and the desk's workspace.
+#   ps -axo pid=,ppid=,command=  → $PS_STUB_PROCS (one "pid ppid command" per line)
+#                                  PS_STUB_CALLER_DESK=1: the real table, every
+#                                  `bin/sib` process re-parented under a fake desk
+#                                  process (sib runs inside the desk pane)
+#   ps eww -o command= -p <pid>  → the env line for <pid> from $PS_STUB_ENV
+#                                  ("<pid> <command and env>" per line)
+# Anything else goes to the real ps.
+set -euo pipefail
+if [[ "$*" == "-axo pid=,ppid=,command=" ]]; then
+  if [[ "${PS_STUB_CALLER_DESK:-0}" == 1 ]]; then
+    /bin/ps -axo pid=,ppid=,command= | awk '$0 ~ /bin\/sib( |$)/ { $2 = 999999 } { print }'
+    echo "999999 1 /usr/local/bin/claude --agent orch"
+  fi
+  [[ -n "${PS_STUB_PROCS:-}" ]] && printf '%s\n' "${PS_STUB_PROCS}"
+  exit 0
+fi
+if [[ "${1:-}" == eww ]]; then
+  pid="${!#}"
+  [[ -n "${PS_STUB_ENV:-}" ]] && awk -v p="${pid}" '$1 == p { $1 = ""; sub(/^ /, ""); print }' <<<"${PS_STUB_ENV}"
+  exit 0
+fi
+exec /bin/ps "$@"

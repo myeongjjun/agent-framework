@@ -60,6 +60,9 @@ case "$sub" in
   workspace)
     # `workspace list` — nothing open in the stub (kill's post-close check);
     # `workspace create` prints "OK workspace:N" like new-workspace.
+    # CMUX_STUB_WORKSPACES_JSON: the `workspace list --json` answer (ids, refs, cwds).
+    [[ "${1:-}" == list && " $* " == *" --json "* && -n "${CMUX_STUB_WORKSPACES_JSON:-}" ]] \
+      && { printf '%s\n' "${CMUX_STUB_WORKSPACES_JSON}"; exit 0; }
     [[ "${1:-}" == list ]] && exit 0
     echo "OK ${CMUX_STUB_WS:-workspace:42}"
     ;;

@@ -16,6 +16,9 @@ setup() {
   cp "$BATS_TEST_DIRNAME/helpers/cmux-stub" "$STUBDIR/cmux"
   chmod +x "$STUBDIR/cmux"
   cp "$BATS_TEST_DIRNAME/helpers/sleep-stub" "$STUBDIR/sleep"
+  # The process table sib reads to find the desk: empty unless a test sets it,
+  # so no test sees a real desk running on the machine.
+  cp "$BATS_TEST_DIRNAME/helpers/ps-stub" "$STUBDIR/ps"
   export SIB_EXTRA_PATH="$STUBDIR"
 
   export CMUX_STUB_LOG="$BATS_TEST_TMPDIR/cmux.log"
@@ -68,6 +71,102 @@ setup() {
   run "$SIB" spawn wd-wt --workdir "$WORKDIR" --worktree
   [ "$status" -ne 0 ]
   [[ "$output" == *"do not combine with --workdir"* ]]
+}
+
+# --- the desk's workspace is never split -------------------------------------
+# The desk is a `claude --agent orch` process; its workspace is the
+# CMUX_WORKSPACE_ID it started with (an id), while callers often hold a ref.
+
+desk_running() {  # $1: the desk workspace's cwd
+  export PS_STUB_PROCS="4242 1 /Users/u/.local/bin/claude --session-id s1 --agent orch --plugin-dir /p"
+  export PS_STUB_ENV="4242 claude --agent orch TERM=xterm CMUX_WORKSPACE_ID=DESK-UUID-1 CMUX_PANEL_ID=P1"
+  export CMUX_STUB_WORKSPACES_JSON="{\"workspaces\":[
+    {\"id\":\"DESK-UUID-1\",\"ref\":\"workspace:1\",\"current_directory\":\"$1\",\"title\":\"desk\"},
+    {\"id\":\"WORK-UUID-2\",\"ref\":\"workspace:5\",\"current_directory\":\"$BATS_TEST_TMPDIR/elsewhere\",\"title\":\"w\"}]}"
+}
+no_split_of_desk() {
+  ! grep -E "cmux (new-pane|new-split) .*--workspace (workspace:1|DESK-UUID-1)( |$)" "$CMUX_STUB_LOG" || false
+}
+
+@test "desk: a default spawn from the desk goes to the workspace rooted at the workdir" {
+  mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
+  desk_running /desk/cwd
+  run "$SIB" spawn from-desk --workdir "$BATS_TEST_TMPDIR/elsewhere"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the caller's workspace is the desk's"*"workspace:5"* ]] || false
+  grep -q "cmux new-split right --workspace workspace:5" "$CMUX_STUB_LOG"
+  no_split_of_desk
+  grep -qx "workspace=workspace:5" "$STATE/from-desk.env"
+  grep -qx "workspace_managed=0" "$STATE/from-desk.env"
+}
+
+@test "desk: a default spawn from the desk opens a new workspace when none is rooted at the workdir" {
+  desk_running /desk/cwd
+  run "$SIB" spawn from-desk-new --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"opening a new workspace"* ]] || false
+  grep -q "cmux new-workspace .*--cwd $WORKDIR" "$CMUX_STUB_LOG"
+  no_split_of_desk
+  grep -qx "workspace_managed=1" "$STATE/from-desk-new.env"
+}
+
+@test "desk: the desk's own workspace never counts as rooted at the workdir" {
+  desk_running "$WORKDIR"
+  run "$SIB" spawn desk-cwd --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace " "$CMUX_STUB_LOG"
+  no_split_of_desk
+}
+
+@test "desk: an explicit --workspace naming the desk's workspace (ref) is refused, nothing created" {
+  desk_running /desk/cwd
+  export CMUX_WORKSPACE_ID="workspace:5"
+  run "$SIB" spawn into-desk --workdir "$WORKDIR" --workspace workspace:1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing to split the desk's workspace"* ]] || false
+  ! grep -qE "cmux (new-pane|new-split|new-workspace|send)" "$CMUX_STUB_LOG" || false
+  [ ! -f "$STATE/into-desk.env" ]
+}
+
+@test "desk: an explicit --workspace naming the desk's workspace (id, any case) is refused" {
+  desk_running /desk/cwd
+  export CMUX_WORKSPACE_ID="workspace:5"
+  run "$SIB" spawn into-desk-id --workspace desk-uuid-1
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing to split the desk's workspace"* ]] || false
+  no_split_of_desk
+}
+
+@test "desk: sib run inside the desk (an ancestor is the desk) never splits the caller's workspace" {
+  export PS_STUB_CALLER_DESK=1   # the desk's own env cannot be read
+  run "$SIB" spawn desk-caller --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace " "$CMUX_STUB_LOG"
+  no_split_of_desk
+}
+
+@test "desk: --new-workspace from the desk is unchanged" {
+  desk_running /desk/cwd
+  run "$SIB" spawn desk-nw --workdir "$WORKDIR" --new-workspace
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace " "$CMUX_STUB_LOG"
+  no_split_of_desk
+}
+
+@test "desk: another workspace is split as before while a desk runs elsewhere" {
+  desk_running /desk/cwd
+  export CMUX_WORKSPACE_ID="workspace:5"
+  run "$SIB" spawn beside-work
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-pane .* --workspace workspace:5" "$CMUX_STUB_LOG"
+}
+
+@test "desk: found by its process, not its title — a sib command line with --agent orch is no desk" {
+  export PS_STUB_PROCS="4243 1 bash /x/bin/sib spawn d --agent orch --new-workspace"
+  export PS_STUB_ENV="4243 bash CMUX_WORKSPACE_ID=workspace:1"
+  run "$SIB" spawn not-a-desk
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-pane .* --workspace workspace:1" "$CMUX_STUB_LOG"
 }
 
 # --- default placement (legacy) ---------------------------------------------

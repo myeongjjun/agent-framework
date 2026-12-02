@@ -19,6 +19,9 @@
 # sibling gets a new workspace. These let a
 # caller put work where it belongs instead of dumping every sibling into the
 # base session's pane (see /dispatch workspace targeting).
+# The desk's workspace (the one a `claude --agent orch` process runs in) is
+# never split: a default spawn from it goes to the workspace rooted at the
+# workdir, else to a new workspace; `--workspace <desk's>` is refused.
 #
 # Subcommands:
 #   sib spawn <slug> [--codex] [--model <m>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
@@ -123,6 +126,59 @@ surface_alive() { cmux read-screen --surface "$1" --workspace "$2" --lines 1 >/d
 workspace_cwd() {
   local o; o="$(cmux sidebar-state --workspace "$1" 2>/dev/null)" || return 0
   { sed -n 's/^cwd=//p' | head -1; } <<<"${o}" || true
+}
+
+# The desk keeps its workspace to itself (12-02: a spawn from the desk split
+# the desk's workspace, and the user moved the pane out by hand). The desk is
+# the session that runs the desk agent definition (`claude --agent orch`,
+# SIB_DESK_AGENT), found by its process — not by the "☀" workspace title,
+# which any workspace can carry. Prints the desk workspaces, lower-cased, one
+# per line: the CMUX_WORKSPACE_ID each desk process started with, and the
+# caller's workspace when sib runs inside the desk (an ancestor is the desk).
+desk_workspaces() {
+  local agent="${SIB_DESK_AGENT:-orch}" snap pid
+  snap="$(ps -axo pid=,ppid=,command= 2>/dev/null)" || return 0
+  # $1 pid, $2 ppid, $3 the executable: only a claude process is a desk
+  # (`sib spawn --agent orch` itself carries the same words).
+  # shellcheck disable=SC2016  # awk program: $3, $i are awk fields
+  local isdesk='function isdesk(   i) { if ($3 !~ /(^|\/)claude$/) return 0
+      for (i = 4; i <= NF; i++) if (($i == "--agent" && $(i+1) == a) || $i == "--agent=" a) return 1
+      return 0 }'
+  awk -v a="${agent}" "${isdesk}"' isdesk() { print $1 }' <<<"${snap}" | while read -r pid; do
+    { ps eww -o command= -p "${pid}" 2>/dev/null | grep -oE 'CMUX_WORKSPACE_ID=[^[:space:]]+' | head -1 | cut -d= -f2; } || true
+  done | tr '[:upper:]' '[:lower:]'
+  if [[ -n "${CMUX_WORKSPACE_ID:-}" ]] && awk -v a="${agent}" -v me="$$" "${isdesk}"'
+      { pp[$1] = $2; d[$1] = isdesk() }
+      END { for (p = me; p > 1 && n++ < 64; p = pp[p]) if (d[p]) exit 0; exit 1 }' <<<"${snap}"; then
+    tr '[:upper:]' '[:lower:]' <<<"${CMUX_WORKSPACE_ID}"
+  fi
+}
+# Exit 0 when workspace $1 (a runtime id or a workspace:N ref) is one of the
+# desk workspaces in $desks (from desk_workspaces). A ref and an id name the
+# same workspace, so both are looked up in `cmux workspace list`.
+is_desk_ws() {
+  local w; w="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+  [[ -n "${desks}" ]] || return 1
+  grep -qxF -- "${w}" <<<"${desks}" && return 0
+  command -v jq >/dev/null 2>&1 || return 1
+  local js; js="$(cmux workspace list --json 2>/dev/null)" || return 1
+  [[ "$(jq -r --arg w "${w}" --arg d "${desks}" '($d | split("\n")) as $D
+      | [ .workspaces[]? | ((.id // "") | ascii_downcase) as $i | ((.ref // "") | ascii_downcase) as $r
+          | select($i == $w or $r == $w) | select(($D | index([$i])) or ($D | index([$r]))) ]
+      | length > 0' <<<"${js}" 2>/dev/null)" == true ]]
+}
+# A workspace other than the desk's whose cwd is directory $1: its ref (or id).
+# Empty when there is none or the list cannot be read.
+workspace_for_dir() {
+  command -v jq >/dev/null 2>&1 || return 0
+  local dir js id ref cwd
+  dir="$(cd "$1" && pwd -P)" || return 0
+  js="$(cmux workspace list --json 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r id ref cwd; do
+    [[ -n "${cwd}" && -d "${cwd}" && "$(cd "${cwd}" && pwd -P)" == "${dir}" ]] || continue
+    is_desk_ws "${id}" || { [[ -n "${ref}" ]] && is_desk_ws "${ref}"; } && continue
+    echo "${ref:-${id}}"; return 0
+  done < <(jq -r '.workspaces[]? | [(.id // ""), (.ref // ""), (.current_directory // "")] | @tsv' <<<"${js}" 2>/dev/null)
 }
 
 # Drop the state file of a sibling whose pane is gone (closed by `brief done`,
@@ -269,6 +325,14 @@ spawn)
   # Every placement but --new-workspace splits a pane of the caller's
   # workspace (or adopts one), so it needs the caller to be a cmux pane.
   (( new_ws )) || need_cmux
+  # The desk's workspace is never split (see desk_workspaces). An explicit
+  # --workspace naming it is refused here, before anything is created; a
+  # default spawn from inside it is moved after the workdir is known.
+  desks=""
+  (( new_ws )) || desks="$(desk_workspaces)"
+  if [[ -n "${target_ws}" ]] && is_desk_ws "${target_ws}"; then
+    die "refusing to split the desk's workspace (${target_ws}): the desk keeps its workspace to itself. Use --new-workspace, or --workspace of a workspace rooted at the workdir"
+  fi
   if [[ "${agent}" == "codex" ]]; then
     [[ -n "${agent_def}" ]] && die "--agent is claude-only: codex has no agent definitions (put the role in the brief)"
     [[ -n "${plugin_dir}" ]] && die "--plugin-dir is claude-only"
@@ -405,6 +469,18 @@ ${prompt}"
   #   --new-workspace— create a dedicated workspace rooted at start_dir
   # In the first two, pick_split chooses which pane to halve; when every
   # pane is too small to halve, the sibling gets a new workspace instead.
+  # A default spawn whose caller workspace is the desk's (the caller is the
+  # desk, or a pane started there) goes to a workspace rooted at the workdir,
+  # else to a new workspace.
+  if (( ! new_ws )) && [[ -z "${target_ws}" ]] && is_desk_ws "${CMUX_WORKSPACE_ID}"; then
+    target_ws="$(workspace_for_dir "${start_dir}")"
+    if [[ -n "${target_ws}" ]]; then
+      echo "  the caller's workspace is the desk's — placing the sibling in workspace ${target_ws} (rooted at ${start_dir})" >&2
+    else
+      echo "  the caller's workspace is the desk's — opening a new workspace (none is rooted at ${start_dir})" >&2
+      new_ws=1
+    fi
+  fi
   slot=""
   if (( ! new_ws )); then
     ws="${target_ws:-${CMUX_WORKSPACE_ID}}"
