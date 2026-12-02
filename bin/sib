@@ -42,6 +42,10 @@
 #     --root  marks a new-root task (design or direction talk, a first look at a
 #             new idea): the brief's first line becomes `Kind: root`, and the
 #             completion contract asks for a shelf card (`brief shelve`).
+#     Every brief (contract or not, both agents) gets a reply-language line at
+#     the top when the local profile (~/.config/cmux/orch-local.md,
+#     `## Language` / `- Reply language:`) sets one: the session talks to the
+#     user in that language whatever language the brief is in.
 #   sib list          (also prunes state of panes that are gone)
 #   sib send <slug> [--queue] <text...>  (the spawner of a --worktree sibling always queues)
 #   sib kill <slug> [--keep-worktree]
@@ -63,6 +67,16 @@ WT_ROOT="${STATE_DIR}/worktrees"
 mkdir -p "${STATE_DIR}/state" "${WT_ROOT}"
 
 die() { echo "sib: $*" >&2; exit 1; }
+
+# The user's reply language, set once per machine in the local profile
+# (`- Reply language: <lang>` under `## Language`). Empty when unset.
+# SIB_LOCAL_PROFILE: test seam for the profile path.
+reply_language() {
+  local f="${SIB_LOCAL_PROFILE:-$HOME/.config/cmux/orch-local.md}"
+  [[ -f "${f}" ]] || return 0
+  awk '/^## /{s=($0 ~ /^## Language[[:space:]]*$/)}
+       s && sub(/^- Reply language:[[:space:]]*/, "") {sub(/[[:space:].]*$/, ""); print; exit}' "${f}"
+}
 # First `<kind>:<ref>` token (workspace:N, surface:N) in stdin; empty, never a
 # failure, when there is none. A bare `x="$(... | grep | head -1)"` under
 # `set -euo pipefail` ended the script with exit 1 and no output when grep
@@ -381,6 +395,29 @@ spawn)
     [[ -n "${prompt}" ]] || die "--root needs a prompt (-- <prompt...>): the marker goes on the brief's first line"
     [[ "${prompt}" == "Kind: root"* ]] || prompt="Kind: root
 ${prompt}"
+  fi
+
+  # Reply language (every spawn with a brief, contract or not): briefs are
+  # agent-to-agent text, often English, and a session mirrors its brief's
+  # language when it talks to the user. The user's language comes from the
+  # local profile, so no caller has to remember it. It goes at the top (after
+  # a `Kind: root` first line), where the session reads it first.
+  lang="$(reply_language)"
+  if [[ -n "${lang}" && -n "${prompt}" ]]; then
+    lang_line="Reply language (from sib): write every message to the user in ${lang} — questions, selection dialogs and their options, progress notes, summaries — even when this brief is in another language. Text for agents (brief note, done-report field names, code, commit messages) keeps its own language."
+    if [[ "${prompt}" == "Kind: root"* ]]; then
+      if [[ "${prompt}" == *$'\n'* ]]; then
+        prompt="${prompt%%$'\n'*}
+${lang_line}
+${prompt#*$'\n'}"
+      else
+        prompt="${prompt}
+${lang_line}"
+      fi
+    else
+      prompt="${lang_line}
+${prompt}"
+    fi
   fi
 
   # Completion contract (default on; --no-report or --worktree turns it off).

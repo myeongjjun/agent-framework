@@ -37,6 +37,13 @@ setup() {
   # Polls: a stubbed screen changes only on sends and keys, so more polls
   # only repeat the same read (production keeps 70 / 60 / 14).
   export SIB_BOOT_POLLS=3 PANE_DELIVER_POLLS=3 PANE_DELIVER_SUBMIT_POLLS=2
+  # No reply language unless a test writes a profile (never the machine's own).
+  export SIB_LOCAL_PROFILE="$BATS_TEST_TMPDIR/orch-local.md"
+}
+
+# A local profile that sets the user's reply language.
+lang_profile() {
+  printf '# orch local profile\n\n## Language\n- Reply language: %s\n\n## Starting sessions\n- Reply language: Elsewhere\n' "$1" > "$SIB_LOCAL_PROFILE"
 }
 
 # --- --workdir / --cwd ------------------------------------------------------
@@ -1128,4 +1135,69 @@ collab_worker_state() {  # $1 spawner surface recorded at spawn
   run "$SIB" send cw "hello"
   [ "$status" -eq 4 ]
   [[ "$output" == *REFUSED*busy* ]] || false
+}
+
+# --- reply language (local profile → every spawned session's first message) --
+
+LANG_LINE='Reply language (from sib): write every message to the user in Testish'
+# The pane shows the brief's head and tail (the landed check is wrap-immune).
+LANG_SCREEN=$'❯\n──────────\nReplylanguage(fromsib):writeeverymessagetotheuserinTestish … trealityandclosesit.\nworking (esc to interrupt)'
+LANG_ECHO="${LANG_LINE} … keeps its own language. the task prompt"
+
+@test "reply language: a claude spawn's first message opens with the profile's language" {
+  lang_profile "Testish."
+  CMUX_STUB_SCREEN="$LANG_SCREEN" run "$SIB" spawn lang-claude -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # flattened: the language line comes first, the brief and the contract follow
+  grep -Fq "${LANG_LINE} — questions, selection dialogs" "$CMUX_STUB_LOG"
+  grep -q "cmux send .*Reply language (from sib):.*Testish.* do the thing.*completion contract" "$CMUX_STUB_LOG"
+  # only the line under ## Language counts; no trailing period kept
+  ! grep -q "Elsewhere\|Testish\." "$CMUX_STUB_LOG" || false
+}
+
+@test "reply language: a codex spawn carries the same line" {
+  lang_profile "Testish"
+  export CMUX_STUB_SCREEN="›
+${LANG_LINE} … keeps its own language. do the thing" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Working (1s • esc to interrupt)"
+  run "$SIB" spawn lang-codex --codex --workdir "$WORKDIR" --no-report -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q "exec codex" "$CMUX_STUB_LOG"
+  grep -q "cmux send .*Reply language (from sib):.*Testish.* do the thing$" "$CMUX_STUB_LOG"
+}
+
+@test "reply language: --no-report and --worktree (collab worker) briefs carry it too" {
+  lang_profile "Testish"
+  CMUX_STUB_PROMPT_ECHO="$LANG_ECHO" run "$SIB" spawn lang-norep --no-report -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q "cmux send .*Reply language (from sib):.*Testish.* the task prompt" "$CMUX_STUB_LOG"
+  : > "$CMUX_STUB_LOG"
+  git -C "$WORKDIR" init -q && git -C "$WORKDIR" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+  cd "$WORKDIR"
+  CMUX_STUB_PROMPT_ECHO="$LANG_ECHO" run "$SIB" spawn lang-wt --worktree -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q "cmux send .*Reply language (from sib):.*Testish.* the task prompt" "$CMUX_STUB_LOG"
+}
+
+@test "reply language: Kind: root stays the first line, the language line follows it" {
+  lang_profile "Testish"
+  CMUX_STUB_PROMPT_ECHO="Kind: root ${LANG_LINE} … keeps its own language. do the thing" run "$SIB" spawn lang-root --root --no-report -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -q "cmux send .* Kind: root Reply language (from sib):.*Testish.* do the thing$" "$CMUX_STUB_LOG"
+}
+
+@test "reply language: no profile, or an empty value, adds nothing" {
+  CMUX_STUB_PROMPT_ECHO="the task prompt" run "$SIB" spawn lang-none --no-report -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q "Reply language" "$CMUX_STUB_LOG" || false
+  printf '## Language\n- Reply language:\n' > "$SIB_LOCAL_PROFILE"
+  CMUX_STUB_PROMPT_ECHO="the task prompt" run "$SIB" spawn lang-empty --no-report -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q "Reply language" "$CMUX_STUB_LOG" || false
+}
+
+@test "reply language: a spawn with no brief sends nothing" {
+  lang_profile "Testish"
+  run "$SIB" spawn lang-noprompt --workdir "$WORKDIR"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q "Reply language" "$CMUX_STUB_LOG" || false
 }
