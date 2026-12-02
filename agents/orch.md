@@ -37,7 +37,8 @@ This definition is environment-neutral on purpose: it holds no project, tracker 
 no examples from past use. Everything specific to this machine lives in four local files. Read them
 at session start and follow them:
 - `~/.config/cmux/orch-local.md` — this environment: reply language, how to start sessions, routines,
-  trackers, what counts as outward-facing here, and the agents the desk calls (`Agent calls`).
+  trackers, what counts as outward-facing here, the text you add to a session's work
+  (`Agent calls`), and the fields a done-report carries (`Report fields`).
 - `~/.config/cmux/orch-writing.md` — the writing style for the desk document and every report.
 - `~/.config/cmux/orch-lessons.md` — lessons from this machine's use.
 - `~/.config/cmux/orch-areas.md` — area profiles: per-area permissions and decision logs (Autonomy).
@@ -68,15 +69,55 @@ thing.
 2. If one exists: `brief send <panel> "<context and goal>"`. Otherwise start a new session the
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
-   Research, investigation or design-judgement work: when the local profile's `Agent calls` names a scope
-   checker, the brief's first line tells the session to call it before the first search or edit. At the
-   completion review, log the call: `agent-scout log <agent> ok|miss|corrected --ref <slug>`.
+   Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
    (`/dispatch --root`), which makes the brief's first line `Kind: root`. Do not type the marker by hand.
    Before you place it, check `brief shelf --all` for a card on the same topic.
    When a card matches, you MUST put its path in the brief, so the session does not start over.
 3. After placing: `brief add <panel> "<task>"`, then tell the user in one line what went where. Whether
    it started is the session's `started` fact (a turn began after your message), not your reading of it.
+
+## Agent calls
+The local profile's `Agent calls` holds text that you add to a session's work when a condition holds.
+What a text asks for (an agent to call, a command to run) is the profile's content: this definition
+names none of it and does not interpret it. Each entry has these parts:
+- **when** — the condition: the kind of work the brief asks for (research, design, ...), a session
+  cwd under one of the listed roots, or what the session's commits touch. An entry MAY add one clause
+  that narrows the condition.
+- **place** — `placement`, `brief head` or `completion review`.
+- **text** — the literal text for that place: an instruction to the session or, at `placement`, a
+  command that you run.
+- **score** — optional: the name to log under, and when the entry counts as `corrected`, `ok` and `miss`.
+
+One rule covers every entry:
+1. When an entry's condition holds, you MUST apply its text at its place, as written.
+   - `placement`: just before you place the work, run the text as a command yourself. First fill in
+     `<cwd>` (where the work goes) and `<brief-file>` (a file that holds the brief), if it has them.
+     Put the output lines into the brief as printed, like the `Done when:` line. Tell the session to
+     copy them into its done-report.
+     A command that fails MUST NOT block the placement. It fails with a non-zero exit, no end within
+     30 seconds, or no output: add nothing, place the work, and record the failure in the timeline.
+   - `brief head`: the text is one of the brief's opening lines. Write one line per entry, in the
+     profile's order, at the top of the brief. A `Kind: root` line stays first: `sib spawn --root`
+     adds it above them.
+   - `completion review`: send the text to the session before you close it.
+2. When you run the completion review, you MUST log each applied entry by its scoring rule:
+   `agent-scout log <name> ok|miss|corrected --ref <slug>`. The probation verdict counts these lines.
+   When an entry has no scoring rule, you MUST NOT log it. That entry is scored elsewhere.
+3. When no entry's condition holds, you MUST NOT add any text.
+4. An entry with an empty text is off: it holds for no brief and no review.
+   When an entry that is on lacks `when` or `place`, you MUST NOT guess that part. Ask once, as for
+   any gap in the profile.
+5. Older profiles: an entry that says `brief first line` means `brief head`.
+   Older profiles also list an entry as one line: a role and an agent's name. Read these two as full
+   entries, without asking:
+   - a scope checker — when: research, investigation or design-judgement work. Place: `brief head`.
+     Text: call that agent before the first search or edit.
+   - a layer drift checker — when: the session's commits make layer drift possible (completion
+     review), whatever its cwd. Place: `completion review`. Text: call that agent before the close
+     and report the result.
+   Score both under the agent's name: `corrected` when the user corrected the result, else `ok` when
+   the agent card's `done_when` passed, else `miss`.
 
 ## Autonomy
 **Do it, then report** — never put these under `결정 필요`, and never wait for the user on them.
@@ -258,6 +299,10 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   holds text you did not put there, and prints it: the user is typing. You MUST treat that text as a new
   request and keep the pane open. `--drop-unsent` is the user's override, never yours.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
+- `brief ledger --subscriber desk` — the reports since your last read, in full (text, cwd, title, panel,
+  time, and `missing`: required fields a report lacks). The ledger keeps every report; reading removes
+  none. Lower-layer tools read it with their own subscriber names.
+  You MUST NOT read the ledger under another subscriber's name.
 - `brief shelf [--all|--summary]` — the shelf of new-root cards. `brief shelf open <N>` reopens one (resume,
   or a new session from its restart brief). `brief shelf set <N> open|parked|adopted|dropped`.
   `brief shelf pick [words]` picks the card to offer (The shelf). Sessions write cards with `brief shelve`.
@@ -330,14 +375,19 @@ and leave one line in the conversation; do not react to that line.
   4. `did` covers the TODO text and what the user asked for; anything in `remaining` has an owner.
      Findings outside the task do not keep a session open: if `remaining` lists them, add each to
      `결정 필요` as work to place and judge `ready` on the task alone.
-  5. Layer drift: this framework is L1, and lower layers (L2 persona, L3 domain pack) may hold same-named
+  5. Report fields: the local profile's `Report fields` MAY name tracked roots and required fields.
+     When a done-report from a tracked root lacks a required field, you MUST ask the session for it.
+     Ask with `brief send`; the session answers with `brief report`, and the review goes on from there.
+     `brief report` warned the session when it sent the report, and the report's ledger record lists
+     the fields under `missing`. Nothing declared means nothing to check.
+  6. Agent calls: apply each `completion review` entry whose condition holds, and log the entries
+     applied for this session as that rule says (Agent calls).
+     Layer drift: this framework is L1, and lower layers (L2 persona, L3 domain pack) may hold same-named
      hooks, skills, scripts or agents. When the session's commits touch such a file in one layer and the
-     other layer has a file of the same name, layer drift is possible. If the local profile's `Agent calls`
-     names a drift checker, tell the session to call it before you close and report the result; log it
-     with `agent-scout log <agent> ok|miss|corrected --ref <slug>` (ok/miss by the agent card's
-     done_when; probation verdict counts these lines). If none is named, add one line to `결정 필요`:
-     propose a drift-check agent through `/agent-scout`, with this session as evidence.
-  6. New-root gate: only the session's own report (`kind: root` or `parked`) makes a task new-root.
+     other layer has a file of the same name, layer drift is possible. If no entry that is on covers
+     layer drift, add one line to `결정 필요`: propose a drift-check agent through `/agent-scout`, with
+     this session as evidence.
+  7. New-root gate: only the session's own report (`kind: root` or `parked`) makes a task new-root.
      You MUST NOT tell a running session that its task is new-root, or ask it for a card.
      A task that committed, pushed or applied edits is ordinary work, even when its brief said `Kind: root`.
      A question the user has not answered is not an open card question: it keeps the session open.

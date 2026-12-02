@@ -58,6 +58,26 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `scripts/check-update.sh` | git fetch + detect changes + trigger install. Driven by cron. |
 | `scripts/verify.sh` | Drift verify (checksum). Called from SessionStart hook. |
 
+## Desk reports
+
+A session reports to the desk with `brief report "<text>"` (or `brief report -` for stdin).
+
+- **Ledger.** Every report is also appended, as received, to `~/.cache/cmux/brief-ledger.jsonl`: one
+  JSON record per line with `seq`, `at`, `panel`, `title`, `cwd` (the folder it was sent from), `text`
+  and `to`. Nothing empties it; the desk drains its own queue. A report that could not be sent is
+  still there.
+- **Subscribers.** `brief ledger --subscriber <name> [--peek|--ack] [--upto <seq>]` prints the records
+  after that subscriber's cursor. The default and `--ack` move the cursor after the output succeeds;
+  `--peek` does not. `--upto` stops at a `seq`, so a reader can ack exactly what it processed. A name
+  is `[a-z0-9-]`, starts with a letter or digit, and has at most 64 characters. Cursors live in
+  `~/.cache/cmux/brief-ledger-cursors/<name>.json`.
+- **Report fields.** The local profile (`~/.config/cmux/orch-local.md`) may declare, under
+  `## Report fields`, a `- Tracked roots:` line and a `- Required fields:` line. A done-report sent
+  from under a tracked root without a required field gets one warning line and is still sent.
+
+The [local profile template](cmux/seeds/orch-local.md) shows both the `Agent calls` entry format
+(text the desk adds to a session's work when a condition holds) and the report-field declaration.
+
 ## Install / update flow
 
 ```

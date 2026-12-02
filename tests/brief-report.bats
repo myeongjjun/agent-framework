@@ -9,6 +9,7 @@ DESK=DESK-PANEL
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
+  export XDG_DATA_HOME="$HOME/.local/share"   # sib state is read from here: never the runner's own
   mkdir -p "$HOME/bin" "$HOME/.cache/cmux"
   export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_DESK_PANEL="$DESK" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$A"
   export STUB="$HOME/stub"; mkdir -p "$STUB"

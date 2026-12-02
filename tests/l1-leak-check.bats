@@ -29,7 +29,11 @@ setup() {
   - Widgetdb: any task about Widgetdb (the skills `wdb-ops`, `widgetdb-*`). Ask the user in `결정 필요` first.
 
 ## Agent calls
-- Drift checker: compares `~/l1` (L1) and `~/persona-ws` (L2).
+- Layer drift checker
+  - when: the session's commits touch a file two layers have by name; layers: `~/l1`, `~/persona-ws`
+  - place: completion review
+  - text: Before this session is closed, call the agent `acme-drift` on your commits and report its result.
+  - score: acme-drift: corrected if the user corrected the result, otherwise ok if done_when passed, else miss
 EOF
 
   # L1: a repo with an upstream base
