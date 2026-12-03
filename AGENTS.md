@@ -54,8 +54,8 @@ override what an upper layer installs.
 | `~/.codex/skills/{acp-*,codex}` | same source |
 | `~/.local/bin/req-lint` | requirement-sentence checker (RFC 2119 + ASD-STE100) |
 | `~/.local/bin/sib` | cmux sibling-agent launcher (git-worktree opt-in via `--worktree`) |
-| `~/.claude/hooks/guard-acp-direct-edit.sh` | block agent edits to `agent-context/` |
-| `~/.claude/hooks/guard-deployed-artifact-edit.sh` | block agent edits to deployed runtime |
+| `~/.claude/hooks/guard-acp-direct-edit.sh` | warn on and log agent edits to `agent-context/` |
+| `~/.claude/hooks/guard-deployed-artifact-edit.sh` | block agent edits to deployed copies (skills, hooks, agents, Codex config) |
 | `~/.claude/hooks/guard-permission-bypass.sh` | block agent edits to permission/hook/MCP config |
 | `~/.claude/AGENTS.md.framework-base` | the base every persona's AGENTS.md starts from |
 | `~/.claude/rules/cmux-session-report.md`, marked block in `~/.codex/AGENTS.md` | completion-report rule for every cmux session, however it was started (`cmux/session-report.md`) |
