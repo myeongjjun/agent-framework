@@ -953,7 +953,7 @@ keys_after_launch() { grep -E "^cmux (send|send-key) " "$CMUX_STUB_LOG" | grep -
   [ -f "$STATE/upd.env" ]
 }
 
-@test "spawn --codex starts Codex without its update check (12-02: update screen drawn after the input box)" {
+@test "spawn --codex starts Codex without its update check (the update screen can follow the input box)" {
   run "$SIB" spawn noupd --codex --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
   grep -q "exec codex --approve-for-me -c check_for_update_on_startup=false" "$CMUX_STUB_LOG"
@@ -961,7 +961,7 @@ keys_after_launch() { grep -E "^cmux (send|send-key) " "$CMUX_STUB_LOG" | grep -
   grep -q "exec codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false" "$CMUX_STUB_LOG"
 }
 
-# The 12-02 screen: Codex 0.172 → 0.173, the cursor on option 3.
+# A Codex update screen drawn after the input box, the cursor on option 3.
 CODEX_UPDATE_SCREEN_1202='  Update available · 0.172.0 → 0.173.0
   Release notes: https://github.com/openai/codex/releases/latest
   1. Update now (runs `brew upgrade --cask codex`)
@@ -978,7 +978,7 @@ CODEX_UPDATE_SCREEN_1202='  Update available · 0.172.0 → 0.173.0
   [ -f "$STATE/late.env" ]
 }
 
-@test "the 12-02 update screen (cursor on option 3) is a start screen at boot" {
+@test "an update screen (cursor on option 3) is a start screen at boot" {
   export CMUX_STUB_SCREEN="$CODEX_UPDATE_SCREEN_1202"
   run "$SIB" spawn upd2 --codex --workdir "$WORKDIR" -- "do the thing"
   [ "$status" -eq 6 ]

@@ -2298,14 +2298,14 @@ def area_log(key):
     die(f"no area {key!r} in {AREAS}", 2)
 
 
-# Only an undo that already happened counts: "되돌릴 수 있는" or "뒤집지 마라" does not (a 12-02 by:lead line
-# naming the 12-02 11:35 restart was read as reversing it). Same rule as cmux/brief-lead UNDO; a test keeps them equal.
+# Only an undo that already happened counts: "되돌릴 수 있는" or "뒤집지 마라" does not (otherwise a by:lead line
+# that only names a restart line's stamp reads as reversing it). Same rule as cmux/brief-lead UNDO; a test keeps them equal.
 UNDO = re.compile(r"되돌(?:렸|림|려|린|아)|뒤집(?:었|음|힘|힌|혔|은)|전달하지 않(?:음|았)|\breversed\b|\bundone\b|\bundid\b")
 
 
 def reverser(line, log):
     """who undid a decision line: its `reversed_by` tag, or a later line naming its time with past-tense undo wording.
-    Only a later line counts: an earlier line that quotes the stamp cannot have undone it (12-02 15:37 named 16:20)."""
+    Only a later line counts: an earlier line that quotes the stamp cannot have undone it."""
     m = re.search(r"\|\s*reversed_by:\s*([^|]+)", line)
     if m:
         return "reversed_by:" + m.group(1).strip()[:60]
@@ -2328,7 +2328,7 @@ def measure_lead(role, args):
     rev_lead = [(l, r) for l, r in rev_lead if r]
     rev_all = [l for l in inside if reverser(l, log)]
     asked = [l for l in inside if re.search(r"\|\s*asked\s*(\||$)", l)]
-    # the user's choice against the lead's advice (user 12-03 13:12, retro P5): reported for the verdict, not in the stage rule
+    # the user's choice against the lead's advice: reported for the verdict, not in the stage rule
     differ = [l for l in asked if LEAD_DIFFER.search(l)]
     ndays = len(days_of(since, until))
     ratio = len(rev_lead) / len(lead) if lead else None
@@ -2359,7 +2359,7 @@ def measure_lead(role, args):
     print(f"  reversed    {len(rev_all):<4} 영역 전체(데스크·영역 담당·사용자 결정)에서 뒤집힌 줄. {LEAD_STOP} 이상이면 멈춤")
     print(f"  asked       {len(asked):<4} `| asked` 가 붙은 줄, 하루 {len(asked) / ndays:.1f} (다음 단계 < {LEAD_ASKED})")
     print(f"  권고와 다름 {len(differ):<4} asked 줄 중 '영역 담당은 …을 권고했고 사용자가 다르게 고름' 처럼 사용자가 권고와 다르게 고른 것. "
-          "판정 때 보는 숫자이고 단계 조건에는 넣지 않음(사용자 12-03)")
+          "판정 때 보는 숫자이고 단계 조건에는 넣지 않음")
     for l in differ:
         print(f"              {l[2:13]} {l.split('|')[3].strip()[:70]}")
     print("  주의: reversed_by·asked 표시는 데스크가 쓴다. 영역 담당의 숫자에 데스크의 판단이 들어간다")

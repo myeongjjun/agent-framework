@@ -1040,7 +1040,7 @@ def board(log=False):
                      "warn": late + len(live) > 0, "series": series("held_open", ahist, day, late + len(live))})
     except Exception:
         pass
-    try:  # 영역 시험: 사용자가 적은 단계와 도구가 Decision log 에서 센 실제 단계(멈춤 조건, P23)
+    try:  # 영역 시험: 사용자가 적은 단계와 도구가 Decision log 에서 센 실제 단계(멈춤 조건)
         lead = lead_module()
         text = open(AREAS).read()
         for title in re.findall(r"^## (.+)$", text, re.M):
@@ -4388,7 +4388,7 @@ def shelve(opts):
     state = opts.get("state") or "open"
     if state not in SHELF_STATES:
         sys.exit("brief: --state 는 " + "|".join(SHELF_STATES) + " 가운데 하나입니다")
-    # The same --slug rewrites its card on any later day, even from another session (12-03: a new dated card appeared).
+    # The same --slug rewrites its card on any later day, even from another session, instead of adding a new dated card.
     slug = slugify(opts["slug"], "") if opts.get("slug") else ""
     old = (shelf_of_slug(slug) if slug else None) or shelf_of(s)
     meta = (old or {}).get("meta", {})

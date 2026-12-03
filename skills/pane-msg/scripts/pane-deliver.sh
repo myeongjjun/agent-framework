@@ -306,9 +306,9 @@ after_paste() {
 msg_chars="$(printf '%s' "${msg_flat}" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')"
 # Characters the new codex placeholders ($1, paste_ids lines) hold.
 paste_chars() { local id n=0; while IFS= read -r id; do [[ "${id}" =~ dContent([0-9]+)chars ]] && n=$((n + BASH_REMATCH[1])); done <<<"$1"; echo "${n}"; }
-# codex draws no rule under its box, so after_paste never ends there (12-03:
-# 'sib spawn --codex' exited 5 on '› [Pasted Content N chars]' — the paste was
-# whole and one Enter submitted it). Its placeholder names how many characters
+# codex draws no rule under its box, so after_paste never ends there (else
+# 'sib spawn --codex' exits 5 on '› [Pasted Content N chars]' although the paste
+# is whole and one Enter submits it). Its placeholder names how many characters
 # it holds instead. The paste is in when the text after the last placeholder
 # on its line is the message's end (a cut send loses the tail), or, with
 # nothing after it, when the placeholders and the message head typed before

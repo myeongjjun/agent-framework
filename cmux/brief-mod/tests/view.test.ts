@@ -39,17 +39,17 @@ test('view check: the band and the Desk pane, every section as drawn, every key 
   expect(found).toEqual([])
 })
 
-// The 12-02 band (a34867b): plain letter Buttons drawn as `a: label` and no line saying the band
+// A band of plain letter Buttons drawn as `a: label` and no line saying the band
 // needs the focus first. From the prompt those letters were typed, not pressed.
 const btn = (hotkey: string, label: string) => ({ type: 'Button', props: { key: `k-${hotkey}`, label, hotkey, plain: true } })
 const row = (...children: any[]) => ({ type: 'Box', props: { flexDirection: 'row', columnGap: 2 }, children })
 const col = (...children: any[]) => ({ type: 'Box', props: { flexDirection: 'column' }, children })
 const hint = (s: string) => ({ type: 'Text', props: { dimColor: true }, children: [s] })
 
-test('view check catches the 12-02 band: letter keys with no focus step', () => {
-  const band1202 = col(row(btn('a', '뒤집고 배포'), btn('b', '배포 보류'), btn('g', 'pane 으로'), btn('n', '다음')))
-  expect(lines(band1202)).toEqual(['a: 뒤집고 배포  b: 배포 보류  g: pane 으로  n: 다음'])
-  const f = keyFindings(band1202, 'band')
+test('view check catches a band of letter keys with no focus step', () => {
+  const letters = col(row(btn('a', '뒤집고 배포'), btn('b', '배포 보류'), btn('g', 'pane 으로'), btn('n', '다음')))
+  expect(lines(letters)).toEqual(['a: 뒤집고 배포  b: 배포 보류  g: pane 으로  n: 다음'])
+  const f = keyFindings(letters, 'band')
   expect(f).toHaveLength(4)
   expect(f[0]).toContain('"a: 뒤집고 배포" fires a only while the band holds the focus')
 })

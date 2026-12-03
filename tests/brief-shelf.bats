@@ -74,7 +74,7 @@ Read the proposal first." "$@"
   grep -q '^- 상태: parked' "$SHELF"/*.md
 }
 
-@test "shelve: the same --slug on a later day rewrites that card, not a new dated one (12-03)" {
+@test "shelve: the same --slug on a later day rewrites that card, not a new dated one" {
   mkdir -p "$SHELF"
   printf '<!-- shelf: {"session": "sid-old", "at": 1699963200, "first": "keep the old first words"} -->\n# Idea talk\n- 상태: open · 올린 날: 11-14\n- 열린 질문:\n  - 없음\n- 새로 시작용 브리프:\n  Old brief.\n' > "$SHELF/231114-idea-talk.md"
   run shelve --slug idea-talk

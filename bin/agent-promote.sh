@@ -28,7 +28,7 @@
 #   - Base working tree dirty (override: --force-dirty-base)
 #   - Worker branch has no commits ahead of merge-base
 #
-# No deploy by default (retro P7, 12-01 21:33):
+# No deploy by default for an agent under evaluation:
 #   A changed agents/<name>.md whose <name> has an `evaluate` line in the
 #   committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
 #   is under evaluation: post-merge hooks are skipped as with --no-deploy and

@@ -319,7 +319,7 @@ Q_PUSH="에이전트 발굴 도구 세션이 묻습니다: L2 저장소 ~/person
   grep -q 'not k.startswith("CMUX_")' "$LEAD"
 }
 
-# ---------- trial stop condition (P23): the tool counts it from the Decision log ----------
+# ---------- trial stop condition: the tool counts it from the Decision log ----------
 
 # log_add <line>: append one Decision log line to area A (before ### Lessons).
 log_add() {

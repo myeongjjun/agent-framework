@@ -297,7 +297,7 @@ $RULE
   ! grep -q "^cmux send" "$CMUX_STUB_LOG"
 }
 
-# --- codex paste placeholder (12-03) ------------------------------------------
+# --- codex paste placeholder ------------------------------------------------
 # codex folds a long send into '[Pasted Content N chars]' and draws no rule
 # under its box: 'sib spawn --codex' exited 5 ('new paste placeholder') on a
 # paste that was whole, and one Enter submitted it. N is the proof instead.
@@ -305,7 +305,7 @@ CODEX_IDLE=$'› \n\n  ? for shortcuts                                100% conte
 CODEX_WORKING=$'• Working (1s • esc to interrupt)\n\n› \n\n  ? for shortcuts'
 codex_box() { printf '› %s\n\n  ? for shortcuts                                100%% context left' "$1"; }
 
-@test "codex: the whole message folded into one placeholder is submitted (12-03)" {
+@test "codex: the whole message folded into one placeholder is submitted" {
   export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
     CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content ${#MSG} chars]")" \
     CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"

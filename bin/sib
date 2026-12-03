@@ -363,7 +363,7 @@ spawn)
     (( yolo )) && agent_cmd="codex --dangerously-bypass-approvals-and-sandbox"
     # No update check at start: Codex can draw the update screen after its
     # input box, so the boot check passes and the prompt is typed into the
-    # option list (12-02 eval-2026-12-02-4: two committee members lost, exit 5).
+    # option list, and the session exits 5 without its task.
     # Updating stays the user's call, in a codex they start themselves.
     agent_cmd+=" -c check_for_update_on_startup=false"
     ready_marker="›"
