@@ -1,8 +1,9 @@
 # Hooks Manifest
 
-Hook source of truth for `agent-framework/scripts/install.sh`. Each row maps
-to a hook entry that gets registered in `~/.claude/settings.json` when L1
-is installed on a machine.
+Hook source of truth for `agent-framework/scripts/install.sh`. Installing L1
+copies each hook below to `~/.claude/hooks/`; it does not register them. Each
+row gives the `~/.claude/settings.json` entry a maintainer registers for it
+(see the note below the table).
 
 | Hook | Category | Event | Matcher | Timeout | Purpose |
 |------|----------|-------|---------|---------|---------|
