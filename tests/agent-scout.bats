@@ -929,6 +929,9 @@ EOF
 - 11-21 10:00 | answer | by:lead | keep it as a skill | ref:y | reversed_by:the user chose a skill
 - 11-22 10:00 | answer | by:lead | commit it locally | ref:z
 - 11-22 11:00 | place | by:desk | placed w | ref:w | asked
+- 11-22 12:00 | rules | by:user | search all projects. 영역 담당은 "내 이슈만"을 권고했고 사용자가 다르게 고름 | ref:v | asked
+- 11-22 12:30 | rules | by:user | archive the drafts. 영역 담당 권고 A 를 사용자가 고름 | ref:u | asked
+- 11-22 13:00 | rules | by:user | not asked. 권고와 다르게 정함 | ref:t
 ### Lessons
 ## B. other
 ### Decision log
@@ -937,7 +940,8 @@ EOF
   run "$AS" measure lead
   [ "$status" -eq 0 ]
   [[ "$output" == *"11-20 09:00 ← by:desk 11-20 09:05"* && "$output" == *"11-21 10:00 ← reversed_by:the user chose a skill"* ]] || false
-  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 1 (하루 0.1) | 1단계로 되돌림"*"| by:user"* ]] || false
+  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 3 (하루 0.4) · 권고와 다른 선택 1 | 1단계로 되돌림"*"| by:user"* ]] || false
+  [[ "$output" == *"11-22 12:00 search all projects."* && "$output" != *"11-22 12:30 archive"* ]] || false
   run "$AS" measure lead:A --since 2037-11-22
   [[ "$output" == *"by:lead 1 · 뒤집힘 0 (0%)"*"| 다음 단계 조건 충족 | by:user"* ]] || false
   run "$AS" measure lead --write
