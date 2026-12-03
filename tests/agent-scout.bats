@@ -944,6 +944,30 @@ EOF
   [ "$status" -eq 3 ]
 }
 
+@test "measure lead: a later line that names a stamp counts as a reversal only with past-tense undo wording" {
+  cat >"$AGENT_SCOUT_AREAS" <<'EOF'
+## A. tools
+### Trial
+- Stage: 2
+### Decision log
+- 12-02 11:35 | rules | by:user | keep stage 2 and restart the window | ref:d
+- 12-02 15:51 | rules | by:lead | compute it from the restart line (예: 12-02 11:35); 되돌릴 수 있는 쪽이고 뒤집지 마세요 | ref:d
+- 12-02 16:00 | answer | by:lead | commit it locally | ref:z
+- 12-02 17:00 | answer | by:user | 12-02 16:00 결정을 되돌렸다 | ref:z
+EOF
+  AGENT_SCOUT_TODAY=2037-12-03 run "$AS" measure lead:A
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"12-02 16:00 ← by:user 12-02 17:00"* ]] || false
+  [[ "$output" != *"11:35 ←"* ]] || false
+  [[ "$output" == *"뒤집힘 1 (50%) · reversed(영역) 1 "* ]] || false
+}
+
+@test "agent-scout and brief-lead share one undo rule" {
+  bl="$BATS_TEST_DIRNAME/../cmux/brief-lead"
+  grep -q '^UNDO = ' "$bl" || skip "brief-lead has no UNDO rule on this branch yet"
+  [ "$(grep '^UNDO = ' "$AS")" = "$(grep '^UNDO = ' "$bl")" ]
+}
+
 @test "measure judge: lifted holds are its only record, and the missing accuracy measure is stated" {
   mkdir -p "$AGENT_SCOUT_HR"
   echo '{"candidates":[{"result":"hold"},{"result":"pass"}]}' >"$AGENT_SCOUT_HR/quorum-2037-11-20.json"
