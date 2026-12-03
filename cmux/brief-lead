@@ -12,7 +12,9 @@
    낱말은 모델에게 알려 판단하게 한다.
 3. 아니면 도구 없는 비대화식 모델(claude -p --tools "")에 영역 절 전체(범위·권한표·결정 기록·교훈)와
    질문을 주고 결정과 근거를 받는다. 결정문이 경계를 건드리면 escalate 로 낮춘다.
-4. 권한이 decide 이고 결과가 decide 면 그 영역의 Decision log 에 `by:lead` 한 줄을 더한다.
+0. 영역 시험의 멈춤 조건(Trial 의 `Stop when`)을 Decision log 에서 직접 센다. 걸렸으면 모델을 부르지 않고
+   거절한다(exit 2, 이유와 그때부터의 실제 단계). 데스크가 시험 단계를 기억으로 이어받지 않게 한다(P23).
+4. 권한이 decide 이고 결과가 decide 면 그 영역의 Decision log 에 `by:lead` 한 줄을 더한다(`via:lead`).
    advise 면 권고만 돌려주고 기록하지 않는다(사용자가 고른 뒤 데스크가 `asked` 로 남긴다).
 
 <영역> 은 절 제목의 앞 글자("A")나 제목 일부("에이전트 도구"). 질문이 `-` 면 표준 입력에서 읽는다.
@@ -20,7 +22,7 @@
 시험용 재정의: BRIEF_AREAS, BRIEF_LOCAL(먼저 묻는 영역), BRIEF_LEAD_CMD(모델 대신 실행할 명령:
 표준 입력으로 글을 받고 JSON 을 낸다), BRIEF_LEAD_MODEL(기본 opus), BRIEF_LEAD_NOW(기록 시각 MM-DD HH:MM).
 """
-import json, os, re, shlex, subprocess, sys, tempfile, time
+import datetime as dt, json, os, re, shlex, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
 AREAS = os.environ.get("BRIEF_AREAS") or os.path.join(HOME, ".config/cmux/orch-areas.md")
@@ -176,6 +178,108 @@ def find_area(text, key):
             end = heads[n + 1][0] if n + 1 < len(heads) else len(lines)
             return title, i, end
     return None
+
+
+# ---------- 영역 시험의 실제 단계 (P23) ----------
+# 멈춤 조건의 기본값은 설계안 9절과 `agent-scout measure lead:<영역>` 의 것과 같다:
+# 영역 전체 reversed 가 7일 합계 3 이상, 또는 by:lead 결정이 2건 이상 뒤집힘 → 1단계로.
+# Stop when 줄에 숫자가 적혀 있으면 그 숫자를 쓴다. 프로파일에는 아무것도 쓰지 않는다(읽을 때마다 계산).
+STOP_DAYS, STOP_REVERSED, STOP_LEAD = 7, 3, 2
+LOG_LINE = re.compile(r"^- (\d\d-\d\d \d\d:\d\d) \|")
+# 이미 일어난 되돌림만: "되돌릴 수 있다"·"뒤집지 마라" 같은 말은 세지 않는다(12-02 by:lead 줄이 재시작 줄을 뒤집은 것으로 잡힘)
+UNDO = re.compile(r"되돌(?:렸|림|려|린|아)|뒤집(?:었|음|힘|힌|혔|은)|전달하지 않(?:음|았)|\breversed\b|\bundone\b|\bundid\b")
+
+
+def _day(mmdd, today):
+    """MM-DD → 날짜. 연도는 오늘보다 늦지 않은 가장 가까운 해."""
+    d = dt.date(today.year, int(mmdd[:2]), int(mmdd[3:5]))
+    return d if d <= today else d.replace(year=today.year - 1)
+
+
+def _stamp_key(stamp, today):
+    return (_day(stamp[:5], today), stamp[6:])
+
+
+def reverser(line, log):
+    """그 결정 줄을 뒤집은 것: `reversed_by` 표시, 또는 뒤의 줄이 그 시각을 들어 되돌렸다고 적은 것
+    (`agent-scout measure lead` 와 같은 규칙)."""
+    m = re.search(r"\|\s*reversed_by:\s*([^|]+)", line)
+    if m:
+        return "reversed_by:" + m.group(1).strip()[:60]
+    stamp = line[2:13]
+    for l in log:
+        if l is not line and stamp in l[14:] and UNDO.search(l):
+            return "later line " + l[2:13]
+    return None
+
+
+def stop_rules(section):
+    """(일수, 영역 reversed 문턱, by:lead 뒤집힘 문턱) — Stop when 줄의 숫자, 없으면 기본값."""
+    days, rev, lead = STOP_DAYS, STOP_REVERSED, STOP_LEAD
+    line = next((l for l in section.splitlines() if re.match(r"^-\s*Stop when:", l)), "")
+    m = re.search(r"reversed_(\d+)d\s*>=\s*(\d+)", line) or re.search(r"reversed\([^)]*\)[^.→]*?(\d+)\s*일 합계\s*(\d+)", line)
+    if m:
+        days, rev = int(m.group(1)), int(m.group(2))
+    m = re.search(r"lead_reversed\s*>=\s*(\d+)", line) or re.search(r"by:lead[^.→]*?(\d+)\s*건", line)
+    if m:
+        lead = int(m.group(1))
+    return days, rev, lead
+
+
+def trial_state(section, today=None):
+    """영역 시험의 실제 단계. None: Trial 에 Stage 가 없다.
+    재시작 지점(since) = Stage 줄에 적힌 그 단계의 시작 날짜와, 그 단계를 다시 잡은 가장 늦은 by:user 줄 중 늦은 것.
+    그 뒤의 줄만 센다. 멈춤 조건이 걸리면 실제 단계는 1(시험 단계가 1 이하면 0)."""
+    today = today or dt.date.today()
+    lines = section.splitlines()
+    st = next((l for l in lines if re.match(r"^-\s*Stage:", l)), "")
+    m = re.search(r"Stage:\s*(\d+)", st)
+    if not m:
+        return None
+    stage = int(m.group(1))
+    starts = [(_day(d, today), "00:00") for d in
+              re.findall(rf"(?:{stage}\s*단계 시작|stage {stage} since)\s*(\d\d-\d\d)", st, re.I)]
+    log, on = [], False
+    for l in lines:
+        if l.startswith("### "):
+            on = l.startswith("### Decision log")
+        elif on and LOG_LINE.match(l):
+            log.append(l)
+    for l in log:  # 사용자가 그 단계를 다시 잡은 줄: "2단계를 유지 … 다시", "stage 2 restart"
+        f = [x.strip() for x in l[2:].split("|")]
+        if (len(f) > 3 and f[2] == "by:user" and not reverser(l, log)
+                and re.search(rf"{stage}\s*단계|stage {stage}", f[3], re.I)
+                and re.search(r"유지|시작|다시|앞당|restart|keep", f[3], re.I)):
+            starts.append(_stamp_key(l[2:13], today))
+    since = max(starts) if starts else None
+    inside = [l for l in log if since is None or _stamp_key(l[2:13], today) >= since]
+    days, rev_n, lead_n = stop_rules(section)
+    rev = sorted(_day(l[2:7], today) for l in inside if reverser(l, log))
+    lead_rev = sorted(_day(l[2:7], today) for l in inside if "| by:lead |" in l and reverser(l, log))
+    hits = []
+    if len(lead_rev) >= lead_n:
+        hits.append((lead_rev[lead_n - 1], f"by:lead 결정 {len(lead_rev)}건이 뒤집힘(≥ {lead_n})"))
+    for i, end in enumerate(rev):  # 어느 {days}일 창에서든 rev_n 건 이상이면 그 창의 끝날부터 멈춤
+        n = sum(1 for d in rev[: i + 1] if (end - d).days < days)
+        if n >= rev_n:
+            hits.append((end, f"영역 reversed 가 {days}일 합계 {n}건(≥ {rev_n})"))
+            break
+    stopped = min(hits)[0] if hits else None
+    return {"stage": stage, "actual": (1 if stage >= 2 else 0) if hits else stage,
+            "since": since[0].strftime("%m-%d") if since else None,
+            "stopped": stopped.strftime("%m-%d") if stopped else None,
+            "reasons": [r for _, r in sorted(hits)],
+            "lead_reversed": len(lead_rev), "reversed": len(rev), "limits": {"days": days, "reversed": rev_n, "lead": lead_n}}
+
+
+def trial_text(t):
+    """한 줄: `시험 2단계 · 실제 2단계 (12-02 부터 셈) · by:lead 뒤집힘 0/2 · reversed 1/3`."""
+    head = f"시험 {t['stage']}단계 · 실제 {t['actual']}단계"
+    if t["stopped"]:
+        head += f" ({t['stopped']} 부터 멈춤: {'; '.join(t['reasons'])})"
+    elif t["since"]:
+        head += f" ({t['since']} 부터 셈)"
+    return head + f" · by:lead 뒤집힘 {t['lead_reversed']}/{t['limits']['lead']} · reversed {t['reversed']}/{t['limits']['reversed']}"
 
 
 def permissions(section):
@@ -343,7 +447,8 @@ def main(argv):
             print(json.dumps(res, ensure_ascii=False))
         else:
             name = {"decide": "결정", "advise": "권고(사용자가 고름)", "escalate": "사용자에게 넘김",
-                    "refused": "거절(권한 없음)", "dry-run": "시험(모델 안 부름)"}[res["verdict"]]
+                    "refused": "거절(권한 없음)", "stopped": "거절(시험 멈춤)",
+                    "dry-run": "시험(모델 안 부름)"}[res["verdict"]]
             print(f"영역 담당 · {title} · {kind}({level}) · {name}")
             if res.get("decision"):
                 print(f"  결정: {res['decision']}" if res["verdict"] == "decide" else f"  권고: {res['decision']}")
@@ -364,6 +469,14 @@ def main(argv):
     if level not in ("decide", "advise"):
         res.update(verdict="refused", reason=f"권한표의 {kind} 가 {level} — 영역 담당이 관여하지 않는다")
         return out(2)
+    t = trial_state(section)
+    if t:
+        res["trial"] = t
+        if t["stopped"] and t["actual"] < 2:
+            res.update(verdict="stopped", reason=f"영역 시험의 멈춤 조건이 걸림({'; '.join(t['reasons'])}) — {t['stopped']} 부터 "
+                       f"실제 {t['actual']}단계. 권한표대로 정하고 '적용함'으로 보고한다. 되돌리려면 사용자가 그 단계를 "
+                       f"다시 잡는 by:user 줄을 남긴다")
+            return out(2)
     hits, mentions = boundary_check(question, ask_first_words(LOCAL))
     if mentions:
         res["mentions"] = mentions
@@ -396,7 +509,7 @@ def main(argv):
     res["verdict"] = "decide"
     now = os.environ.get("BRIEF_LEAD_NOW") or time.strftime("%m-%d %H:%M")
     ref = one_line(opts.get("ref") or "-", 120)
-    append_log(AREAS, key, f"- {now} | {kind} | by:lead | {res['decision']} — {res['reason']} | ref:{ref}")
+    append_log(AREAS, key, f"- {now} | {kind} | by:lead | {res['decision']} — {res['reason']} | ref:{ref} | via:lead")
     res["logged"] = True
     return out(0)
 

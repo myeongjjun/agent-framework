@@ -1039,6 +1039,16 @@ def board(log=False):
                      "warn": late + len(live) > 0, "series": series("held_open", ahist, day, late + len(live))})
     except Exception:
         pass
+    try:  # 영역 시험: 사용자가 적은 단계와 도구가 Decision log 에서 센 실제 단계(멈춤 조건, P23)
+        lead = lead_module()
+        text = open(AREAS).read()
+        for title in re.findall(r"^## (.+)$", text, re.M):
+            _, a, b = lead.find_area(text, title)
+            t = lead.trial_state("".join(text.splitlines(keepends=True)[a:b]))
+            if t:
+                rows.append({"k": f"영역 시험 {title.split('.')[0]}", "text": lead.trial_text(t), "warn": t["actual"] < t["stage"]})
+    except Exception:
+        pass
     if dec is not None:
         rows.append({"k": "결정 대기", "text": f"{dec}건" + spark("decisions", hist), "warn": False,
                      "series": series("decisions", hist, day, dec)})
@@ -1476,6 +1486,17 @@ def ledger_report(raw, worker=None):
 
 
 DECIDED = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-decided")
+
+
+def lead_module():
+    """brief-lead 를 모듈로(영역 시험의 실제 단계 계산을 한 곳에 둔다)."""
+    import types
+    from importlib.machinery import SourceFileLoader
+    ld = SourceFileLoader("brief_lead", os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead"))
+    mod = types.ModuleType("brief_lead")
+    mod.__file__ = ld.path
+    ld.exec_module(mod)
+    return mod
 
 
 def harvest_decisions():

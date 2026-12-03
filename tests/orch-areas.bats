@@ -22,7 +22,9 @@ ORCH="$ROOT/agents/orch.md"
 @test "orch definition: reads the decision log first, logs every area decision" {
   grep -q 'read that area.s decision log. A logged decision answers the question' "$ORCH"
   grep -q 'append one line to its decision log' "$ORCH"
-  grep -q 'Log a decision the user made in a session pane too' "$ORCH"
+  # brief report logs pane picks by:user itself; the desk logs only what it did not, and marks table decisions
+  grep -q 'logs a session.s dialog picks `by:user` itself. Log only a user decision that it did not log' "$ORCH"
+  grep -q 'Mark your line `via:table` when you decided by the permission table without the lead' "$ORCH"
 }
 
 @test "orch definition: area session briefs carry the profile path" {

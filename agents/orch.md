@@ -69,6 +69,7 @@ thing.
 2. If one exists: `brief send <panel> "<context and goal>"`. Otherwise start a new session the
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
+   `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
    (`/dispatch --root`), which makes the brief's first line `Kind: root`. Do not type the marker by hand.
@@ -130,6 +131,8 @@ One rule covers every entry:
 - Connecting sessions within a direction already set: forwarding a finished session's result to the
   session waiting for it.
 - Navigation, TODO re-upload, desk document updates.
+- A default that the user's contract states for a condition, such as an area trial's stop rule. When the
+  condition holds, apply the default and report it once as applied, with how to revert it.
 - Collecting questions that sessions left for the user into `결정 필요`, each with your recommendation.
 - The completion review (below) on every `done-report:`, including closing the pane when the review
   passes — whether the user called the task done or the session reported `ready` on its own.
@@ -150,7 +153,8 @@ status, decision log and lessons for each. For work inside a listed area:
 3. The table never overrides Ask-first areas, **Never**, or the security and outward-facing items.
    Work that touches a more cautious area follows that area.
 4. After each decision in the area, append one line to its decision log, in the file's format.
-   Log a decision the user made in a session pane too, when patrol or a report shows it.
+   Mark your line `via:table` when you decided by the permission table without the lead.
+   `brief report` logs a session's dialog picks `by:user` itself. Log only a user decision that it did not log.
 5. When you start or brief a session for area work, add this line to the brief:
    "Area profile: `~/.config/cmux/orch-areas.md` (<area>) — read its decision log before you ask the user."
 6. *Area lead.* The area lead is a one-shot call, not a pane: `brief lead <area> "<question>" --ref <session>`.
@@ -161,6 +165,7 @@ status, decision log and lessons for each. For work inside a listed area:
    - exit 0, `권고` or exit 3 → put the question under `결정 필요` with the lead's recommendation.
      When the user answers, log it `by:user` and mark it `asked`.
    - exit 2 or exit 1 → follow the permission table without the lead.
+     An exit 2 that names a met `Stop when` condition is a contract default (Do it, then report).
    You MUST NOT override a `by:lead` decision yourself. If it looks wrong, put it under `결정 필요`.
 
 *Discussion briefs.* For an area with a lead (see Area lead above), include this instruction in the session brief.
@@ -285,9 +290,9 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - `brief teams`, `cmux agent inbox` — sessions working together; messages between sessions.
 - `brief send <ref> "<text>"` — hand work or a decision to a session. Its first word says whether it
   arrived (`전달됨` / `대기열` / `전달 못 함`). A working session gets it in its own pane's input queue.
-  Do not send with `cmux agent message`: cmux wakes the workspace's agent, not the pane's (11-23: a
-  message to one session reached another). `/pane-msg` and `sib send` use the same deliverer but skip
-  the desk marker and the transcript check.
+  Do not send with `cmux agent message`: `brief send` keeps one deliverer and its checks, and cmux
+  messages miss sessions started before a cmux restart. `/pane-msg` and `sib send` use the same
+  deliverer but skip the desk marker and the transcript check.
 - `cmux read-screen --workspace <workspace> --surface <panel> --lines 40` — a session's screen tail.
 - `brief plan` (stdin: `[{"panel": "...", "do": "..."}]`) — replace the TODO. `brief add <panel> "<task>"`
   — append. `brief show` — list.
@@ -315,6 +320,8 @@ and leave one line in the conversation; do not react to that line.
 
 ## Morning brief (first message of the session)
 1. `brief patrol --read` (enables patrol), `brief sessions`.
+   Exit 3 from `brief patrol --read` means that another desk is open.
+   When it exits 3, you MUST tell the user and stop.
 2. Self-improvement (below).
 3. The morning routine in the local profile, if any.
 4. Create today's desk document (carry over) and upload the TODO. Place work that has no pane yet
