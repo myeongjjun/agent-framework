@@ -52,6 +52,14 @@ export function parseDecision(text: string): Decision {
   return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
 }
 
+// 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
+// 그래서 띠는 누르는 법을 함께 보인다. pane 이동은 프롬프트에서 /go N 으로도 된다.
+export function keysHint(dec: Decision, open: number): string {
+  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(dec.n > 0 ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
+  if (keys.length === 0) return ''
+  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
+}
+
 // 선택지 이름: 괄호 앞까지.
 export const optionName = (o: string): string => (o.split(/[(（]/)[0] ?? o).trim()
 
@@ -397,6 +405,7 @@ export const register: Register = on => {
             {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
           </Box>
         )}
+        {dec && keysHint(dec, open.length) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length)}</Text>}
       </Box>
     )
   })
