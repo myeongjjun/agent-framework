@@ -20,15 +20,21 @@
 ## Violations
 
 - Directly creating/editing files in `~/.claude/hooks/`
-- Manually editing the `hooks` section in `~/.claude/settings.json`
+- An agent editing the `hooks` section in `~/.claude/settings.json` (see `no-permission-bypass.md`)
 - Placing hook scripts outside of a category subdirectory
 
 ## Rationale
 
-`sync-hooks.sh --push` regenerates the `settings.json` hooks section from `HOOKS.md`. Manual edits to deployed hooks or settings.json will be overwritten on next push, causing silent drift between source and deployed state.
+`scripts/install.sh` copies each `hooks/<category>/*.sh` to `~/.claude/hooks/<name>`
+(a copy, not a symlink), and `scripts/check-update.sh` re-runs it from cron. A manual
+edit to a deployed copy is overwritten on the next install, and until then the
+deployed copy silently drifts from its source; `scripts/verify.sh` reports that drift.
+install.sh does not register hooks in `~/.claude/settings.json`: wiring an event to a
+hook is a maintainer's change, gated by `no-permission-bypass.md`.
 
 ## Correct Workflow
 
 1. Add/edit hook script in `hooks/<category>/`
-2. Update `hooks/HOOKS.md` manifest if adding new hook
-3. Run `./sync-hooks.sh --push [--profile <name>]`
+2. Update the `hooks/HOOKS.md` manifest if adding a new hook
+3. Run `bash scripts/install.sh` to copy it to `~/.claude/hooks/`
+4. For a new hook, a maintainer registers its entry in `~/.claude/settings.json`
