@@ -115,8 +115,8 @@ HOOK
   cd "$base"
   run bash "$SCRIPT" rev --yes
   [ "$status" -eq 0 ]
-  [[ "$output" == *"agents/tidy.md (last evaluate: revise, ref:eval-2)"* ]]
-  [[ "$output" == *"Deploy skipped: an agent definition under committee evaluation changed."* ]]
+  [[ "$output" == *"agents/tidy.md (last evaluate: revise, ref:eval-2)"* ]] || false
+  [[ "$output" == *"Deploy skipped: an agent definition under committee evaluation changed."* ]] || false
   [ ! -e "$HOME/deploy-log" ]
   grep -qx checked "$HOME/check-log"
   # --deploy: the user approved; hooks run
@@ -125,7 +125,7 @@ HOOK
   git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: tidy r3"
   run bash "$SCRIPT" rev2 --yes --deploy
   [ "$status" -eq 0 ]
-  [[ "$output" == *"--deploy given"* ]]
+  [[ "$output" == *"--deploy given"* ]] || false
   [ "$(cat "$HOME/deploy-log")" = "1" ]
 }
 
@@ -140,7 +140,7 @@ HOOK
   cd "$base"
   run bash "$SCRIPT" plain --yes
   [ "$status" -eq 0 ]
-  [[ "$output" != *"under committee evaluation"* ]]
+  [[ "$output" != *"under committee evaluation"* ]] || false
   [ "$(cat "$HOME/deploy-log")" = "1" ]
   rm -f "$AGENT_PROMOTE_ROSTER"
   wt="$(add_worker_branch "$base" noroster)"

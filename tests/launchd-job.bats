@@ -28,12 +28,12 @@ exe_of() {  # exe_of <plist>
 @test "install writes a launcher named after the label and points the job at it" {
   run python3 -I "$TOOL" install "$T/src/job.plist" --no-load
   [ "$status" -eq 0 ]
-  [[ "$output" == "installed com.example.widget.nightly as example.widget.nightly (not loaded)" ]]
+  [[ "$output" == "installed com.example.widget.nightly as example.widget.nightly (not loaded)" ]] || false
   launcher="$T/launchers/example.widget.nightly"
   [ -x "$launcher" ]
   grep -qF "exec /bin/bash '/opt/widget/run it.sh' nightly \"\$@\"" "$launcher"
   run exe_of "$T/agents/com.example.widget.nightly.plist"
-  [[ "$output" == "['$launcher']" ]]
+  [[ "$output" == "['$launcher']" ]] || false
   grep -q StartCalendarInterval "$T/agents/com.example.widget.nightly.plist"
 }
 
@@ -69,7 +69,7 @@ exe_of() {  # exe_of <plist>
   cp "$T/src/job.plist" "$T/agents/com.example.raw.plist"
   run python3 -I "$TOOL" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *"com.example.raw.plist: runs as 'bash'"* ]]
+  [[ "$output" == *"com.example.raw.plist: runs as 'bash'"* ]] || false
   rm "$T/agents/com.example.raw.plist"
   python3 -I "$TOOL" install "$T/src/job.plist" --no-load
   run python3 -I "$TOOL" check
