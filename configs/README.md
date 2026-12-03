@@ -1,15 +1,19 @@
 # Configs
 
-Shared configuration files for various AI tools and environments.
+Shared configuration sources installed by the L1 framework.
 
 ## Structure
 
-- **claude/**: Claude Code and Claude API configurations
-- **codex/**: Codex-specific settings and preferences
-- **cursorrules/**: Cursor IDE rules and configurations
+| Path | Purpose |
+|---|---|
+| [`claude/statusline.sh`](claude/statusline.sh) | Claude Code statusline: workspace, model, Git state, context and usage, with local health-cache badges. Requires `jq`. |
 
 ## Usage
 
-Store shared configuration files that can be referenced across different projects and environments.
+[`scripts/install.sh`](../scripts/install.sh) copies the statusline to
+`~/.claude/statusline.sh`; a copy written by another layer is preserved.
+The caller supplies Claude's status JSON on stdin. Enabling the statusline
+in Claude settings belongs to the local setup.
 
-TODO: Add configuration management guide.
+cmux profile seeds live in [`cmux/seeds/`](../cmux/seeds/). This directory has
+no Codex settings or Cursor rules.

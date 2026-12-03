@@ -5,8 +5,8 @@
 > baselines installed here are **enforced** on every machine where the
 > maintainer's agents run.
 
-This is **not** a public framework or fork target. It is one person's
-multi-persona agent baseline.
+This public repo is one person's multi-persona agent baseline, not a
+general-purpose framework or fork target.
 
 ## Layering
 
@@ -17,8 +17,7 @@ L1  ── this repo  (cloned anywhere; the path is per machine)
                   AGENTS.md base, critical constraints.
 
 L2  ── persona repos
-        One repo per persona (e.g., ~/personal/dotfiles for a personal
-        persona; another repo for a work persona).
+        One repo per persona; its location is configured per machine.
         A persona may run on N machines.
         Inherits L1, adds persona-specific overlay.
 
@@ -42,29 +41,86 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `skills/codex` | Codex CLI integration. Used in every persona. |
 | `skills/dispatch` | Single-agent sibling launch via sib, with workspace targeting. Used in every persona. |
 | `skills/collab` | Dual-agent same-task cross-review via sib worktrees. Used in every persona. |
-| `bin/sib` | cmux + worktree sibling-agent launcher. Used in every persona. |
+| `skills/agent-scout` | Find candidates or evaluate user-made drafts through the agent committee. |
+| `skills/pane-msg` | Resolve an existing pane and verify message delivery. |
+| [skills/](skills/README.md) | Complete skill inventory and required runtimes. |
+| `bin/sib` | cmux sibling-agent launcher; shares the working directory by default, with worktrees opt-in. |
 | `bin/req-lint` | Check English requirement sentences (RFC 2119 keyword + ASD-STE100 rules) from stdin or in Markdown, English-only agent prose (`--lang`), and that every constraint requirement ID traces to a test (`--trace`). Persona lints call it. |
-| `bin/agent-promote.sh` | Squash-merge a sib worker branch (`sib/<slug>`) into the base branch with a risk scan. Backs `/collab` merges. |
-| `hooks/general/guard-acp-direct-edit.sh` | Block agent edits to `agent-context/`. Force ACP skill use. |
+| `bin/agent-promote.sh` | Squash-merge a sib worker branch (`sib/<slug>`) into the base branch with a risk scan. Backs `/collab` merges; `--no-deploy` skips the target repo's post-merge hooks, so deployment waits for approval. |
+| `bin/agent-scout` | Committee meetings, draft evaluation, trials, installation, role measurements and status board. |
+| `bin/launchd-job` | Register per-user macOS launchd jobs under their own executable names; check for jobs still named after interpreters. |
+| `bin/shared-tree-check` | Pre-commit check for staged files edited by another Claude or Codex session. |
+| `bin/l1-leak-check` | Check commits or tracked files for environment-specific words derived from the local profile. |
+| `hooks/HOOKS.md` | Hook manifest: event, matcher and timeout of each hook below. |
+| `hooks/general/guard-acp-direct-edit.sh` | Warn on (and log) agent edits to `agent-context/`; steer to the ACP skills. |
 | `hooks/general/guard-deployed-artifact-edit.sh` | Block agent edits to deployed runtime (~/.claude/skills, ~/.codex/skills, ...). |
-| `hooks/general/guard-permission-bypass.sh` | Block agent edits to `~/.claude/settings.json`, `hooks/**/*.sh`, `.claude.json`. |
+| `hooks/general/guard-permission-bypass.sh` | Block agent edits to Claude Code settings (`~/.claude/settings*.json`, a project's `.claude/settings.local.json`, `~/.claude.json`), deployed hooks under `~/.claude/hooks/` and Codex hooks (`~/.codex/hooks.json`, `~/.codex/hooks/`). |
 | `hooks/general/guard-cherry-pick.sh` | Warn on ad-hoc `git cherry-pick`; steer to `agent-promote.sh`. |
 | `hooks/general/guard-codex-exec.sh` | Block headless `codex exec` / `codex review`; Codex runs only in a cmux pane (`sib spawn --codex`). |
 | `hooks/general/turn-end-wip-commit.sh` | Auto-commit each turn inside a sib worker worktree so promote squashes cleanly. |
-| `agents/orch.md` | cmux session desk agent (`claude --agent orch`). |
-| `cmux/` | Session desk runtime: `brief`, `brief-mod`, Sessions panel, `morning-brief.sh` (runs `morning-brief.d/*.sh` after the desk), orch seeds, automation rules. |
+| [agents/](agents/README.md) | The `orch` desk and the six `scout-*` committee definitions. |
+| `cmux/` | Session desk runtime: `brief`, area-lead and decision helpers, `brief-mod`, Sessions panel, office view, morning launcher, local-profile seeds and automation rules. |
 | `bin/cmux-automations-merge` | Merge a rule fragment into `~/.cmuxterm/automations.json` by rule id. |
-| `scripts/install.sh` | Pull L1 contents into `~/.claude/`, `~/.codex/`, `~/.local/bin/`. Updates only what it wrote; a target another layer wrote is left alone, so layers install in any order. |
-| `scripts/check-update.sh` | git fetch + detect changes + trigger install. Driven by cron. |
-| `scripts/verify.sh` | Drift verify (checksum). Called from SessionStart hook. |
+| `scripts/install.sh` | Pull L1 contents into `~/.claude/`, `~/.codex/`, `~/.local/bin/`, `~/.config/cmux/`. Updates only what it wrote; a target another layer wrote is left alone, so layers install in any order. |
+| `scripts/check-update.sh` | Fetch the current branch from the first configured remote, fast-forward and install when it differs. Intended for cron or SessionStart wiring. |
+| `scripts/verify.sh` | Check source vs installation snapshot and deployed copies vs source; on macOS, also check launchd job names. |
+| [configs/](configs/README.md) | Shared Claude statusline source. |
+| [plugins/](plugins/README.md), [templates/](templates/README.md) | Reserved directories; no implementations or scaffolds yet. |
+| `docs/` | Design notes and references; see the [index below](#docs-index). |
+| `tests/` | Bats suites, helpers, parallel runner and opt-in live smoke checks. |
+
+## Sibling sessions
+
+Agents start other sessions through `sib spawn`; Codex uses `--codex`.
+`--workdir <path>` selects the directory, `--workspace <id|ref>` selects an
+existing workspace, and `--new-workspace` opens a dedicated one. `--worktree`
+isolates edits for parallel workers. `--effort <level>` sets either runner's
+reasoning effort; without it, the runner's configuration decides.
+
+The desk's workspace is never split: a default spawn from it uses a matching
+workdir workspace or a new workspace, and an explicit desk workspace is refused.
+Every spawned brief inherits `## Language` / `- Reply language:` from the local
+profile when set. `--root` marks proposal-only work for the idea shelf; work that
+applies changes is ordinary work even if its brief began with that flag.
+
+## cmux desk
+
+`cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
+`cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.
+`brief sessions` and `brief tree` show the sessions; `brief send` delivers work.
+The [session report rule](cmux/session-report.md) (installed as `~/.claude/rules/cmux-session-report.md`
+and a marked block in `~/.codex/AGENTS.md`) defines completion reporting
+and who closes a finished pane.
+
+- **Views.** `brief-mod` provides `/go`, `/ping`, `/done`, `/today` and `/desk`.
+  Its prompt band shows the next decision; the Desk pane shows the ordered
+  queue, running work, reservations, shelf, remaining TODOs, seven-day metric
+  bars and evaluation state. Letter and number shortcuts need focus in the
+  band or pane (click or `ctrl+x tab`); choosing a band answer fills the prompt,
+  and Enter sends it. `brief board --json` and `brief evals` supply the metrics.
+  The Sessions sidebar is under `cmux/sidebars/`; `brief tree --popup` opens the
+  office view, with [asset notes](cmux/office/art/README.md).
+- **Area lead.** `brief lead <area> <question|-> [--kind K] [--ref R] [--json] [--dry-run]`
+  reads the local area profile and returns a decision, advice or escalation.
+  `--dry-run` checks boundaries and prints the prompt without calling a model.
+  `brief decided` records a user's decision in that area's Decision log;
+  `agent-scout measure lead` compares recorded user choices with lead advice.
+  See the [area-lead design](docs/area-lead-design.md).
+- **Idea shelf.** Proposal-only sessions save open questions and a restart brief
+  with `brief shelve --title <title> --brief <text|-> --ask <question>` before a
+  `kind: root` report. `--state parked` records deferred work. `brief shelf`
+  lists cards and `brief shelf open <number|name>` resumes one. Applying edits,
+  committing or pushing makes a task ordinary work, which does not go here.
 
 ## Desk reports
 
 A session reports to the desk with `brief report "<text>"` (or `brief report -` for stdin).
+An isolated `/collab` worker reports only to its spawning pane instead.
 
 - **Ledger.** Every report is also appended, as received, to `~/.cache/cmux/brief-ledger.jsonl`: one
   JSON record per line with `seq`, `at`, `panel`, `title`, `cwd` (the folder it was sent from), `text`
-  and `to`. Nothing empties it; the desk drains its own queue. A report that could not be sent is
+  and `to` (`desk` or `caller`), plus, when known, fields such as `session`, `agent`, `state` and
+  `kind`. Nothing empties it; the desk drains its own queue. A report that could not be sent is
   still there.
 - **Subscribers.** `brief ledger --subscriber <name> [--peek|--ack] [--upto <seq>]` prints the records
   after that subscriber's cursor. The default and `--ack` move the cursor after the output succeeds;
@@ -75,23 +131,74 @@ A session reports to the desk with `brief report "<text>"` (or `brief report -` 
   `## Report fields`, a `- Tracked roots:` line and a `- Required fields:` line. A done-report sent
   from under a tracked root without a required field gets one warning line and is still sent.
 
-The [local profile template](cmux/seeds/orch-local.md) shows both the `Agent calls` entry format
-(text the desk adds to a session's work when a condition holds) and the report-field declaration.
+The [local profile template](cmux/seeds/orch-local.md) shows the `Agent calls` entry format:
+`when`, `place`, `text` and optional `score`. A `placement` command contributes its output to
+the brief; `brief head` inserts instructions; `completion review` sends instructions before
+closing. Empty text disables an entry. The template also declares report fields and reply language.
 
 ## Install / update flow
 
 ```
-Maintainer pushes L1 change → github.com/myeongjjun/agent-framework
+Maintainer pushes L1 change → configured remote
                                       ↓
 On every machine:
-   1. cron + SessionStart hook call check-update.sh
-   2. check-update.sh: git fetch → diff → if changed, run install.sh
-   3. install.sh: atomic pull into ~/.claude/, ~/.codex/, ~/.local/bin/
-   4. SessionStart hook calls verify.sh: checksum vs origin → alert on drift
+   1. locally configured cron or SessionStart calls check-update.sh
+   2. check-update.sh: git fetch → compare → git pull --ff-only → install.sh
+   3. install.sh: per-file copies and symlinks into runtime locations
+   4. verify.sh: source vs saved checksums, then deployed copies vs source
 ```
 
-L1 changes are **forced** within the next session-start (or cron interval),
-whichever comes first.
+Run from the clone:
+
+```bash
+bash scripts/install.sh            # install the baseline
+bash scripts/check-update.sh --strict  # update; report failures with a non-zero exit
+bash scripts/verify.sh             # check installation drift
+```
+
+Cron and SessionStart wiring belong to the local setup; `install.sh` does not
+register them. Updates require a reachable remote, a clean tracked working tree
+and a fast-forwardable branch. Failures are logged to `~/.claude/.framework-check.log`;
+without `--strict`, update failures return zero. Other layers' copied targets
+are preserved. Seeds are copied once into `~/.local/share/cmux/orch/` and linked
+from `~/.config/cmux/`, so local profile edits survive later installs.
+
+The scripts use Bash, Python 3, Git and standard command-line tools; `jq` is
+used by the session tools and statusline, and updates require `timeout`.
+The Python tools use only the standard library. Session workflows additionally
+need cmux and the corresponding Claude/Codex CLI; launchd operations require macOS.
+
+## Checks
+
+```bash
+tests/run.sh                         # parallel Bats suite (requires bats)
+python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
+python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
+python3 -I bin/req-lint --trace
+bin/l1-leak-check                    # outgoing commits, default origin/main..HEAD
+bin/l1-leak-check --tree             # current contents of tracked files
+claude plugin test cmux/brief-mod    # mod tests, including rendered band/Desk view checks
+```
+
+The Bats suite stubs cmux and uses temporary homes. Live smoke checks in
+`tests/live-smoke.sh` need a desktop and authenticated CLIs and are not run by CI.
+The mod view check verifies drawn sections and shortcut hints, not live focus
+switching. `shared-tree-check` checks staged files when invoked by a pre-commit
+hook; its Codex evidence covers `apply_patch` file changes, not shell edits.
+
+## Docs index
+
+These are design notes and references; current commands live in the tool help
+and skills, and historical measurements are not runtime guarantees.
+
+| Document | Subject |
+|---|---|
+| [Agent control](docs/agent-control-one-path.md) | One agent control path and its bounded exceptions. |
+| [Agent lifecycle](docs/agent-hr-design.md) | Committee discovery, evaluation, role contracts and measurements. |
+| [Area lead](docs/area-lead-design.md) | Area profiles, delegated decisions and evaluation. |
+| [cmux CLI](docs/cmux-cli-reference.md) | Workspace and pane lookup, delivery and verification. |
+| [Sibling placement](docs/sib-dispatch-improvement.md) | Workdir and workspace targeting design. |
+| [Spawn timing](docs/sib-spawn-timing.md) | Prompt-delivery timing investigation and live smoke checks. |
 
 ## ADR / constraint conventions
 

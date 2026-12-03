@@ -1,15 +1,7 @@
 # Templates
 
-Project templates for quick scaffolding of new skills, agents, and plugins.
+Reserved directory; it currently contains only this README.
 
-## Structure
-
-- **skill-template/**: Template for creating new Claude Code skills
-- **agent-template/**: Template for creating custom agents
-- **plugin-template/**: Template for creating plugins and MCP servers
-
-## Usage
-
-Copy templates as starting points for new projects. Customize as needed.
-
-TODO: Add template usage guide and examples.
+There are no skill, agent or plugin scaffolds to copy here. ACP templates
+live with their [skills](../skills/README.md); machine-local desk profile
+seeds live in [`cmux/seeds/`](../cmux/seeds/).
