@@ -118,8 +118,8 @@ codex_patch() {
   [ "$status" -eq 0 ]
 }
 
-@test "a Bash call that cd-s into a scratchpad copy while another session edits the tree → passes (12-01)" {
-  # Real 12-01 line: session B ran its sib-spawn timing from a worktree copy in its scratchpad
+@test "a Bash call that cd-s into a scratchpad copy while another session edits the tree → passes" {
+  # Shape of a real line: session B ran its sib-spawn timing from a worktree copy in its scratchpad
   # (cwd recorded as the shared tree, then `cd`). For 2.5 min, session A edited bin/sib and
   # tests/sib-spawn.bats in the shared tree; B's bashEditDiff recorded those files. B's command
   # names tests/sib-spawn.bats (the copy) and holds "sib" only inside that name.
@@ -283,7 +283,7 @@ edit_bash_at() {
   [ "$status" -eq 0 ]
 }
 
-@test "a git operation in another tree (a scratchpad worktree, or one nested in this tree) → passes (12-01 shape)" {
+@test "a git operation in another tree (a scratchpad worktree, or one nested in this tree) → passes" {
   now=$(date +%s)
   W="$T/scratchpad/merge-wt"; git worktree add -q --detach "$W" HEAD
   N="$R/.claude/worktrees/x"; mkdir -p "$R/.claude/worktrees"; git worktree add -q --detach "$N" HEAD
@@ -314,8 +314,8 @@ edit_bash_at() {
   [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
 }
 
-@test "a Bash call that edits a file and commits it in the same command → its result time does not count (12-01)" {
-  # Real 12-01 line: `sed -i ... bin/shared-tree-check && git commit --only ...` started at
+@test "a Bash call that edits a file and commits it in the same command → its result time does not count" {
+  # Shape of a real line: `sed -i ... bin/shared-tree-check && git commit --only ...` started at
   # 20:55:57.014, committed at 20:55:57 (git keeps whole seconds) and recorded its result at 20:55:59.
   now=$(date +%s)
   echo fixed >>bin/tool
@@ -349,8 +349,8 @@ with open(out, "a") as fh:
 PY
 }
 
-@test "a Bash call that only sends a message naming tree files → passes; a real edit next to a message still counts (12-01)" {
-  # Real 12-01 line (shortened): session B wrote a message into its scratchpad with
+@test "a Bash call that only sends a message naming tree files → passes; a real edit next to a message still counts" {
+  # Shape of a real line (shortened): session B wrote a message into its scratchpad with
   # `cat > port.md <<'EOF'` and sent it with sib send. The text names tests/brief-report.bats,
   # and holds "cmux" and "brief" as prose words. Meanwhile session A edited cmux/brief and
   # tests/brief-report.bats; B's bashEditDiff recorded them.

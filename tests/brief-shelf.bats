@@ -207,7 +207,7 @@ EOF
   [[ "$output" == "선반 1개(이번 주 새로 1) · 가장 오래된 것: Idea shelf for design talks (brief shelf open 1)" ]]
 }
 
-@test "close gate: kind: root or parked quoted in the report body is not a root report (11-25)" {
+@test "close gate: kind: root or parked quoted in the report body is not a root report" {
   python3 "$BRIEF" report "done-report: ready
 kind: work
 did: close gate (kind: root·parked 보고는 카드 없으면 거부), done-report: parked 로 보고하게 함" >/dev/null
@@ -226,7 +226,7 @@ kind: root" >/dev/null
   [ "$status" -eq 0 ]
 }
 
-@test "shelve: a desk-placed session's card quotes the user's words from the brief's Context, not the preamble (11-25)" {
+@test "shelve: a desk-placed session's card quotes the user's words from the brief's Context, not the preamble" {
   cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<'EOF2'
 {"type":"user","timestamp":"2025-11-19T01:00:01Z","message":{"content":"Before the first search or edit, call the scope checker with this brief. Context: 사용자의 말(11-25): '설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?' 지금 데스크는 바로 닫는다. Goal: 조사한다. --- completion contract (from sib) --- Scope: one task"}}
 EOF2
@@ -234,9 +234,9 @@ EOF2
   grep -q '^- 시작한 말 (사용자): "설계 논의는 따로 보관하고 나중에 열어 보고 싶어. 데스크 조정이 필요하겠지?"$' "$SHELF"/*.md
 }
 
-# 11-25 (ADR-011): placed as research, the user approved applying in the pane, the session committed and pushed and
+# Replay (ADR-011): placed as research, the user approved applying in the pane, the session committed and pushed and
 # asked the user where to run the sync. The desk then told it the task was new-root; it wrote a card with the
-# pending question as an open question, reported kind: root, and the desk closed it 12 minutes after the user's input.
+# pending question as an open question, reported kind: root, and the desk closed it minutes after the user's input.
 ago() {  # BSD date -r, then GNU date -d @ (CI)
   local t=$(( $(date -u +%s) - $1 ))
   date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ
@@ -263,7 +263,7 @@ running: 없음. 사용자에게 물은 것 1건: 동기화 자동 실행처 —
 remaining: none" >/dev/null
 }
 
-@test "applied-work replay (11-25): an applied session cannot write a shelf card" {
+@test "applied-work replay: an applied session cannot write a shelf card" {
   applied_session
   run shelve
   [ "$status" -eq 1 ]
@@ -271,7 +271,7 @@ remaining: none" >/dev/null
   [ -z "$(ls "$SHELF" 2>/dev/null)" ]
 }
 
-@test "applied-work replay (11-25): a kind: root report from an applied session does not close, even with a card" {
+@test "applied-work replay: a kind: root report from an applied session does not close, even with a card" {
   applied_session
   mkdir -p "$SHELF"
   printf '<!-- shelf: {"session": "sid-a"} -->\n# docs\n- 새로 시작용 브리프:\n  restart here\n' > "$SHELF/251125-docs.md"
@@ -298,14 +298,14 @@ with open(sys.argv[1], "a") as f:
 PY2
 }
 
-@test "shelve (12-01): 'git commit' inside a heredoc or a quoted message is not a commit; the card is written" {
+@test "shelve: 'git commit' inside a heredoc or a quoted message is not a commit; the card is written" {
   words_session
   run shelve
   [ "$status" -eq 0 ]
   [ -n "$(ls "$SHELF")" ]
 }
 
-@test "shelve (12-01): a real commit after cd, with git -C, or a merge still blocks the card" {
+@test "shelve: a real commit after cd, with git -C, or a merge still blocks the card" {
   for c in 'cd ~/work && git -C . commit -qm x' 'if true; then git merge --ff-only topic; fi' 'git -C ~/work cherry-pick abc'; do
     rm -rf "$SHELF"
     python3 -c 'import json,sys; print(json.dumps({"type":"assistant","timestamp":"2025-11-25T02:05:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":sys.argv[1]}}]}}))' "$c" \

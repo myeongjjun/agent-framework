@@ -32,8 +32,8 @@
 # ${XDG_DATA_HOME:-~/.local/share}/pane-msg/ and the pane gets one line —
 # the message head (so markers like "done-request:" stay visible) plus the
 # file path. A long typed message outgrows a narrow or short pane's input
-# box, its head scrolls away, and the landed check can never pass (11-20,
-# 11-21: panes ~12 columns wide). On a failed landed check the typed text is
+# box, its head scrolls away, and the landed check can never pass (seen
+# in panes about 12 columns wide). On a failed landed check the typed text is
 # cleared from a Claude input box (Esc Esc), so nothing is left half-sent.
 #
 # Exit codes:

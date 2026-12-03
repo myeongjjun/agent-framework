@@ -247,7 +247,7 @@ started() {  # $1 session id, $2 ISO time of its first transcript line
   [[ "$output" == *"\"note\":\"$long\""* ]]
 }
 
-# /collab workers (sib spawn --worktree) report to the pane that spawned them, never the desk (12-01).
+# /collab workers (sib spawn --worktree) report to the pane that spawned them, never the desk.
 collab_worker() {  # a git worktree sib manages, its state naming the spawner surface:5
   export XDG_DATA_HOME="$HOME/xdg"; WT="$HOME/wt"
   mkdir -p "$XDG_DATA_HOME/sib/state" "$WT/sub"

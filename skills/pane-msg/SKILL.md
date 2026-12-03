@@ -258,8 +258,8 @@ On `UNCONFIRMED` (exit 5), report it as is and attach a screen snapshot
   plain-send fallback; `--queue` passes through), and `brief send` (the
   desk) calls it — `--queue` for a working session, never
   `cmux agent message`, to keep one deliverer. cmux 0.65.2 delivers per
-  surface (12-01 probe: two panes in one workspace each got only their own
-  message); the 11-23 read of a desk message by another session is history.
+  surface (a probe of two panes in one workspace: each got only its own
+  message); an earlier read of a desk message by another session is history.
 - **`/collab`** — orchestrates its own workers via sib; it uses
   `pane-deliver.sh` for mid-flight nudges to a worker.
 

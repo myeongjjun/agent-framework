@@ -64,7 +64,7 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   [[ "$output" == *"no work signal"* ]]
 }
 
-@test "a long message goes to a file; the pane gets one line with its head and path (11-20, 11-21)" {
+@test "a long message goes to a file; the pane gets one line with its head and path" {
   export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
   MSG="done-request: $(printf 'padding words to make it long %.0s' $(seq 1 20))the very end"
   export CMUX_STUB_SCREEN="$IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 CMUX_STUB_SCREEN2=@echo \
@@ -104,7 +104,7 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "^cmux send " "$CMUX_STUB_LOG"
 }
 
-@test "an unsent earlier message of ours in the box is cleared and the send retried (11-23 holds text)" {
+@test "an unsent earlier message of ours in the box is cleared and the send retried (box holds text)" {
   export CMUX_STUB_SEND_HOLDS=1 \
     CMUX_STUB_SCREEN=$'❯ done-request: an old request from a desk\n  that has since closed\n──────────────────────' \
     CMUX_STUB_SCREEN_AFTER_ESCAPES=2 CMUX_STUB_SCREEN4=@echo \
@@ -124,7 +124,7 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "send-key" "$CMUX_STUB_LOG"
 }
 
-@test "a refused send leaves no pointer file behind (11-24 orphan file)" {
+@test "a refused send leaves no pointer file behind (no orphan file)" {
   export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"
   MSG="done-request: $(printf 'padding words to make it long %.0s' $(seq 1 20))the very end"
   export CMUX_STUB_SEND_HOLDS=1 CMUX_STUB_SCREEN=$'❯ my own half-typed thought\n──────────────────────'
@@ -151,10 +151,10 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "send-key" "$CMUX_STUB_LOG"
 }
 
-# --- one deliverer: the two 11-23 screens -------------------------------------
+# --- one deliverer: two recorded screens ----------------------------------------
 # sib spawn exited 5 on '…i[Pasted text #1].': the last chunk ('.') was typed
 # after the folded one, so the tail was neither drawn nor right before the rule.
-@test "a placeholder followed by the message's last chunk is submitted (11-23 '[Pasted text #1].')" {
+@test "a placeholder followed by the message's last chunk is submitted ('[Pasted text #1].')" {
   MSG="do the task. --- completion contract (from sib) --- the desk checks the report against reality and closes it."
   export PANE_DELIVER_INLINE_MAX=100000 CMUX_STUB_SCREEN="$IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
     CMUX_STUB_SCREEN2=$'❯ do the task. --- completion contract (from sib) --- the desk\n  i[Pasted text #1].\n──────────────────────\n  ⚡Opus 5.5' \
@@ -172,12 +172,12 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "send-key .* enter" "$CMUX_STUB_LOG"
 }
 
-# 11-23 live screen: a pane 4 columns wide wraps the box at 2 characters a
+# A live screen: a pane 4 columns wide wraps the box at 2 characters a
 # line; the head scrolls away and no '↑ N more' marker fits on the rule.
 NARROW=$'  ma\n  in\n  d \n  of\n  it\n────\n❯ \n────'
 narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
 
-@test "a 4-column pane whose head scrolled away (no fold marker) is submitted (11-23)" {
+@test "a 4-column pane whose head scrolled away (no fold marker) is submitted" {
   export CMUX_STUB_SCREEN="$NARROW" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
     CMUX_STUB_SCREEN2="$(narrow_box "${MSG: -40}")"$'\n────' \
     CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3=$'  ✻\n  Co\n  ok\n────\n❯ \n────'
@@ -186,7 +186,7 @@ narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
   [[ "$output" == *DELIVERED* ]]
 }
 
-# 11-24 leftover: a 2-column pane draws its empty box as '❯…'; no character
+# Leftover case: a 2-column pane draws its empty box as '❯…'; no character
 # of the message can ever show, so typing only leaves a draft behind.
 @test "a 2-column pane is refused before anything is typed" {
   export CMUX_STUB_SCREEN=$'❯…\n──'
@@ -221,13 +221,13 @@ narrow_box() { printf '%s' "$1" | tr -d ' ' | fold -w 2 | sed 's/^/  /'; }
   [[ "$output" == *DELIVERED* ]]
 }
 
-# --- approval screens vs. an answer that quotes one (11-25) -------------------
+# --- approval screens vs. an answer that quotes one ---------------------------
 # An idle pane whose last answer told the user to press "Yes, I trust this
 # folder" in another pane was refused twice as an approval screen. A dialog
 # replaces the input box, so the answer above a drawn box is not a dialog.
 RULE='──────────────────────────────────────────────'
 
-@test "an idle pane whose last answer quotes a trust dialog is not an approval screen (11-25)" {
+@test "an idle pane whose last answer quotes a trust dialog is not an approval screen" {
   export CMUX_STUB_SCREEN="스텁 시험 pane 은 지금 폴더의 신뢰 확인 창에서 멈춰 있습니다. 이 확인은 사용자가 할 일입니다.
 
   - 그 pane에서 \"Yes, I trust this folder\"를 한 번 눌러 주세요.

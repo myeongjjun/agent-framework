@@ -102,9 +102,9 @@
    `brief send`·`/pane-msg` 는 그 위의 이름만 남는다. 이게 먼저여야 4·5 단계가 같은 전달 확인을 얻는다.
    **완료**: `sib spawn` 의 첫 글·`sib send`·`brief send` 가 모두 `pane-deliver.sh` 를 부른다(`sib send` 의 맨
    `cmux send` 대체 경로 삭제). `brief send` 는 일하는 세션에도 `cmux agent message` 대신 그 pane 의 입력 대기열(`--queue`)을
-   쓴다: 전달기를 하나로 두기 위해서다. 11-23 에는 한 pane 으로 보낸 `cmux agent message` 를 같은 워크스페이스의 다른
+   쓴다: 전달기를 하나로 두기 위해서다. 처음에는 한 pane 으로 보낸 `cmux agent message` 를 같은 워크스페이스의 다른
    에이전트가 읽어, cmux 가 pane 이 아니라 워크스페이스의 에이전트를 깨운다고 보았다. 지금은 아니다: cmux 0.65.2 로
-   12-01 에 한 워크스페이스의 두 pane 에 각각 보내 보니 각 pane 이 자기 메시지만 받았다(surface 단위 전달). 도착 확인은
+   한 워크스페이스의 두 pane 에 각각 보내 보니 각 pane 이 자기 메시지만 받았다(surface 단위 전달). 도착 확인은
    '보내기 전에 없던 꼬리가 새로 보임'과 '붙여넣기 자리표시 뒤가 글의 끝'을 더해, `…[Pasted text #1].` 와 아주 좁은 pane 을 통과한다.
    남은 것: `brief report`·순찰 알림의 데스크행 `cmux agent message` 는 5단계(보고)에서 본다.
 4. **위원회를 한 길로** — `agent-scout` 의 claude 위원도 `run_pane()` 으로(`sib spawn` + 결과 파일).
