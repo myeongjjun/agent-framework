@@ -107,6 +107,9 @@
                                     보내지 않은 글이 있으면 닫지 않고 그 글을 보여 준다(exit 1. 사용자가 쓰는 중일 수
                                     있다). 쓰다 만 글이 아님을 확인했을 때만 --drop-unsent 로 넘긴다(--now 도 같다).
                                     Claude Code 의 프롬프트 제안(cmux 입력 상태가 empty)은 보내지 않은 글이 아니다.
+                                    pane 이 워크스페이스의 마지막 surface 면 워크스페이스째 닫는다(전역 dock pane 은
+                                    세지 않는다). 그래도 닫기에 실패하면 검토 기록은 남겨, 그 pane 을 다른 명령(sib
+                                    kill 등)이 닫아도 board·audit 이 검토 거친 닫힘으로 센다.
                             --now   검토를 건너뛰고 바로 끝낸다(내가 직접 쓸 때만. 일하는 중이면 거부, --force).
                             --undo  완료 표시를 되돌린다.   here 는 지금 이 pane.
   brief patrol              순찰 신호. 지난번 이후 턴이 끝났거나 닫히거나 새로 생긴 세션을 모아 두고,
@@ -162,6 +165,11 @@
                             일 없음' 답, 사용자가 끝내라고 한 뒤의 보고 다음, 사용자 입력 없이 BRIEF_HELD_MIN(기본 60)분
                             넘게 열린 구간. 닫힌 세션의 구간과 지금 열린 세션(오늘만)을 함께 보이고 board 에도 줄이 있다.
                             사용자가 끝내라고 한 뒤의 not-ready 는 일이 남은 채 닫음으로 세지 않는다.
+  brief recount-reviews <데스크 대화 기록.jsonl>... [--day YYYY-MM-DD] [--apply]
+                            닫기가 실패해(`brief done --verified` 는 검토를 받았지만 pane 은 다른 명령이 닫음) 검토 없이
+                            닫힌 것으로 남은 기록을 다시 센다. 데스크 대화 기록에서 출력에 '완료:'·'닫기 실패'가 남은
+                            `brief done <panel id> --verified "<검토>"` 호출을 찾아, 같은 pane 의 검토 없는 닫힘 기록이
+                            그 뒤 30분 안(앞 2분 허용: 같은 명령 안의 sib kill)에 있으면 그 검토를 넣는다(recounted 에 출처). 기본은 미리 보기.
   brief closed --ack        보고에 넣은 뒤 부른다: 마지막 --unreported 로 본 것까지 보고한 것으로 표시한다
                             (그 사이 새로 닫힌 것은 다음 --unreported 에 남는다).
   brief show                현재 목록 출력.
@@ -2107,6 +2115,81 @@ def audit(day=None, fresh=False, recs=None):
     return out
 
 
+RECOUNT_WINDOW = (-120, 1800)  # 검토(`brief done --verified` 의 결과 시각) 기준으로 닫힘 기록이 들어올 수 있는 구간(초)
+DONE_CALL = re.compile(r'''brief done\s+("[^"]*"|'[^']*'|[^\s"';&|]+)(?:\s+--[a-z-]+)*\s+--verified\s+("(?:[^"\\]|\\.)*"|'[^']*')''')
+
+
+def desk_reviews(path):
+    """데스크 대화 기록에서 검토를 거친 `brief done <panel> --verified "<검토>"` 호출: [{"at", "panel", "note"}], 건너뛴 것.
+    출력에 '완료:' 나 '닫기 실패' 가 호출 수만큼 있을 때만 검토가 기록된 것으로 본다(거부는 그 전에 끝난다)."""
+    uses, out, skipped = {}, [], []
+    for l in open(path, errors="replace"):
+        try:
+            e = json.loads(l)
+        except ValueError:
+            continue
+        c = (e.get("message") or {}).get("content")
+        for b in c if isinstance(c, list) else []:
+            if b.get("type") == "tool_use" and "brief done" in str((b.get("input") or {}).get("command", "")):
+                uses[b["id"]] = b["input"]["command"]
+            elif b.get("type") == "tool_result" and b.get("tool_use_id") in uses:
+                text = b.get("content")
+                text = text if isinstance(text, str) else "\n".join(x.get("text", "") for x in text or [] if isinstance(x, dict))
+                calls = DONE_CALL.findall(uses[b["tool_use_id"]])
+                if not calls:
+                    continue
+                if max(text.count("완료: "), text.count("닫기 실패")) < len(calls):
+                    skipped.append(f"{e.get('timestamp', '?')} 검토 기록 흔적이 호출 수보다 적음: {uses[b['tool_use_id']][:90]}")
+                    continue
+                try:
+                    at = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                except (KeyError, ValueError):
+                    continue
+                for ref, note in calls:
+                    ref, note = ref.strip("\"'"), note[1:-1].replace('\\"', '"')
+                    out.append({"at": at, "panel": ref, "note": note})  # 번호·이름은 어느 pane id 와도 맞지 않는다
+    return out, skipped
+
+
+def recount_reviews(paths, day=None, apply=False):
+    """닫기가 실패해 검토 없이 닫힌 것으로 남은 기록을, 데스크 대화 기록의 검토로 다시 센다.
+    맞춘 기록에 verified·recounted 를 넣고(apply) 그 판정 캐시를 지운다. 맞춘 [(기록, 검토)] 과 건너뛴 이유를 돌려준다."""
+    revs, skipped = [], []
+    for p in paths:
+        r, s = desk_reviews(p)
+        revs += [dict(x, src=os.path.basename(p)) for x in r]
+        skipped += s
+    lines = open(CLOSED).read().splitlines()
+    recs = [json.loads(l) if l.strip() else None for l in lines]
+    hits, used = [], set()
+    for rv in sorted(revs, key=lambda x: x["at"]):
+        lo, hi = rv["at"] + RECOUNT_WINDOW[0], rv["at"] + RECOUNT_WINDOW[1]
+        i = next((i for i, r in enumerate(recs) if r and i not in used and not r.get("verified")
+                  and (r.get("panel") or "").lower() == rv["panel"].lower() and lo <= r.get("at", 0) <= hi
+                  and (not day or board_day(r["at"]) == day)), None)
+        if i is not None:
+            used.add(i)
+            hits.append((i, rv))
+    if apply and hits:
+        for i, rv in hits:
+            recs[i] = dict(recs[i], verified=rv["note"], recounted={"from": rv["src"], "review_at": int(rv["at"])})
+        with open(CLOSED + ".tmp", "w") as f:
+            for l, r in zip(lines, recs):
+                f.write((json.dumps(r, ensure_ascii=False) if r else l) + "\n")
+            f.writelines(l + "\n" for l in open(CLOSED).read().splitlines()[len(lines):])  # 읽는 사이 붙은 줄
+        os.replace(CLOSED + ".tmp", CLOSED)
+        try:
+            cache = json.load(open(AUDIT))
+            for i, _ in hits:
+                cache.pop(audit_key(recs[i]), None)
+            with open(AUDIT + ".tmp", "w") as f:
+                json.dump(cache, f, ensure_ascii=False)
+            os.replace(AUDIT + ".tmp", AUDIT)
+        except (OSError, ValueError):
+            pass
+    return [(recs[i], rv) for i, rv in hits], skipped
+
+
 def audit_line(a):
     """판정 한 건을 사람이 읽는 한 줄로."""
     head = {"left": "일이 남은 채 닫음", "unreported": "보고 없이 닫음(남은 것은 못 찾음)", "ok": "문제 없음",
@@ -2350,7 +2433,7 @@ def request_close(s):
                    + ". 데스크가 화면과 작업 폴더를 직접 확인한 뒤 --verified 로 완료 처리하세요")
 
 
-def log_closed(s, note, closed, check=None):
+def log_closed(s, note, closed, check=None, **extra):
     """완료 기록: 무엇이 언제 어떻게 검토되어 끝났는지. `brief closed` 가 보여 준다.
     check 는 검토 없이 닫힌 pane 을 도구가 닫힌 자리에서 대조한 결과다(close_check)."""
     rec = {k: s.get(k) for k in ("panel", "title", "cwd", "agent", "session")} | {"at": int(time.time()), "closed": closed}
@@ -2358,6 +2441,7 @@ def log_closed(s, note, closed, check=None):
         rec["verified"] = note
     if check is not None:
         rec["check"] = check
+    rec.update(extra)
     card = shelf_of(s)
     if card or is_root(s):  # 새 뿌리 일: `brief closed` 가 🌱 로 보이고 카드로 다시 연다
         rec["kind"] = "root"
@@ -2395,19 +2479,32 @@ def close_session(s, force, note=None):
     if s["state"] != "idle" and not force and not own:
         return f"닫지 않음: 세션이 {s['state']} 상태입니다 (그래도 닫으려면 --force)"
     snap = closing_snapshot(s)  # 닫기 전에 도구가 찍는 증거(입력 칸·질문·git): `brief audit` 이 데스크와 따로 판정한다
-    r = cmux("rpc", "surface.list", json.dumps({"workspace_id": s["workspace"]}))
-    try:
-        alone = len(json.loads(r.stdout).get("surfaces", [])) <= 1
-    except ValueError:
-        alone = False
-    if alone:  # 마지막 pane 이면 빈 워크스페이스가 남지 않게 워크스페이스째 닫는다
-        r = cmux("close-workspace", "--workspace", s["workspace"], "--force")
+    close_ws = lambda: cmux("close-workspace", "--workspace", s["workspace"], "--force")
+    if only_surface(s):  # 마지막 pane 이면 빈 워크스페이스가 남지 않게 워크스페이스째 닫는다
+        r = close_ws()
     else:
         r = cmux("close-surface", "--surface", s["panel"], "--workspace", s["workspace"], "--force")
+        if r.returncode and "last surface" in r.stderr:  # 목록을 잘못 읽었어도 cmux 가 마지막이라 하면 워크스페이스째
+            r = close_ws()
     if r.returncode:
-        return "닫기 실패: " + r.stderr.strip()
+        why = "닫기 실패: " + r.stderr.strip()
+        if note is not None:  # 검토는 끝났다: 다른 명령(sib kill 등)이 이 pane 을 닫아도 검토 거친 닫힘으로 센다
+            log_closed(s, note, False, check=snap, close_failed=r.stderr.strip()[:200])
+            why += " (검토 기록은 남김: 이 pane 을 다른 명령으로 닫아도 검토 거친 닫힘으로 셉니다)"
+        return why
     log_closed(s, note, True, check=snap)
     return None
+
+
+def only_surface(s):
+    """그 pane 이 워크스페이스의 하나뿐인 surface 인가. 전역 dock pane(dock_scope)은 모든 워크스페이스의 목록에
+    끼어 나오므로 세지 않는다(그것까지 세면 혼자인 pane 을 '마지막 아님'으로 보고 close-surface 가 거부된다)."""
+    r = cmux("rpc", "pane.list", json.dumps({"workspace_id": s["workspace"]}))
+    try:
+        ids = [i.lower() for p in json.loads(r.stdout)["panes"] if not p.get("dock_scope") for i in p.get("surface_ids", [])]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return ids == [s["panel"].lower()]
 
 
 # ── 제어 구조 화면 (brief tree) ──────────────────────────────────────────────
@@ -4962,6 +5059,18 @@ def main(argv):
             print(f"{'! ' if (a['verdict'] == 'left' and a['by'] != 'caller') or a.get('held') else '  '}"
                   f"{time.strftime('%m-%d %H:%M', time.localtime(a['at']))}  {a['title']}"
                   f"\n    {audit_line(a)}" + (f"\n    {resume_cmd(rec)}" if resume_cmd(rec) else ""))
+    elif cmd == "recount-reviews":  # 닫기가 실패해 검토 없이 닫힌 것으로 남은 기록을 데스크 대화 기록으로 다시 센다
+        day = argv[argv.index("--day") + 1] if "--day" in argv else None
+        paths = [a for a in argv[2:] if not a.startswith("--") and a != day]
+        if not paths:
+            sys.exit("brief: 데스크 대화 기록(.jsonl)을 하나 이상 주세요. 예: brief recount-reviews ~/.claude/projects/<p>/<세션>.jsonl --day 2026-12-03")
+        hits, skipped = recount_reviews(paths, day, apply="--apply" in argv)
+        for r, rv in hits:
+            print(f"{time.strftime('%m-%d %H:%M', time.localtime(r['at']))}  {r.get('title')}  ← 검토 "
+                  f"{time.strftime('%H:%M', time.localtime(rv['at']))}: {rv['note'][:80]}")
+        for s in skipped:
+            print("  건너뜀: " + s)
+        print(f"검토 거친 닫힘으로 다시 셈 {len(hits)}건" + (" (적용함)" if "--apply" in argv else " (미리 보기: --apply 로 적용)"))
     elif cmd == "closed":
         try:
             recs = [json.loads(l) for l in open(CLOSED) if l.strip()]

@@ -31,7 +31,9 @@ case "$1 $2" in
   "rpc workspace.list") echo '{"workspaces":[]}' ;;
   "rpc surface.list") echo '{"surfaces":[{"id":"x"},{"id":"y"}]}' ;;
   "rpc surface.input_state") [ -f "$STUB/input_state" ] && printf '{"surface_id":"AAAA-PANEL","state":"%s"}' "$(cat "$STUB/input_state")" ;;
+  "rpc pane.list") [ -f "$STUB/pane_list" ] && cat "$STUB/pane_list" ;;
   read-screen*) cat "$STUB/screen.txt" ;;
+  close-surface*) if [ -f "$STUB/close_surface_err" ]; then cat "$STUB/close_surface_err" >&2; exit 1; fi ;;
   *) : ;;
 esac
 EOF
@@ -459,4 +461,134 @@ assert day[1:3]==[1,1] and d['left']==1, d['days']"
   # nothing was closed on those days: the recount is 0 every day, so every bar is the lowest one
   [[ "$output" == *"닫기 검사: 데스크가 닫음 0 · 일이 남은 채 닫음 0 · 보고 없이 닫음 0 · 3일 ▁▁▁"* ]] || false
   [[ "$output" == *"끝났는데 열어 둠: 0건"*"3일 ▁▁▁"* ]]
+}
+
+# --- closing the last surface of a workspace, and reviews whose close another command made ---
+
+LAST='Error: invalid_state: Cannot close the last surface'
+done_transcript() {
+  transcript <<EOF
+$(line assistant 2026-11-19T01:00:00Z '[{"type":"text","text":"done-report: ready | did: x"}]')
+EOF
+}
+# A's pane alone in its workspace, plus the global dock panes cmux lists in every workspace.
+alone_with_dock() {
+  echo '{"panes":[{"surface_ids":["AAAA-PANEL"]},{"dock_scope":"global","surface_ids":["DOCK-1"]},{"dock_scope":"global","surface_ids":["DOCK-2"]}]}' > "$STUB/pane_list"
+}
+board_done() { python3 "$BRIEF" board | grep '오늘 완료'; }
+by() { python3 -c "import json,sys; print(json.load(sys.stdin)[0]['by'])"; }
+sib_killed() {
+  mkdir -p "$HOME/.local/share/sib"
+  printf '{"at":%s,"slug":"task-a","panel":"AAAA-PANEL","workdir":"%s"}\n' "$(date +%s)" "$repo" > "$HOME/.local/share/sib/killed.jsonl"
+}
+
+@test "done --verified: the only surface of its workspace (beside global dock panes) closes the workspace" {
+  done_transcript
+  alone_with_dock
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"세션 닫음"* ]] || false
+  grep -q 'close-workspace --workspace W1 --force' "$STUB/calls"
+  ! grep -q close-surface "$STUB/calls" || false
+  grep -q '"verified": "report matches"' "$HOME/.cache/cmux/brief-closed.jsonl"
+}
+
+@test "done --verified: a pane beside another real pane closes only its surface" {
+  done_transcript
+  echo '{"panes":[{"surface_ids":["AAAA-PANEL"]},{"surface_ids":["OTHER"]},{"dock_scope":"global","surface_ids":["DOCK-1"]}]}' > "$STUB/pane_list"
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  grep -q 'close-surface --surface AAAA-PANEL' "$STUB/calls"
+  ! grep -q close-workspace "$STUB/calls" || false
+}
+
+@test "done --verified: when cmux refuses 'last surface', the workspace is closed instead" {
+  done_transcript
+  echo "$LAST" > "$STUB/close_surface_err"   # no pane.list answer: the tool cannot count, cmux can
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"세션 닫음"* ]] || false
+  grep -q close-surface "$STUB/calls"
+  grep -q 'close-workspace --workspace W1 --force' "$STUB/calls"
+}
+
+@test "done --verified: the refusals stay — unsent text and a working session are not closed even when alone" {
+  done_transcript
+  alone_with_dock
+  printf '  ❯ 하나 더 고쳐줘\n  ─────\n' > "$STUB/screen.txt"
+  echo draft > "$STUB/input_state"
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 1 ]
+  ! grep -q close- "$STUB/calls" || false
+  rm "$STUB/input_state"; printf '  ❯ \n  ─────\n' > "$STUB/screen.txt"
+  sed -i.bak 's/"state":"idle"/"state":"working"/' "$STUB/current.json"
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [[ "$output" == *"닫지 않음: 세션이 working 상태"* ]] || false
+  ! grep -q close- "$STUB/calls" || false
+  [ ! -s "$HOME/.cache/cmux/brief-closed.jsonl" ]
+}
+
+@test "a reviewed pane that another command closes after a failed close counts as reviewed in board and audit" {
+  done_transcript
+  echo "cmux is busy" > "$STUB/close_surface_err"
+  run python3 "$BRIEF" patrol   # first patrol: A is open
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [[ "$output" == *"닫기 실패: cmux is busy"*"검토 기록은 남김"* ]] || false
+  grep -q '"close_failed": "cmux is busy"' "$HOME/.cache/cmux/brief-closed.jsonl"
+  # The desk closes it with sib kill: sib logs the kill, the pane is gone at the next patrol.
+  sib_killed
+  echo '{"items":[]}' > "$STUB/current.json"
+  run python3 "$BRIEF" patrol
+  [ "$(grep -c . "$HOME/.cache/cmux/brief-closed.jsonl")" -eq 1 ]   # no second, unreviewed record
+  [[ "$(board_done)" == *"1건 (검토 거침 1 · 검토 없이 0)"* ]] || false
+  run python3 "$BRIEF" audit --json
+  [ "$(echo "$output" | by)" = "desk" ]
+  run python3 "$BRIEF" audit
+  [[ "$output" == *"호출자가 닫은 일꾼 0"* ]] || false
+}
+
+# A desk transcript in which `brief done AAAA-PANEL --verified` ran at $1 (epoch) and printed $2.
+desk_transcript() {
+  python3 - "$1" "$2" > "$HOME/desk.jsonl" <<'PY'
+import json, sys, time
+at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(sys.argv[1])))
+cmd = 'brief done AAAA-PANEL --verified "done-report ready: tree clean, \\"x\\" ok" 2>&1 | head -3; sib kill task-a'
+print(json.dumps({"type": "assistant", "timestamp": at, "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": cmd}}]}}))
+print(json.dumps({"type": "user", "timestamp": at, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": sys.argv[2]}]}}))
+PY
+}
+
+@test "recount-reviews: an unreviewed record closed right after a failed reviewed close is re-counted from the desk transcript" {
+  done_transcript
+  closed ""   # what patrol logged when sib kill closed the pane
+  sib_killed
+  run python3 "$BRIEF" audit --json
+  [ "$(echo "$output" | by)" = "caller" ]
+  [[ "$(board_done)" == *"검토 거침 0"* ]] || false
+  desk_transcript "$(( $(date +%s) - 60 ))" "완료: Task A (검토: done-report ready)
+닫기 실패: $LAST"
+  before="$(cat "$HOME/.cache/cmux/brief-closed.jsonl")"
+  run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl"
+  [[ "$output" == *"Task A"*"다시 셈 1건 (미리 보기"* ]] || false
+  [ "$(cat "$HOME/.cache/cmux/brief-closed.jsonl")" = "$before" ]
+  run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl" --apply
+  [ "$status" -eq 0 ]
+  grep -qF '"verified": "done-report ready: tree clean, \"x\" ok"' "$HOME/.cache/cmux/brief-closed.jsonl"
+  grep -q '"recounted": {"from": "desk.jsonl"' "$HOME/.cache/cmux/brief-closed.jsonl"
+  [[ "$(board_done)" == *"1건 (검토 거침 1 · 검토 없이 0)"* ]] || false
+  run python3 "$BRIEF" audit --json
+  [ "$(echo "$output" | by)" = "desk" ]
+  run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl" --apply   # again: nothing left to re-count
+  [[ "$output" == *"다시 셈 0건"* ]] || false
+}
+
+@test "recount-reviews: a refused review, or a close long after the review, is not re-counted" {
+  closed ""
+  desk_transcript "$(( $(date +%s) - 60 ))" "닫지 않음: Task A 의 입력 칸에 보내지 않은 글이 있습니다"
+  run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl"
+  [[ "$output" == *"다시 셈 0건"* ]] || false
+  desk_transcript "$(( $(date +%s) - 7200 ))" "완료: Task A (검토: x)
+닫기 실패: $LAST"
+  run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl"
+  [[ "$output" == *"다시 셈 0건"* ]] || false
 }
