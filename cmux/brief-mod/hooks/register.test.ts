@@ -249,8 +249,12 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   expect((await ui.find({ type: 'Text', text: /판정 줄 없음/ }))?.text).toBe('  판정일 지남, 판정 줄 없음: 12-01 desk, helper-agent')
 
   // TODO lists only sessions not already shown above; number keys still reach each session once.
-  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1 · 숫자 키로 그 세션에')
+  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1')
+  // Number keys fire only while the pane holds the focus (a click or ctrl+x tab), never from the
+  // prompt, so the pane says how to press them; /go N works from the prompt.
+  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1·2·5 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
   expect(await ui.find({ key: 'todo-go-1' } as any)).toBeFalsy()
+  expect((await ui.findAll({ type: 'Button' } as any)).filter((x: any) => x.props.hotkey === '5')).toHaveLength(1)
   expect((await ui.find({ key: 'dec-go-0' } as any))?.props.hotkey).toBe('1')
   expect((await ui.find({ key: 'todo-go-2' } as any))?.props.hotkey).toBe('2')
   // 예약 sits with the running work, above the finished list.
