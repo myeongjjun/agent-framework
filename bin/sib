@@ -361,6 +361,11 @@ spawn)
     # run first (prod kubectl writes, database DDL, ...).
     agent_cmd="codex --approve-for-me"
     (( yolo )) && agent_cmd="codex --dangerously-bypass-approvals-and-sandbox"
+    # No update check at start: Codex can draw the update screen after its
+    # input box, so the boot check passes and the prompt is typed into the
+    # option list (12-02 eval-2026-12-02-4: two committee members lost, exit 5).
+    # Updating stays the user's call, in a codex they start themselves.
+    agent_cmd+=" -c check_for_update_on_startup=false"
     ready_marker="›"
   else
     agent_cmd="claude"; (( yolo )) && agent_cmd="claude --dangerously-skip-permissions"
@@ -715,6 +720,15 @@ ${prompt}"
       echo "  then: sib kill ${slug}, and spawn again" >&2
       exit 7
     fi
+  fi
+  # A start screen drawn after the input box (Codex's update or hooks screen)
+  # made the delivery fail: name it, as at boot, not as a missing prompt.
+  if [[ -n "${delivery}" ]] && scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)" \
+     && blocked_by="$(start_screen "${scr}")"; then
+    echo "✗ sib '${slug}' (${agent}) → ${ws} ${surface} — waiting at $([[ ${agent} == codex ]] && echo "Codex's ${blocked_by}" || echo "Claude's trust-folder dialog"), drawn after the input box" >&2
+    echo "  prompt ${delivery}" >&2
+    echo "  answer it in the pane (user decision) — the pane stays open; then: sib send ${slug} \"...\"" >&2
+    exit 6
   fi
   if [[ -n "${delivery}" ]]; then
     echo "✗ sib '${slug}' (${agent}) → ${ws} ${surface} — prompt ${delivery}" >&2
