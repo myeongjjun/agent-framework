@@ -10,6 +10,8 @@
 # Flags:
 #   --no-ff               Preserve worker history (default is --squash merge)
 #   --no-deploy           Skip post-merge hooks for this promotion; deploy after approval
+#   --deploy              Run post-merge hooks even for an agent definition under evaluation
+#                         (only when the user approved the deployment)
 #   --yes                 Non-interactive: skip prompts, fail on conflicts
 #   --yes-risk            Auto-accept risky-file warnings
 #   --cleanup             Delete worker branch + worktree after a clean merge
@@ -25,6 +27,12 @@
 #   - Base in detached HEAD
 #   - Base working tree dirty (override: --force-dirty-base)
 #   - Worker branch has no commits ahead of merge-base
+#
+# No deploy by default (retro P7, 12-01 21:33):
+#   A changed agents/<name>.md whose <name> has an `evaluate` line in the
+#   committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
+#   is under evaluation: post-merge hooks are skipped as with --no-deploy and
+#   the reason is printed. Deploy after the committee's approve and the user's OK.
 #
 # Risk patterns (warn unless --yes-risk):
 #   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
@@ -46,6 +54,8 @@ Usage: agent-promote.sh <slug> [flags]   (on PATH via ~/.local/bin)
 Flags:
   --no-ff               Preserve worker history (default is --squash merge)
   --no-deploy           Skip post-merge hooks for this promotion; deploy after approval
+  --deploy              Run post-merge hooks even for an agent definition under evaluation
+                        (only when the user approved the deployment)
   --yes                 Non-interactive: skip prompts, fail on conflicts
   --yes-risk            Auto-accept risky-file warnings
   --cleanup             Delete worker branch + worktree after a clean merge
@@ -62,6 +72,12 @@ Refuses:
   - Base working tree dirty (override: --force-dirty-base)
   - Worker branch has no commits ahead of merge-base
 
+No deploy by default:
+  A changed agents/<name>.md whose <name> has an `evaluate` line in the
+  committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
+  is under evaluation: post-merge hooks are skipped as with --no-deploy and
+  the reason is printed. Deploy after the committee's approve and the user's OK.
+
 Risk patterns (warn unless --yes-risk):
   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
 USAGE
@@ -76,6 +92,7 @@ info() { echo "$*"; }
 SLUG=""
 MERGE_STYLE="squash"      # squash | no-ff
 NO_DEPLOY=0
+FORCE_DEPLOY=0
 YES=0
 YES_RISK=0
 CLEANUP=0
@@ -90,6 +107,7 @@ while (( $# > 0 )); do
     -h|--help)         usage; exit 0 ;;
     --no-ff)           MERGE_STYLE="no-ff"; shift ;;
     --no-deploy)       NO_DEPLOY=1; shift ;;
+    --deploy)          FORCE_DEPLOY=1; shift ;;
     --yes)             YES=1; shift ;;
     --yes-risk)        YES_RISK=1; shift ;;
     --cleanup)         CLEANUP=1; shift ;;
@@ -115,6 +133,7 @@ while (( $# > 0 )); do
 done
 
 [[ -n "$SLUG" ]] || { usage >&2; die "missing <slug> argument"; }
+(( NO_DEPLOY && FORCE_DEPLOY )) && die "--deploy and --no-deploy contradict each other"
 
 # --- Locate base repo -------------------------------------------------------
 
@@ -223,6 +242,33 @@ scan_risks() {
 
 RISKS="$(scan_risks)"
 
+# --- Agent definitions under evaluation (no deploy by default) -------------
+
+ROSTER="${AGENT_PROMOTE_ROSTER:-$HOME/.config/cmux/orch-roster.md}"
+
+# Prints "<path> (last evaluate: <verdict>, <ref>)" for each changed agent
+# definition that the committee roster has evaluated.
+under_evaluation() {
+  local f name last
+  [[ -f "$ROSTER" ]] || return 0
+  while IFS= read -r f; do
+    [[ "$f" =~ (^|/)agents/([^/]+)\.md$ ]] || continue
+    name="${BASH_REMATCH[2]}"
+    [[ "$name" == README ]] && continue
+    last=$(awk -F'|' -v n="$name" '
+      { for (i = 1; i <= NF; i++) { g = $i; gsub(/^ +| +$/, "", g); c[i] = g } }
+      NF >= 5 && c[2] == n && c[3] == "evaluate" { v = c[4]; sub(/ .*/, "", v); r = c[5] }
+      END { if (v != "") print v ", " r }' "$ROSTER")
+    [[ -n "$last" ]] && printf '  - %s (last evaluate: %s)\n' "$f" "$last"
+  done <<< "$CHANGED_FILES"
+  return 0
+}
+
+EVALUATED=""
+if (( NO_DEPLOY == 0 )); then
+  EVALUATED="$(under_evaluation)"
+fi
+
 # --- Derive commit message --------------------------------------------------
 
 derive_message() {
@@ -255,6 +301,18 @@ agent-promote plan
   merge style:     ${MERGE_STYLE}
   commit msg:      ${COMMIT_MSG}
 EOF
+
+if [[ -n "$EVALUATED" ]]; then
+  echo ""
+  echo "Agent definitions under committee evaluation (roster: ${ROSTER}):"
+  printf '%s\n' "$EVALUATED"
+  if (( FORCE_DEPLOY )); then
+    echo "  --deploy given: post-merge hooks will run (the user approved this deployment)"
+  else
+    echo "  post-merge hooks will be skipped (no deploy by default); pass --deploy only after approve and the user's OK"
+    NO_DEPLOY=1
+  fi
+fi
 
 if [[ -n "$RISKS" ]]; then
   echo ""
@@ -378,7 +436,9 @@ echo "  base branch:   ${BASE_BRANCH}"
 echo "  new commit:    ${NEW_SHA}"
 echo "  files merged:  ${CHANGED_FILE_COUNT}"
 echo "  wips squashed: ${WIP_COUNT}"
-if (( NO_DEPLOY )); then
+if [[ -n "$EVALUATED" ]] && (( NO_DEPLOY )); then
+  info "Deploy skipped: an agent definition under committee evaluation changed. Deploy after approve and the user's OK."
+elif (( NO_DEPLOY )); then
   info "Deploy skipped (--no-deploy). Run deployment after approval."
 fi
 

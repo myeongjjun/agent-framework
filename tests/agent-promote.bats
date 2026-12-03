@@ -101,6 +101,59 @@ HOOK
   [ "$(cat "$HOME/deploy-log")" = "1" ]
 }
 
+@test "an agent definition under committee evaluation is not deployed by default; --deploy runs the hooks" {
+  base="$(make_base_repo)"
+  export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
+  printf '%s\n' '## Log' \
+    '- 12-01 | tidy | evaluate | approve · hire 4 · revise 2 · reject 0 of 6 counted | ref:eval-1' \
+    '- 12-02 | tidy | evaluate | revise · hire 2 · revise 4 · reject 0 of 6 counted | ref:eval-2' \
+    '- 12-02 | other | evaluate | approve · hire 5 | ref:eval-3' >"$AGENT_PROMOTE_ROSTER"
+  install_merge_hooks "$base"
+  wt="$(add_worker_branch "$base" rev)"
+  mkdir -p "$wt/agents" && echo draft >"$wt/agents/tidy.md"
+  git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: tidy r2"
+  cd "$base"
+  run bash "$SCRIPT" rev --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"agents/tidy.md (last evaluate: revise, ref:eval-2)"* ]]
+  [[ "$output" == *"Deploy skipped: an agent definition under committee evaluation changed."* ]]
+  [ ! -e "$HOME/deploy-log" ]
+  grep -qx checked "$HOME/check-log"
+  # --deploy: the user approved; hooks run
+  wt="$(add_worker_branch "$base" rev2)"
+  mkdir -p "$wt/agents" && echo approved >"$wt/agents/tidy.md"
+  git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: tidy r3"
+  run bash "$SCRIPT" rev2 --yes --deploy
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--deploy given"* ]]
+  [ "$(cat "$HOME/deploy-log")" = "1" ]
+}
+
+@test "an agent definition the committee never evaluated, or no roster, deploys as before" {
+  base="$(make_base_repo)"
+  export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
+  printf '%s\n' '- 12-02 | tidy | evaluate | revise · hire 2 | ref:eval-2' >"$AGENT_PROMOTE_ROSTER"
+  install_merge_hooks "$base"
+  wt="$(add_worker_branch "$base" plain)"
+  mkdir -p "$wt/agents" && echo x >"$wt/agents/helper.md" && echo y >"$wt/agents/README.md"
+  git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: helper"
+  cd "$base"
+  run bash "$SCRIPT" plain --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"under committee evaluation"* ]]
+  [ "$(cat "$HOME/deploy-log")" = "1" ]
+  rm -f "$AGENT_PROMOTE_ROSTER"
+  wt="$(add_worker_branch "$base" noroster)"
+  mkdir -p "$wt/agents" && echo z >"$wt/agents/tidy.md"
+  git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: tidy"
+  run bash "$SCRIPT" noroster --yes
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$HOME/deploy-log" | tr -d ' ')" = "2" ]
+  run bash "$SCRIPT" x --deploy --no-deploy
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"contradict"* ]]
+}
+
 @test "--no-deploy no-ff keeps both parents and the pre-merge hook, including configured hooks paths" {
   base="$(make_base_repo)"
   wt="$(add_worker_branch "$base" keep)"

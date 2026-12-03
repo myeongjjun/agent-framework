@@ -369,6 +369,7 @@ For changed agent definitions, check `agent-scout board` for the role in active 
 When a promotion touches a definition under committee evaluation, the caller MUST pass `--no-deploy` to `agent-promote.sh`.
 If the committee approved the draft, the caller MUST still pass `--no-deploy` until the user approves deployment.
 The flag skips the target repository's post-merge hooks for that promotion.
+`agent-promote.sh` also skips them on its own when a changed `agents/<name>.md` has an `evaluate` line in the committee roster, and says so; `--deploy` overrides that only after the committee's `approve` and the user's OK.
 The caller MUST wait for the committee's `approve` and the user's OK before deploying the evaluated definition.
 
 When one worker is clearly best (synthesis chose its diff wholesale):
