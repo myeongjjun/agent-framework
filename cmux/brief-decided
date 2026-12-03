@@ -131,10 +131,12 @@ def picks(path):
     return out
 
 
-def write(area, kind, what, ref, asked, at):
-    line = f"- {stamp(at)} | {kind} | by:user | {lead.one_line(what, 300)} | ref:{lead.one_line(ref or '-', 120)}"
-    lead.append_log(AREAS, area, line + (" | asked" if asked else ""))
-    return line + (" | asked" if asked else "")
+def write(area, kind, what, ref, asked, at, via=None):
+    """`via:lead`: the question reached the user through a lead call (advise, escalate) from that pane."""
+    line = (f"- {stamp(at)} | {kind} | by:user | {lead.one_line(what, 300)} | ref:{lead.one_line(ref or '-', 120)}"
+            + (" | asked" if asked else "") + (f" | via:{via}" if via else ""))
+    lead.append_log(AREAS, area, line)
+    return line
 
 
 def area_key(text, name):
@@ -172,7 +174,7 @@ def harvest(opts, flags):
         if "dry-run" in flags:
             res["logged"].append(f"(dry-run) [{name}] {what}")
             continue
-        line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call), at)
+        line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call), at, "lead" if call else None)
         text = open(AREAS).read()
         seen[tid] = line
         if call:
@@ -214,7 +216,8 @@ def record(what, opts, flags):
         return 1
     if opts.get("said"):
         what = f"{what}(\"{opts['said']}\")"
-    line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call) or "asked" in flags, now)
+    line = write(area_key(text, name), kind, what, opts.get("ref"), bool(call) or "asked" in flags, now,
+                 "lead" if call else None)
     if call:
         used[str(call["at"])] = "typed"
     save_state(st)

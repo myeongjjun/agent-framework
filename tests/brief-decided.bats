@@ -117,7 +117,7 @@ assert len(p) <= 60000 + 200 and "스킬 description 은 영어로" in p
   { dialog tu1 "$ts" "제목 개수 lint 를 만들까요?" "만들지 않음"
     dialog tu2 "$ts2" "다음은?" "보류"; } >"$T/tr.jsonl"
   run "$DECIDED" harvest --transcript "$T/tr.jsonl"
-  grep -q "| answer | by:user | 제목 개수 lint 를 만들까요? → 만들지 않음 (선택 창) | ref:- | asked$" "$BRIEF_AREAS"
+  grep -q "| answer | by:user | 제목 개수 lint 를 만들까요? → 만들지 않음 (선택 창) | ref:- | asked | via:lead$" "$BRIEF_AREAS"
   grep -q "다음은? → 보류 (선택 창) | ref:-$" "$BRIEF_AREAS"
 }
 
