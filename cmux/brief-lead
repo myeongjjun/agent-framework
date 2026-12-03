@@ -200,15 +200,17 @@ def _stamp_key(stamp, today):
     return (_day(stamp[:5], today), stamp[6:])
 
 
-def reverser(line, log):
+def reverser(line, log, today=None):
     """그 결정 줄을 뒤집은 것: `reversed_by` 표시, 또는 뒤의 줄이 그 시각을 들어 되돌렸다고 적은 것
-    (`agent-scout measure lead` 와 같은 규칙)."""
+    (`agent-scout measure lead` 와 같은 규칙). 앞선 줄이 그 시각을 인용한 것은 뒤집은 것이 아니다."""
     m = re.search(r"\|\s*reversed_by:\s*([^|]+)", line)
     if m:
         return "reversed_by:" + m.group(1).strip()[:60]
+    today = today or dt.date.today()
     stamp = line[2:13]
+    at = _stamp_key(stamp, today)
     for l in log:
-        if l is not line and stamp in l[14:] and UNDO.search(l):
+        if _stamp_key(l[2:13], today) > at and stamp in l[14:] and UNDO.search(l):
             return "later line " + l[2:13]
     return None
 
@@ -247,15 +249,15 @@ def trial_state(section, today=None):
             log.append(l)
     for l in log:  # 사용자가 그 단계를 다시 잡은 줄: "2단계를 유지 … 다시", "stage 2 restart"
         f = [x.strip() for x in l[2:].split("|")]
-        if (len(f) > 3 and f[2] == "by:user" and not reverser(l, log)
+        if (len(f) > 3 and f[2] == "by:user" and not reverser(l, log, today)
                 and re.search(rf"{stage}\s*단계|stage {stage}", f[3], re.I)
                 and re.search(r"유지|시작|다시|앞당|restart|keep", f[3], re.I)):
             starts.append(_stamp_key(l[2:13], today))
     since = max(starts) if starts else None
     inside = [l for l in log if since is None or _stamp_key(l[2:13], today) >= since]
     days, rev_n, lead_n = stop_rules(section)
-    rev = sorted(_day(l[2:7], today) for l in inside if reverser(l, log))
-    lead_rev = sorted(_day(l[2:7], today) for l in inside if "| by:lead |" in l and reverser(l, log))
+    rev = sorted(_day(l[2:7], today) for l in inside if reverser(l, log, today))
+    lead_rev = sorted(_day(l[2:7], today) for l in inside if "| by:lead |" in l and reverser(l, log, today))
     hits = []
     if len(lead_rev) >= lead_n:
         hits.append((lead_rev[lead_n - 1], f"by:lead 결정 {len(lead_rev)}건이 뒤집힘(≥ {lead_n})"))

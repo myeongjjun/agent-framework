@@ -361,6 +361,15 @@ PY
   [ -e "$CALLED" ]
 }
 
+@test "trial stop: an earlier line that names a later stamp does not reverse it" {
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
+  log_add "- 11-23 20:40 | answer | by:desk | 11-23 20:51 결정 전에 쓴 줄, 이전 안은 되돌렸다 | ref:x"
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+  [ -e "$CALLED" ]
+}
+
 @test "trial stop: a by:user line that keeps the stage restarts the count from its time" {
   log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x | reversed_by:사용자"
   log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
