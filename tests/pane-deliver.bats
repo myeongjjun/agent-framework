@@ -296,3 +296,65 @@ $RULE
   [ "$status" -eq 3 ]
   ! grep -q "^cmux send" "$CMUX_STUB_LOG"
 }
+
+# --- codex paste placeholder (12-03) ------------------------------------------
+# codex folds a long send into '[Pasted Content N chars]' and draws no rule
+# under its box: 'sib spawn --codex' exited 5 ('new paste placeholder') on a
+# paste that was whole, and one Enter submitted it. N is the proof instead.
+CODEX_IDLE=$'› \n\n  ? for shortcuts                                100% context left'
+CODEX_WORKING=$'• Working (1s • esc to interrupt)\n\n› \n\n  ? for shortcuts'
+codex_box() { printf '› %s\n\n  ? for shortcuts                                100%% context left' "$1"; }
+
+@test "codex: the whole message folded into one placeholder is submitted (12-03)" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content ${#MSG} chars]")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  deliver
+  [ "$status" -eq 0 ]
+  [[ "$output" == *DELIVERED* ]] || false
+  [ "$(grep -c "send-key .* enter" "$CMUX_STUB_LOG")" -eq 1 ]
+}
+
+@test "codex: a placeholder holding less than the message is not submitted (exit 5)" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content $(( ${#MSG} - 20 )) chars]")"
+  deliver
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"placeholder holding $(( ${#MSG} - 20 )) of ${#MSG} characters"* ]] || false
+  ! grep -q "send-key .* enter" "$CMUX_STUB_LOG"
+}
+
+@test "codex: a placeholder followed by the message's last chunk is submitted" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content $(( ${#MSG} - 6 )) chars]end of it")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  deliver
+  [ "$status" -eq 0 ]
+  [[ "$output" == *DELIVERED* ]] || false
+}
+
+@test "codex: a placeholder followed by text that is not the message's end is not proof" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content ${#MSG} chars] something else")"
+  deliver
+  [ "$status" -eq 5 ]
+  ! grep -q "send-key .* enter" "$CMUX_STUB_LOG"
+}
+
+@test "codex: a placeholder already in the box before the send is not proof" {
+  export CMUX_STUB_SCREEN="$(codex_box "[Pasted Content ${#MSG} chars]")"
+  deliver
+  [ "$status" -eq 5 ]
+  ! grep -q "send-key .* enter" "$CMUX_STUB_LOG"
+}
+
+@test "codex: a non-ASCII message is counted in characters, not bytes" {
+  MSG="작업 지시: 이 메시지는 코덱스가 붙여넣기 하나로 접은 긴 한국어 요청이고 끝까지 들어왔다"
+  local n; n="$(printf '%s' "$MSG" | python3 -c 'import sys; print(len(sys.stdin.buffer.read().decode()))')"
+  export PANE_DELIVER_INLINE_MAX=100000 CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content ${n} chars]")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  LC_ALL=C deliver
+  [ "$status" -eq 0 ]
+  [[ "$output" == *DELIVERED* ]] || false
+}
