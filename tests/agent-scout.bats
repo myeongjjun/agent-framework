@@ -962,6 +962,24 @@ EOF
   [[ "$output" == *"뒤집힘 1 (50%) · reversed(영역) 1 "* ]] || false
 }
 
+@test "measure lead: an earlier line that names a later stamp does not reverse it" {
+  cat >"$AGENT_SCOUT_AREAS" <<'EOF'
+## A. tools
+### Trial
+- Stage: 2
+### Decision log
+- 12-02 16:20 | rules | by:user | keep job registration in L1 | ref:j
+- 12-02 15:37 | answer | by:lead | go ahead — the user decided at 12-02 16:20; earlier plan 되돌렸다 | ref:j
+- 12-31 23:00 | answer | by:lead | commit it locally | ref:z
+- 01-01 09:00 | answer | by:user | 12-31 23:00 결정을 되돌렸다 | ref:z
+EOF
+  AGENT_SCOUT_TODAY=2038-01-02 run "$AS" measure lead:A --since 2037-12-01
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"16:20 ←"* ]] || false
+  [[ "$output" == *"12-31 23:00 ← by:user 01-01 09:00"* ]] || false
+  [[ "$output" == *"뒤집힘 1 (50%) · reversed(영역) 1 "* ]] || false
+}
+
 @test "agent-scout and brief-lead share one undo rule" {
   bl="$BATS_TEST_DIRNAME/../cmux/brief-lead"
   grep -q '^UNDO = ' "$bl" || skip "brief-lead has no UNDO rule on this branch yet"
