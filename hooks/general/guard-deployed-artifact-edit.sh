@@ -4,11 +4,12 @@
 # @hook matcher: Edit,Write
 # @hook timeout: 3
 #
-# Warn when Edit/Write targets a deployed artifact path instead of the
-# source in agent-framework/.
+# Block (decision: block) an Edit or Write that targets a
+# deployed artifact path instead of its source.
 #
 # Deployed artifact paths:
-#   ~/.orchestrator/   (orchestrator scripts and agent state)
+#   ~/.orchestrator/scripts/  (deployed orchestrator scripts; the runtime
+#                              state elsewhere under ~/.orchestrator/ passes)
 #   ~/.claude/skills/  (deployed skills)
 #   ~/.claude/hooks/   (deployed hooks)
 #   ~/.claude/agents/  (deployed agents)
