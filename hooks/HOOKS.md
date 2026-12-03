@@ -7,7 +7,7 @@ is installed on a machine.
 | Hook | Category | Event | Matcher | Timeout | Purpose |
 |------|----------|-------|---------|---------|---------|
 | guard-acp-direct-edit.sh | general | PreToolUse | Edit,Write,MultiEdit | 3 | Warn on direct edits to `agent-context/` (enforces ACP skill usage) |
-| guard-deployed-artifact-edit.sh | general | PreToolUse | Edit,Write | 3 | Warn on edits to deployed runtime (`~/.claude/skills/`, `~/.codex/skills/`, etc.) instead of source |
+| guard-deployed-artifact-edit.sh | general | PreToolUse | Edit,Write | 3 | Block edits to deployed copies (`~/.claude/{skills,hooks,agents}/`, `~/.codex/{skills,hooks}/`, `~/.codex/hooks.json`, `~/.codex/config.toml`, `~/.orchestrator/scripts/`); the block message names the owning layer's source and installer |
 | guard-permission-bypass.sh | general | PreToolUse | Edit,Write,MultiEdit | 3 | Block agent edits to permission / hook / MCP config (`~/.claude/settings.json`, hooks, etc.). Enforces `no-permission-bypass.md` constraint. |
 | guard-cherry-pick.sh | general | PreToolUse | Bash | 5 | Warn on ad-hoc `git cherry-pick` in routine worker→base integration; steer to `agent-promote.sh`. Supports `/collab` merge flow. |
 | guard-codex-exec.sh | general | PreToolUse | Bash | 5 | Block headless Codex (`codex exec`, `codex e`, `codex review`); steer to `sib spawn --codex` in a cmux pane (ADR-008). Same hook serves Codex (`~/.codex/hooks.json`). |
