@@ -1100,6 +1100,26 @@ layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":10
   grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
 }
 
+# cmux lists global dock panes (dock_scope set, no geometry) in every workspace.
+dock='{"ref":"pane:7","selected_surface_ref":"surface:77","surface_count":1,"dock_scope":"global","pixel_frame":null},{"ref":"pane:8","selected_surface_ref":"surface:78","surface_count":1,"dock_scope":"global"}'
+
+@test "dock panes do not count: a never-shown lone pane is still split right" {
+  export CMUX_STUB_WS_CWD="$WORKDIR"
+  export CMUX_STUB_PANES_JSON='{"container_frame":{"width":0,"height":0},"panes":[{"ref":"pane:1","selected_surface_ref":"surface:11","surface_count":1,"dock_scope":null,"pixel_frame":{"x":0,"y":0,"width":0,"height":0}},'"${dock},${ghost}"']}'
+  run "$SIB" spawn dock-lone --workspace workspace:5
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
+  ! grep -q "cmux new-workspace" "$CMUX_STUB_LOG" || false
+}
+
+@test "dock panes are never chosen as the pane to split" {
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 700 true)" "${dock}")"
+  run "$SIB" spawn dock-wide
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:1 --surface surface:11" "$CMUX_STUB_LOG"
+  ! grep -q "surface:7[78]" "$CMUX_STUB_LOG" || false
+}
+
 # --- one control path: agent definitions and non-pane callers (one-path step 4) ---
 
 @test "--agent runs claude with that agent definition" {

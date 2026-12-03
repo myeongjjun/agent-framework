@@ -94,14 +94,17 @@ first_ref() { { grep -oE "$1:[^[:space:]]+" || true; } | head -1; }
 #   ""                 the layout cannot be read (no jq, cmux error): legacy split
 # Columns = on-screen width / cell width (`columns` is the pty size and stays
 # stale in a background workspace). Panes with no surface are
-# skipped (cmux lists one such pane in every workspace). A workspace never
+# skipped (cmux lists one such pane in every workspace), and so are global dock
+# panes (dock_scope set): cmux lists them in every workspace too, with no
+# geometry, so counting them made a lone pane look like three (the rule
+# brief's only_surface uses). A workspace never
 # shown has no geometry: one pane is split right, more go to a new workspace.
 pick_split() {
   command -v jq >/dev/null 2>&1 || return 0
   local js
   js="$(cmux --json list-panes --workspace "$1" 2>/dev/null)" || return 0
   jq -r --argjson mc "${SIB_MIN_COLS:-40}" --argjson mr "${SIB_MIN_ROWS:-20}" '
-    [ .panes[]? | select((.surface_count // 0) > 0 and .selected_surface_ref != null) ] as $p
+    [ .panes[]? | select((.surface_count // 0) > 0 and .selected_surface_ref != null and .dock_scope == null) ] as $p
     | if ($p | length) == 0 then ""
       else
         [ $p[] | . as $x
