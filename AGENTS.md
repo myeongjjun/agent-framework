@@ -50,18 +50,34 @@ override what an upper layer installs.
 
 | Surface | Contents |
 |---|---|
-| `~/.claude/skills/{acp-*,codex}` | symlink to this repo's `skills/` |
-| `~/.codex/skills/{acp-*,codex}` | same source |
+| `~/.claude/skills/{acp-constraint,acp-decision,acp-init,agent-scout,codex,collab,dispatch,pane-msg}` | symlink to this repo's `skills/` |
+| `~/.codex/skills/` (same names) | same source |
 | `~/.local/bin/req-lint` | requirement-sentence checker (RFC 2119 + ASD-STE100) |
 | `~/.local/bin/sib` | cmux sibling-agent launcher (git-worktree opt-in via `--worktree`) |
+| `~/.local/bin/agent-promote.sh` | squash-merge a sib worker branch into the base session's branch |
+| `~/.local/bin/agent-scout` | agent scouting committee: find, define and install the agents this machine needs |
+| `~/.local/bin/cmux-automations-merge` | merge a layer's cmux automation rules into `~/.cmuxterm/automations.json` by rule id |
+| `~/.local/bin/l1-leak-check` | find this machine's own words in L1 before they go public |
+| `~/.local/bin/launchd-job` | register a per-user launchd job under a name macOS can show |
+| `~/.local/bin/shared-tree-check` | pre-commit check: refuse a commit that sweeps in another session's uncommitted edits |
 | `~/.claude/hooks/guard-acp-direct-edit.sh` | warn on and log agent edits to `agent-context/` |
+| `~/.claude/hooks/guard-cherry-pick.sh` | warn on ad-hoc `git cherry-pick` (recovery and `CHERRY_PICK_OK=1` pass); steer to `agent-promote.sh` |
+| `~/.claude/hooks/guard-codex-exec.sh` | block headless Codex (`codex exec`, `codex e`, `codex review`); steer to `sib spawn --codex` |
 | `~/.claude/hooks/guard-deployed-artifact-edit.sh` | block agent edits to deployed copies (skills, hooks, agents, Codex config) |
 | `~/.claude/hooks/guard-permission-bypass.sh` | block agent edits to permission/hook/MCP config |
+| `~/.claude/hooks/turn-end-wip-commit.sh` | Stop hook: commit a dirty sib worker worktree (`sib/<slug>`) at turn end; no-op elsewhere |
+| `~/.claude/statusline.sh` | baseline status line (copied) |
 | `~/.claude/AGENTS.md.framework-base` | the base every persona's AGENTS.md starts from |
 | `~/.claude/rules/cmux-session-report.md`, marked block in `~/.codex/AGENTS.md` | completion-report rule for every cmux session, however it was started (`cmux/session-report.md`) |
-| `~/.claude/agents/orch.md` | agent definitions (copied) |
-| `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief) |
+| `~/.claude/agents/{orch,scout-craft,scout-jobs,scout-portfolio,scout-pstack,scout-replay,scout-safety}.md` | agent definitions (copied): the desk and the agent-scout committee members |
+| `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); symlinks |
+| `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |
+| `~/.config/sib/trusted-dirs` | appended patterns for unattended agent-scout and office-art pane folders |
 | `~/.cmuxterm/automations.json` | L1 rules, merged by id |
+| `~/.claude/.framework-owned`, `~/.claude/.framework-checksums` | install bookkeeping: copied targets L1 owns, source snapshot for `verify.sh` |
+
+Hooks are copied, not registered: wiring them into `settings.json` is a
+maintainer step (see `hooks/HOOKS.md`).
 
 Run these from the clone of this repo (its location is per machine):
 
