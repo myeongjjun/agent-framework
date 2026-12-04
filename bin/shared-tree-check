@@ -24,7 +24,9 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
     including the case where the command works on a copy with the same
     relative name in a scratchpad or worktree (12-01). Message text is not read
     for names: a heredoc fed to cat/tee/a sender, and a quoted argument of a
-    sender (sib send, brief, cmux send/message, echo, printf) (12-01).
+    sender (sib send/spawn, brief, cmux send/message, echo, printf). A quoted
+    variable used only by sib/brief/cmux message arguments is also message text; a
+    command substitution or a use outside messages remains edit evidence.
   - Bash calls whose recorded edit diff names the file and whose command runs
     a git operation that writes file content without naming the file, in this
     tree (the cwd at that point, after `cd` and `git -C`, is inside this tree and
@@ -136,8 +138,8 @@ def shell_text(cmd):
     return shell, events
 
 
-SENDER = r"""(?:sib\s+send|brief\s+(?:send|report|note|shelve)|cmux\s+(?:send|notify|agent\s+message|message)|echo|printf)"""
-SENDS = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*""" + SENDER + r"""\b""")
+SENDER = r"""(?:sib\s+(?:send|spawn)|brief\s+(?:send|report|note|shelve)|cmux\s+(?:send|notify|agent\s+message|message)|echo|printf)"""
+SENDS = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*(?P<sender>""" + SENDER + r""")\b""")
 DATA_IN = re.compile(r"""\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:cat|tee|""" + SENDER + r""")\b""")
 
 
@@ -145,9 +147,10 @@ def message_spans(cmd, shell):
     """Spans of message text: words there are not files the command works on (12-01).
       - a heredoc body fed to cat, tee or a sender, with no pipe after it on its line
         (`cat > note.md <<EOF`, `brief report <<EOF`); a script's heredoc still counts;
-      - a quoted argument of a sender (sib send, brief send/report/note/shelve, cmux
+      - a quoted argument of a sender (sib send/spawn, brief send/report/note/shelve, cmux
         send/notify/message, echo, printf), unless it holds $( or ` (it runs code)
-        or is a redirect target (`echo x > "file"`).
+        or is a redirect target (`echo x > "file"`);
+      - a single quoted variable assignment used only in sib/brief/cmux messages.
     Not seen: a message file that a later command runs as a script."""
     spans = []
     for m in HEREDOC.finditer(cmd):
@@ -156,6 +159,7 @@ def message_spans(cmd, shell):
         if DATA_IN.match(shell, cut + 1) and "|" not in rest:
             spans.append((m.start(3), m.end(3)))
     quoted = quoted_spans(shell)
+    variable_messages = []
     for m in SENDS.finditer(shell):
         end = next((i for i in range(m.end(), len(shell)) if shell[i] in ";&|\n"
                     and not any(a <= i <= b for a, b in quoted)), len(shell))
@@ -164,6 +168,41 @@ def message_spans(cmd, shell):
             if m.end() <= a < end and not (body[0] == '"' and ("$(" in body or "`" in body)) \
                     and not re.search(r"[<>]\s*$", shell[m.end():a]):
                 spans.append((a, b + 1))
+                if m.group("sender") not in ("echo", "printf"):
+                    variable_messages.append((a, b + 1))
+    spans.extend(message_variable_spans(shell, quoted, variable_messages))
+    return spans
+
+
+def message_variable_spans(
+    shell: str, quoted: list[tuple[int, int]], messages: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Find literal assignments whose references are exclusively message data.
+
+    Keep ambiguous assignments, executable substitutions, and variables also
+    passed to scripts or redirects as evidence of potential edits.
+    """
+    spans = []
+    for start, end in quoted:
+        assignment = re.search(r"(?:^|[;&|\n])\s*([A-Za-z_]\w*)=$", shell[:start])
+        if not assignment or end >= len(shell):
+            continue
+        if not re.match(r"[ \t]*(?:[;&\n]|$)", shell[end + 1:]):
+            continue  # An inline environment assignment can be read by a script.
+        name = assignment.group(1)
+        body = shell[start:end + 1]
+        if body[0] == '"' and ("$(" in body or "`" in body):
+            continue
+        if len(re.findall(r"\b" + re.escape(name) + r"=", shell)) != 1:
+            continue
+        references = list(re.finditer(r"\$(?:" + re.escape(name) + r"\b|\{"
+                                      + re.escape(name) + r"(?=\W))", shell))
+        if references and all(
+            ref.start() > end
+            and any(a <= ref.start() and ref.end() <= b for a, b in messages)
+            for ref in references
+        ):
+            spans.append((start, end + 1))
     return spans
 
 

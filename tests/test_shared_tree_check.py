@@ -208,3 +208,68 @@ def test_codex_cutoff_keeps_edit_before_undo(
         }]},
     }) + "\n")
     assert CHECK["main"]() == 1
+
+
+@pytest.mark.parametrize(
+    ("command", "blocked"),
+    [
+        ('T="Review README.md in this worktree"; '
+         'sib spawn reviewer --worktree -- "$T" | tail -3', False),
+        ('T="Review README.md in this worktree"; '
+         'sib spawn first --worktree -- "$T"; '
+         'sib spawn second --codex --worktree -- "${T}"', False),
+        ('sib spawn reviewer --worktree -- "Review README.md"', False),
+        ('T="Review README.md"; brief note "$T"', False),
+        ('T="Review README.md"; sib spawn reviewer -- "$T"; '
+         "sed -i 's/heading/changed/' README.md", True),
+        ('T="README.md"; sib spawn reviewer -- "$T"; echo changed >> "$T"', True),
+        ('T="open(\'README.md\', \'a\').write(\'changed\')"; '
+         'sib spawn reviewer -- "$T"; python3 -c "$T"', True),
+        ('T="open(\'README.md\', \'a\').write(\'changed\')"; '
+         'sib spawn reviewer -- "$T"; python3 -c "${T:-pass}"', True),
+        ('T="$(sed -i \'s/heading/changed/\' README.md)"; '
+         'sib spawn reviewer -- "$T"', True),
+        ('T="`sed -i \'s/heading/changed/\' README.md`"; '
+         'sib spawn reviewer -- "$T"', True),
+        ('T="open(\'README.md\', \'a\').write(\'changed\')"; '
+         'printf "%s" "$T" | python3', True),
+        ('T="README.md" python3 writer.py; sib spawn reviewer -- "$T"', True),
+        ('T="README.md"; T="new value"; sib spawn reviewer -- "$T"', True),
+        ('T="README.md"; python3 writer.py', True),
+        ('T="README.md; sib spawn reviewer -- "$T"', True),
+    ],
+)
+def test_bash_observation_of_codex_patch(
+    ownership_repo: tuple[Path, Path], command: str, blocked: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A dispatch message cannot claim a concurrent patch; real edits still count."""
+    target, logs = ownership_repo
+    (logs / "current.jsonl").write_text(json.dumps({
+        "timestamp": "2023-11-14T22:14:01Z",
+        "payload": {"thread_id": "current", "item": {
+            "type": "FileChange", "status": "completed",
+            "changes": {str(target): {"type": "update", "unified_diff": ADD}},
+        }},
+    }) + "\n")
+    claude = Path(os.environ["SHARED_TREE_TRANSCRIPTS"])
+    claude.mkdir()
+    records = [
+        {"timestamp": "2023-11-14T22:14:00Z", "message": {"content": [{
+            "type": "tool_use", "id": "dispatch", "name": "Bash",
+            "input": {"command": command},
+        }]}},
+        {"timestamp": "2023-11-14T22:14:02Z", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "dispatch", "content": "ok",
+        }]}, "toolUseResult": {"bashEditDiff": {"files": [{
+            "filePath": str(target), "hunks": [],
+        }]}}},
+    ]
+    (claude / "observer.jsonl").write_text("\n".join(
+        json.dumps(dict(record, sessionId="observer", cwd=str(target.parent)))
+        for record in records
+    ) + "\n")
+    assert CHECK["main"]() == int(blocked)
+    error = capsys.readouterr().err
+    assert ("session observer" in error) is blocked
+    assert "session current" not in error
