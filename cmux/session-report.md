@@ -39,6 +39,17 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
 - Findings outside the task are not fixed and not listed as remaining: register
   each with `brief note "<one line: what and where>"`.
 
+## The message to the user when you finish
+
+This shape applies to the last message the user reads in the pane, not to the `brief report` text.
+
+- The first sentence MUST say what changed or which decision the user faces.
+- The first sentence MUST NOT start with background or with what the session did first.
+- The next lines MUST show the result with its evidence: paths, commits, numbers or links.
+- The message MUST end with at most one question.
+- The question MUST put the recommended option first.
+- The session MUST put further detail after the question, under its own heading.
+
 ## New-root tasks: the shelf
 
 A new-root task opens a new direction and changes nothing: its result is
