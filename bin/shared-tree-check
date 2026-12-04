@@ -31,7 +31,7 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
     not inside another worktree under it):
       git stash pop|apply, git apply (not --cached/--check/--stat), git checkout
       <ref> -- <path>, git restore --source=<ref>, git revert, git cherry-pick,
-      git am, git merge --squash.
+      git am, git merge --squash, agent-promote.sh (except --dry-run/--help).
     Such an edit is timed at the command's start, so a revert or cherry-pick that
     commits its own result does not count; one that stops on a conflict or ran
     with --no-commit does.
@@ -48,8 +48,8 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
         diff lists it as well (a git command runs for about a second);
       - git with --git-dir / --work-tree, and patch(1).
   A Bash call that also commits in this tree (git commit, revert, cherry-pick,
-  am, merge) is timed at its start: `sed -i ... && git commit` records its
-  result after the commit it made, though that commit holds the edit (12-01).
+  am, merge, or agent-promote.sh) is timed at its start: `sed -i ... && git commit`
+  records its result after the commit it made, though that commit holds the edit (12-01).
   A start is cut to the whole second, as a commit's time is.
 Subagent lines carry their parent's sessionId, so a session's own subagents
 count as self.
@@ -73,6 +73,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -210,6 +211,10 @@ def git_writes_in(cmd, cwd, root, test=None):
     directory is the cwd at that point (after `cd`), then each `-C`; it must exist
     and its nearest .git must be root's."""
     test = test or writes_content
+    # Promotion wraps a merge and commit; its result can arrive after that commit.
+    # A failed promotion still counts when the file has no newer commit.
+    if test("merge", ["--squash"]) and promotes_in(cmd, cwd, root):
+        return True
     shell, events = shell_text(cmd)
     quoted = quoted_spans(shell)
     for m in GIT.finditer(shell):
@@ -224,6 +229,42 @@ def git_writes_in(cmd, cwd, root, test=None):
             if o == "-C":
                 here = resolve(opts[i + 1].strip("'\""), here, env)
         if here and os.path.isabs(here) and tree_of(here) == os.path.realpath(root):
+            return True
+    return False
+
+
+PROMOTE = re.compile(
+    r"(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*"
+    r"(?:[A-Za-z_]\w*=\S*\s+)*(?:bash\s+)?"
+    r"(?P<program>(?:[^\s;|&()<>\"'`]+/)?agent-promote\.sh)(?=\s|$)"
+)
+
+
+def promotes_in(cmd: str, cwd: str | None, root: str) -> bool:
+    """Find a promotion that can write in root, excluding quoted text and dry runs."""
+    shell, events = shell_text(cmd)
+    quoted = quoted_spans(shell)
+    for match in PROMOTE.finditer(shell):
+        if any(a <= match.start("program") <= b for a, b in quoted):
+            continue
+        end = next((i for i in range(match.end(), len(shell))
+                    if shell[i] in ";&|\n"
+                    and not any(a <= i <= b for a, b in quoted)), len(shell))
+        try:
+            args = iter(shlex.split(shell[match.end():end]))
+        except ValueError:
+            continue
+        dry = False
+        for arg in args:
+            if arg == "--":
+                break
+            if arg in ("--message", "--target", "--branch"):
+                next(args, None)  # A message containing '--help' is still data.
+            elif arg in ("--dry-run", "--help", "-h"):
+                dry = True
+        here, _ = state_at(match.start("program"), cwd, events)
+        if (not dry and here and os.path.isabs(here)
+                and tree_of(here) == os.path.realpath(root)):
             return True
     return False
 

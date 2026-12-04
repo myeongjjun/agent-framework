@@ -332,6 +332,31 @@ edit_bash_at() {
   [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
 }
 
+@test "a promotion already committed its README change before returning → a later own edit passes" {
+  now=$(date +%s)
+  echo promoted >>README.md
+  GIT_COMMITTER_DATE="@$((now - 7)) +0000" GIT_AUTHOR_DATE="@$((now - 7)) +0000" git commit -qam promoted
+  edit_bash_at sess-B $((now - 8)) "$now" "$R/README.md" \
+    "cd $R; agent-promote.sh docs-worker --yes --message \\\"docs: refresh README.md\\\" 2>&1 | tail -15; git status --short"
+  [ -z "$(git status --short)" ]
+  printf 'my first line\nmy second line\n' >>README.md
+  codex_patch codex-A $((now + 1)) "$R/README.md"
+  git add README.md
+  CODEX_THREAD_ID=codex-A run "$CK"
+  [ "$status" -eq 0 ]
+}
+
+@test "a promotion that leaves changes uncommitted is blocked even without a filename in its command" {
+  now=$(date +%s)
+  echo theirs >>README.md
+  edit_bash_at sess-B $((now - 8)) "$now" "$R/README.md" \
+    "agent-promote.sh docs-worker --yes"
+  git add README.md
+  CODEX_THREAD_ID=codex-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"README.md: edited by session sess-B"* ]] || false
+}
+
 # edit_bash_stdin <session> <epoch> <abs path[,...]> [cwd] — edit_bash with the command text read
 # verbatim from stdin (quotes, newlines and $(...) kept as the transcript holds them)
 edit_bash_stdin() {
