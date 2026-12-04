@@ -858,6 +858,7 @@ codex_models() {
   [[ "$output" == *"[승인] survey-helper · hire 2"* ]] || false
   [[ "$output" == *"survey-helper: 승인됨"*"--user-approved"* ]] || false
   [ "$before" = "$(cd "$T" && find . -type f | sort | xargs cksum)" ]   # read only: nothing written
+  touch "$T/empty"
   AGENT_SCOUT_PS="$T/empty" run "$AS" board
   [[ "$output" == *"진행 중인 회의 없음"* ]]
 }

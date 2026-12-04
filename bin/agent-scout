@@ -2610,14 +2610,23 @@ RESULT_KO = {"pass": "통과", "hold": "보류", "watch": "관찰", "drop": "탈
              "approve": "승인", "revise": "수정", "reject": "거절"}
 
 
-def meetings():
+def meetings() -> list[dict]:
     """committee meetings running now, from the process table: [{pid, kind, roles, started}].
-    AGENT_SCOUT_PS names a file with `ps -axo pid=,lstart=,command=` output (tests)."""
+    AGENT_SCOUT_PS names a file with `ps -axo pid=,lstart=,command=` output (tests).
+    Raise RuntimeError when the process table cannot be read; an empty list means known idle."""
     try:
-        out = (open(E("AGENT_SCOUT_PS")).read() if E("AGENT_SCOUT_PS") else
-               subprocess.run(["ps", "-axo", "pid=,lstart=,command="], capture_output=True, text=True, timeout=10).stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+        if E("AGENT_SCOUT_PS"):
+            with open(E("AGENT_SCOUT_PS")) as source:
+                out = source.read()
+        else:
+            result = subprocess.run(["ps", "-axo", "pid=,lstart=,command="],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode:
+                detail = result.stderr.strip() or "no diagnostic output"
+                raise RuntimeError(f"ps exited {result.returncode}: {detail}")
+            out = result.stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"process lookup failed: {exc}") from exc
     found = []
     for line in out.splitlines():
         m = re.match(r"\s*(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$", line)
@@ -2741,12 +2750,16 @@ def board_text(now=None):
     now = now or time.time()
     members, rule, _ = load_config()
     out = [f"위원회 상황판 · {dt.datetime.fromtimestamp(now).strftime('%m-%d %H:%M:%S')} (읽기 전용)", ""]
-    live = meetings()
+    try:
+        live = meetings()
+    except RuntimeError as exc:
+        live = None
+        out += [f"진행 중인 회의 확인 불가 — {exc}", ""]
     if live:
         panes = open_panes()
         for mt in live:
             out += board_meeting(mt, members, rule, panes, now) + [""]
-    else:
+    elif live is not None:
         out += ["진행 중인 회의 없음", ""]
     runs = held_runs()
     if runs:
