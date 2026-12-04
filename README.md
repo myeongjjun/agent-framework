@@ -191,12 +191,21 @@ need cmux and the corresponding Claude/Codex CLI; launchd operations require mac
 
 ## Checks
 
+Optional `brief ask --key <stable-id>` updates the same question in the caller's
+pane even when its wording changes, preserving its returned ID and creation time.
+Keys contain 1–200 ASCII letters, digits or `:._/-` (starting with a letter/digit).
+They apply to single-question registration only, not JSON batches, backlog,
+`--panel`, `--no-session` or clearing. Existing calls without a key retain
+text-based identity and never adopt keyed questions. Another pane has its own
+key namespace. This does not alter decision or approval permissions.
+
 Desk questions are tool-kept records at `~/.local/share/cmux/decisions.json`
 (`BRIEF_DECISIONS` overrides the path). The existing Python standard library is
 sufficient; no additional dependency or `uv add` step is needed.
 
 ```bash
 brief ask "Which approach?" --option A --option B --recommendation A
+brief ask "Updated wording?" --option A --option B --recommendation A --key workflow:row:7
 brief ask --json '[{"question":"When?","options":["today","later"],"recommendation":"today","due":"2027-01-10"}]'
 brief ask --json -                   # a JSON array on stdin; all entries validate before writing
 brief ask --clear <id>               # resolve one; --clear alone resolves this pane's questions

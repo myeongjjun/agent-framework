@@ -359,3 +359,66 @@ def test_failed_patrol_save_keeps_closed_record_event_for_retry(
     brief._patrol(True)
     assert '"ev":"decision_closed"' in capsys.readouterr().out
     assert brief.load_decisions()["events"] == []
+
+
+def test_stable_key_updates_display_without_changing_identity(brief, monkeypatch):
+    args = ["--key", "run:row:7", "--option", "yes", "--option", "no", "--recommendation", "yes"]
+    brief.ask_cmd(["Original task?", *args])
+    first = brief.load_decisions()["items"][0].copy()
+    brief.ask_cmd(["Revised task and link?", *args])
+    items = brief.load_decisions()["items"]
+    assert len(items) == 1
+    assert items[0]["id"] == first["id"] and items[0]["created"] == first["created"]
+    assert items[0]["question"] == "Revised task and link?"
+    monkeypatch.setenv("CMUX_PANEL_ID", "pane-b")
+    brief.ask_cmd(["Other pane?", *args])
+    items = brief.load_decisions()["items"]
+    assert len(items) == 2 and items[0]["question"] == "Revised task and link?"
+    assert items[0]["id"] != items[1]["id"]
+
+
+def test_keyed_and_unkeyed_questions_do_not_alias(brief):
+    args = ["--option", "yes", "--recommendation", "yes"]
+    brief.ask_cmd(["Same text?", *args])
+    brief.ask_cmd(["Same text?", *args])
+    assert len(brief.load_decisions()["items"]) == 1
+    brief.ask_cmd(["Same text?", "--key", "row:1", *args])
+    brief.ask_cmd(["Same text?", "--key", "row:2", *args])
+    items = brief.load_decisions()["items"]
+    assert len(items) == 3 and len({item["id"] for item in items}) == 3
+    brief.ask_cmd(["Same text?", *args])
+    assert len(brief.load_decisions()["items"]) == 3
+
+
+@pytest.mark.parametrize("extra", [["--key", "bad key"], ["--key", ""],
+    ["--key", "row:1", "--no-session"], ["--key", "row:1", "--panel", "pane-b"],
+    ["--key", "row:1", "--clear", "a1"]])
+def test_bad_stable_key_modes_leave_store_untouched(brief, extra):
+    before = brief.load_decisions()
+    args = ["Question?", "--option", "yes", "--recommendation", "yes", *extra]
+    with pytest.raises(SystemExit):
+        brief.ask_cmd(args)
+    assert brief.load_decisions() == before
+
+
+@pytest.mark.parametrize("key", ["", "bad key", None, [], "x" * 201])
+def test_corrupt_stable_key_fails_without_replacing_store(brief, key):
+    brief.ask_cmd(["Question?", "--option", "yes", "--recommendation", "yes", "--key", "row:1"])
+    path = Path(brief.DECISIONS)
+    state = json.loads(path.read_text())
+    state["items"][0]["key"] = key
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    with pytest.raises(SystemExit, match="invalid stable decision key"):
+        brief.load_decisions()
+    assert path.read_bytes() == before
+
+
+def test_duplicate_stable_key_is_ambiguous(brief):
+    brief.ask_cmd(["Question?", "--option", "yes", "--recommendation", "yes", "--key", "row:1"])
+    path = Path(brief.DECISIONS)
+    state = json.loads(path.read_text())
+    state["items"].append({**state["items"][0], "id": "a999"})
+    path.write_text(json.dumps(state))
+    with pytest.raises(SystemExit, match="invalid stable decision key"):
+        brief.load_decisions()

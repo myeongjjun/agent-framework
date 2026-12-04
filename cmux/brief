@@ -26,7 +26,7 @@
                             사용자가 이 pane 에서 직접 써서 정한 것을 그 영역의 Decision log 에 by:user 로 남긴다.
                             선택 창에서 고른 것은 `brief report` 가 대화 기록에서 꺼내 같은 곳에 남긴다(직접 쓴 답은
                             결정이 아닐 수 있어 남기지 않는다). 자세한 것은 `brief decided --help`.
-  brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD]
+  brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
                             --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
   brief decisions [--json|--check|--import-doc]
@@ -950,6 +950,7 @@ def load_decisions() -> dict:
                 isinstance(state.get(k), list) for k in ("items", "events")):
             raise ValueError("unsupported decision store")
         ids = set()
+        keys = set()
         for r in state["items"]:
             if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in
                     ("id", "panel", "question", "recommendation", "due", "expires")):
@@ -957,6 +958,13 @@ def load_decisions() -> dict:
             if not r["id"] or r["id"] in ids or not isinstance(r.get("options"), list) or not all(
                     isinstance(o, str) for o in r["options"]):
                 raise ValueError("invalid decision identity/options")
+            if "key" in r:
+                identity = (r["panel"], r["key"])
+                if (not r["panel"] or not isinstance(r["key"], str)
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", r["key"])
+                        or identity in keys):
+                    raise ValueError("invalid stable decision key")
+                keys.add(identity)
             for key in ("due", "expires"):
                 if r[key]:
                     decision_date(r[key])
@@ -1070,6 +1078,7 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     p.add_argument("--recommendation")
     p.add_argument("--due")
     p.add_argument("--json", metavar="ARRAY_OR_DASH")
+    p.add_argument("--key", help="stable question identity within the caller pane")
     target = p.add_mutually_exclusive_group()
     target.add_argument("--panel")
     target.add_argument("--no-session", action="store_true")
@@ -1084,7 +1093,7 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         p.error("panel id 형식이 잘못되었습니다")
     clear = getattr(a, "clear", None)
     if clear is not None:
-        if a.question or a.json or a.option or a.recommendation or a.due:
+        if a.question or a.json or a.option or a.recommendation or a.due or a.key is not None:
             p.error("--clear 는 질문 추가와 함께 쓰지 않습니다")
         if not clear and not panel:
             p.error("--clear 는 ID 또는 pane 이 필요합니다")
@@ -1103,8 +1112,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     if backlog and a.panel:
         p.error("보관 항목은 pane 없이 추가합니다")
     try:
+        if a.key is not None and (not panel or a.panel is not None or backlog
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", a.key)):
+            raise ValueError("--key 는 현재 pane의 질문에만 쓸 수 있는 고정 식별자입니다")
         if a.json:
-            if a.question or a.option or a.recommendation or a.due:
+            if a.question or a.option or a.recommendation or a.due or a.key is not None:
                 p.error("--json 은 질문 인자와 함께 쓰지 않습니다")
             raw = json.loads(sys.stdin.read() if a.json == "-" else a.json)
         else:
@@ -1114,6 +1126,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         expiry = getattr(a, "expires", None) or ""
         records = [decision_input(r, panel, expiry) for r in raw]
         for r in records:
+            if a.key is not None:
+                r["key"] = a.key
             r["expiry_kind"] = "explicit" if expiry else ""
             if not panel and not r["expires"]:
                 r["expires"] = decision_expiry(r["due"])
@@ -1124,7 +1138,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     with decision_store() as state:
         expire_decisions(state)
         for r in records:
-            old = next((x for x in state["items"] if (x["panel"], x["question"]) == (panel, r["question"])), None)
+            if a.key is not None:
+                old = next((x for x in state["items"] if (x["panel"], x.get("key")) == (panel, a.key)), None)
+            else:
+                old = next((x for x in state["items"] if not x.get("key")
+                            and (x["panel"], x["question"]) == (panel, r["question"])), None)
             if old is None:
                 old = {"id": decision_id(state), "created": time.time()}
                 state["items"].append(old)
