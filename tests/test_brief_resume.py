@@ -17,7 +17,7 @@ def brief(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     mod = types.ModuleType(loader.name)
     mod.__file__ = str(path)
     loader.exec_module(mod)
-    for name in ("PATROL", "REPORTS", "LEDGER", "CLOSED", "NOTES"):
+    for name in ("PATROL", "REPORTS", "LEDGER", "CLOSED", "NOTES", "DECISIONS", "PLAN", "DESK_DIR"):
         monkeypatch.setattr(mod, name, str(tmp_path / name))
     monkeypatch.setenv("CMUX_PANEL_ID", "old-panel")
     monkeypatch.setenv("CODEX_THREAD_ID", "thread-a")

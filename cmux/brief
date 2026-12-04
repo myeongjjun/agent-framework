@@ -26,6 +26,16 @@
                             사용자가 이 pane 에서 직접 써서 정한 것을 그 영역의 Decision log 에 by:user 로 남긴다.
                             선택 창에서 고른 것은 `brief report` 가 대화 기록에서 꺼내 같은 곳에 남긴다(직접 쓴 답은
                             결정이 아닐 수 있어 남기지 않는다). 자세한 것은 `brief decided --help`.
+  brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD]
+                            CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
+                            --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
+  brief decisions [--json|--check|--import-doc]
+                            열린 pane 또는 오늘까지 기한이 도래한 질문. --check 는 끊긴 문서 연결이 있으면 실패한다.
+                            --import-doc 은 기존 문서 질문을 한 번만 가져온다. 조회는 기록을 바꾸지 않는다.
+  brief backlog [list|add|promote <ID>|drop <ID>]
+                            나머지 질문 보관. add 는 ask 와 같은 필드, --expires YYYY-MM-DD 로 만료일을 지정한다.
+                            기한 없는 항목은 기본 30일, promote 는 오늘 기한으로 올리고 만료를 없앤다.
+                            만료는 순찰에 한 줄 남는다.
   brief lead <영역> <질문|-> [--kind K] [--ref R] [--json] [--dry-run]
                             영역 담당(Area lead) 호출: 데스크가 영역 세션이 사용자에게 물은 판단 질문을 넘기면, 새 pane
                             없이 한 번 실행돼 그 영역 프로파일(~/.config/cmux/orch-areas.md: 범위·권한표·결정 기록·교훈)
@@ -179,7 +189,8 @@
   brief render              Sessions 패널 파일을 다시 생성한다(install.sh 가 호출).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
-import contextlib, datetime, json, os, re, subprocess, sys, tempfile, time
+import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
+from collections.abc import Iterator
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
 HOME = os.path.expanduser("~")
@@ -209,6 +220,8 @@ LEDGER_CURSORS = os.path.join(HOME, ".cache/cmux/brief-ledger-cursors")  # 구�
 LEDGERED = False  # 이번 실행에서 보고를 원장에 적었는지(보고를 못 보냈을 때 알림 글이 쓴다)
 VIEW = os.path.join(HOME, ".cache/cmux/brief-view.json")
 RAISED = os.path.join(HOME, ".cache/cmux/brief-decisions.json")  # 결정 줄 → 처음 본 시각(그 줄이 올라온 때)
+DECISIONS = os.path.abspath(os.environ.get("BRIEF_DECISIONS", os.path.join(HOME, ".local/share/cmux/decisions.json")))
+RECONCILE_MIN = float(os.environ.get("BRIEF_RECONCILE_MIN", "10")) * 60
 INPUT_WAIT = float(os.environ.get("BRIEF_INPUT_WAIT", "3"))  # 입력 신호 뒤 대화 기록이 쓰일 때까지 기다리는 초
 INPUT_NOTIFY = 60  # 결정이 걸린 pane 의 입력은 이 간격까지 바로 데스크를 깨운다
 NO_MAX = os.path.join(HOME, ".cache/cmux/no-maximize")
@@ -307,8 +320,8 @@ def primary_agent(agents: list[dict]) -> dict:
     return next((a for a in agents if a.get("state") not in ("ended", None)), agents[0])
 
 
-def sessions():
-    data = cmux_current()
+def sessions(data=None):
+    data = cmux_current() if data is None else data
     previous = {k.lower(): v for k, v in patrol_snapshot().items() if isinstance(v, dict)}
     codex_panels = None
     out = []
@@ -928,6 +941,407 @@ def latest_doc():
     return os.path.join(d, docs[-1]) if docs else None
 
 
+def load_decisions() -> dict:
+    """Read without creating a directory, lock, migration or expiry side effect."""
+    try:
+        with open(DECISIONS) as f:
+            state = json.load(f)
+        if not isinstance(state, dict) or state.get("version") != 1 or not all(
+                isinstance(state.get(k), list) for k in ("items", "events")):
+            raise ValueError("unsupported decision store")
+        ids = set()
+        for r in state["items"]:
+            if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in
+                    ("id", "panel", "question", "recommendation", "due", "expires")):
+                raise ValueError("invalid decision record")
+            if not r["id"] or r["id"] in ids or not isinstance(r.get("options"), list) or not all(
+                    isinstance(o, str) for o in r["options"]):
+                raise ValueError("invalid decision identity/options")
+            for key in ("due", "expires"):
+                if r[key]:
+                    decision_date(r[key])
+            if not isinstance(r.get("created"), (int, float)) or not isinstance(
+                    r.get("raised", r["created"]), (int, float)):
+                raise ValueError("invalid decision timestamp")
+            ids.add(r["id"])
+        for e in state["events"]:
+            if not isinstance(e, dict) or not all(isinstance(e.get(k), str) for k in
+                    ("event_id", "what", "panel", "title", "id")) or not isinstance(e.get("at"), (int, float)):
+                raise ValueError("invalid decision event")
+        if "next" in state and (type(state["next"]) is not int or state["next"] < 1):
+            raise ValueError("invalid decision sequence")
+        return state
+    except FileNotFoundError:
+        return {"version": 1, "next": 1, "items": [], "events": []}
+    except (OSError, ValueError, TypeError) as e:
+        sys.exit(f"brief: 결정 기록을 읽지 못했습니다: {e}")
+
+
+@contextlib.contextmanager
+def decision_store() -> Iterator[dict]:
+    """Lock and atomically replace decision records; never overwrite unreadable data."""
+    with file_lock(DECISIONS + ".lock"):
+        state = load_decisions()
+        before = json.dumps(state, sort_keys=True)
+        yield state
+        if json.dumps(state, sort_keys=True) != before:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(DECISIONS)), prefix=".decisions-")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(state, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+                os.replace(tmp, DECISIONS)
+            finally:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+
+
+def decision_event(state: dict, kind: str, item: dict) -> None:
+    """Keep a change until patrol has durably queued or delivered it."""
+    state["events"].append({"event_id": uuid.uuid4().hex, "what": kind, "at": int(time.time()),
+                            "panel": item["panel"], "title": item["question"], "id": item["id"]})
+    if kind == "backlog_expired":
+        state["events"][-1]["line"] = f"보관 만료: {item['id']} {item['question']} (만료일 {item['expires']})"
+
+
+def decision_id(state: dict) -> str:
+    """Allocate a short identity from a durable high-water mark, never reusing clears."""
+    used = [int(r["id"][1:]) for r in state["items"] + state["events"]
+            if re.fullmatch(r"a[0-9]+", r.get("id", ""))]
+    n = max(state.get("next", 1), max(used, default=0) + 1)
+    state["next"] = n + 1
+    return f"a{n}"
+
+
+def expire_decisions(state: dict) -> None:
+    """Drop expired backlog records and retain a timeline event for each."""
+    today = datetime.date.today().isoformat()
+    for r in state["items"]:
+        if r.get("expiry_kind") == "default" and (r["due"] or r["panel"]):
+            r.update(expires="", expiry_kind="")
+    expired = [r for r in state["items"] if r.get("expires") and r["expires"] < today]
+    for r in expired:
+        decision_event(state, "backlog_expired", r)
+    state["items"] = [r for r in state["items"] if r not in expired]
+
+
+def decision_date(value: str) -> str:
+    """Validate a calendar date before any records are changed."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError("날짜는 YYYY-MM-DD 형식입니다")
+    datetime.date.fromisoformat(value)
+    return value
+
+
+def decision_expiry(due: str = "") -> str:
+    """Only undated backlog receives the thirty-day default expiry."""
+    if due:
+        return ""
+    base = datetime.date.today()
+    return datetime.date.fromordinal(min(base.toordinal() + 30, datetime.date.max.toordinal())).isoformat()
+
+
+def decision_input(raw: dict, panel: str, expires: str = "") -> dict:
+    """Validate one batched question; panel identity belongs to the caller."""
+    if not isinstance(raw, dict) or set(raw) - {"question", "options", "recommendation", "due"}:
+        raise ValueError("항목은 question, options, recommendation, due 만 받습니다")
+    def line(value: str) -> str:
+        if not isinstance(value, str) or not value.strip() or any(ord(c) < 32 for c in value):
+            raise ValueError("질문·선택지·권고는 비어 있지 않은 한 줄 문자열입니다")
+        return value.strip()
+    question = line(raw.get("question"))
+    options = raw.get("options")
+    if not isinstance(options, list) or not options:
+        raise ValueError("options 는 비어 있지 않은 문자열 목록입니다")
+    options = [line(v) for v in options]
+    recommendation = line(raw.get("recommendation"))
+    due = decision_date(raw["due"]) if raw.get("due") else ""
+    if expires and due and expires < due:
+        raise ValueError("만료일은 결정 기한보다 빠를 수 없습니다")
+    return {"question": question, "options": options, "recommendation": recommendation,
+            "due": due, "panel": panel, "expires": expires}
+
+
+def ask_cmd(argv: list[str], backlog: bool = False) -> None:
+    """Add a validated batch or resolve explicit IDs / all questions of one pane."""
+    p = argparse.ArgumentParser(prog="brief backlog add" if backlog else "brief ask")
+    p.add_argument("question", nargs="?")
+    p.add_argument("--option", action="append", default=[])
+    p.add_argument("--recommendation")
+    p.add_argument("--due")
+    p.add_argument("--json", metavar="ARRAY_OR_DASH")
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--panel")
+    target.add_argument("--no-session", action="store_true")
+    if backlog:
+        p.add_argument("--expires", type=decision_date)
+    else:
+        p.add_argument("--clear", nargs="*", metavar="ID")
+    a = p.parse_args(argv)
+    panel = "" if a.no_session or backlog else (a.panel if a.panel is not None else os.environ.get("CMUX_PANEL_ID", ""))
+    panel = panel.lower()
+    if panel and not re.fullmatch(r"[a-z0-9_-]+", panel):
+        p.error("panel id 형식이 잘못되었습니다")
+    clear = getattr(a, "clear", None)
+    if clear is not None:
+        if a.question or a.json or a.option or a.recommendation or a.due:
+            p.error("--clear 는 질문 추가와 함께 쓰지 않습니다")
+        if not clear and not panel:
+            p.error("--clear 는 ID 또는 pane 이 필요합니다")
+        with decision_store() as state:
+            removed = [r for r in state["items"] if r["id"] in clear] if clear else [
+                r for r in state["items"] if r["panel"] == panel]
+            if clear and set(clear) - {r["id"] for r in removed}:
+                p.error("찾지 못한 결정 ID가 있습니다")
+            for r in removed:
+                decision_event(state, "decision_cleared", r)
+            state["items"] = [r for r in state["items"] if r not in removed]
+        print(f"결정 해제 {len(removed)}건")
+        return
+    if not panel and not (a.no_session or backlog):
+        p.error("CMUX_PANEL_ID 가 없습니다. 세션 없는 질문은 --no-session 으로 적으세요")
+    if backlog and a.panel:
+        p.error("보관 항목은 pane 없이 추가합니다")
+    try:
+        if a.json:
+            if a.question or a.option or a.recommendation or a.due:
+                p.error("--json 은 질문 인자와 함께 쓰지 않습니다")
+            raw = json.loads(sys.stdin.read() if a.json == "-" else a.json)
+        else:
+            raw = [{"question": a.question, "options": a.option, "recommendation": a.recommendation, "due": a.due}]
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("질문은 비어 있지 않은 JSON 배열입니다")
+        expiry = getattr(a, "expires", None) or ""
+        records = [decision_input(r, panel, expiry) for r in raw]
+        for r in records:
+            r["expiry_kind"] = "explicit" if expiry else ""
+            if not panel and not r["expires"]:
+                r["expires"] = decision_expiry(r["due"])
+                r["expiry_kind"] = "default" if r["expires"] else ""
+    except (ValueError, TypeError) as e:
+        p.error(str(e))
+    saved = []
+    with decision_store() as state:
+        expire_decisions(state)
+        for r in records:
+            old = next((x for x in state["items"] if (x["panel"], x["question"]) == (panel, r["question"])), None)
+            if old is None:
+                old = {"id": decision_id(state), "created": time.time()}
+                state["items"].append(old)
+            old.pop("source_text", None)
+            old.update(r)
+            old["raised"] = time.time()
+            decision_event(state, "decision_changed", old)
+            saved.append(dict(old))
+    print(json.dumps(saved, ensure_ascii=False, indent=2))
+
+
+DECISION_MARK = re.compile(r"<!-- brief-decision:(a[0-9]+|[a-f0-9]+) panel:([A-Za-z0-9_-]*) -->")
+
+
+def decision_binding(text: str, items: list[dict]) -> tuple[str, str, bool]:
+    """Prefer record metadata; accept exactly one legacy TODO binding."""
+    marker = DECISION_MARK.search(text)
+    if marker:
+        return marker[1], marker[2].lower(), True
+    if "<!-- brief-decision:" in text:
+        return "", "", False
+    nums = set(int(n) for n in re.findall(r"\((\d+)번\b", text))
+    # Korean '번' and ')' are a word boundary, but a following label may differ.
+    if not nums:
+        return "", "", True
+    if len(nums) != 1:
+        return "", "", False
+    n = nums.pop()
+    return ("", items[n - 1]["panel"].lower(), True) if 0 < n <= len(items) else ("", "", False)
+
+
+def legacy_key(text: str) -> str:
+    """Identify a complete legacy row for display and reconcile deduplication only."""
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def legacy_decision(text: str, plan: list[dict], raised: float) -> dict:
+    """Parse prose only at the legacy boundary, preserving its original display text."""
+    _, panel, valid = decision_binding(text, plan)
+    panel = panel if valid else ""
+    parts = text.split(" · ")
+    def field(name: str) -> str:
+        return next((p.split(":", 1)[1].strip() for p in parts if p.startswith(name + ":")), "")
+    due = field("기한")
+    try:
+        due = decision_date(due) if due else ""
+    except ValueError:
+        due = ""
+    options = [s.strip() for s in re.split(r"[①②③④⑤⑥⑦⑧⑨]|\s+/\s+", field("선택")) if s.strip()]
+    expiry = "" if panel else decision_expiry(due)
+    return {"id": "legacy:" + legacy_key(text), "panel": panel, "question": text.split(" — ")[0],
+            "options": options, "recommendation": field("권고"), "due": due, "expires": expiry,
+            "expiry_kind": "default" if expiry else "", "created": raised, "source_text": text}
+
+
+def import_decision_doc() -> int:
+    """Explicit one-shot migration; subsequent document edits cannot resurrect records."""
+    path = latest_doc()
+    if not path:
+        return 0
+    rows, plan = doc_decisions(path), load_plan()["items"]
+    count = 0
+    with decision_store() as state:
+        if state.get("doc_imported"):
+            return 0
+        for text, _ in rows:
+            if "<!-- brief-decision:" in text:
+                continue
+            r = legacy_decision(text, plan, os.path.getmtime(path))
+            if any(x["panel"] == r["panel"] and x["question"] == r["question"] for x in state["items"]):
+                continue
+            r["id"] = decision_id(state)
+            state["items"].append(r)
+            decision_event(state, "decision_changed", r)
+            count += 1
+        state["doc_imported"] = True
+        state.pop("legacy", None)
+    return count
+
+
+def decision_line(r: dict) -> str:
+    """Render a document row with a machine-readable, stable pane binding."""
+    def plain(value: str) -> str:
+        return re.sub(r"[\r\n\x1e]+", " ", value).replace("<", "&lt;").replace(">", "&gt;")
+    marker = f" <!-- brief-decision:{r['id']} panel:{r['panel']} -->"
+    if r["id"].startswith("legacy:"):
+        marker = ""
+    if r.get("source_text"):
+        text = r["source_text"]
+        if r["panel"]:
+            text = re.sub(r"\(\d+번", f"({r['n']}번", text) if r.get("n") else re.sub(r"\(\d+번[^)]*\)", "", text)
+        return "- " + plain(text) + marker
+    title = plain(r.get("title") or "세션") if r["panel"] else "맡은 세션 없음"
+    number = f"({r['n']}번)" if r.get("n") else ""
+    fields = [f"- **{plain(r['question'])}** — {title}{number}",
+              "선택: " + " / ".join(plain(o) for o in r["options"]), "권고: " + plain(r["recommendation"])]
+    if r.get("due"):
+        fields.append("기한: " + r["due"])
+    return " · ".join(fields) + marker
+
+
+def decision_view(data: dict | None = None) -> dict:
+    """Pure projection: retain records until explicit mutation or patrol reconciliation."""
+    data = cmux_current() if data is None else data
+    live = {p["panel_id"].lower(): it.get("label", "") for it in data["items"]
+            for p in it.get("projections", []) if p.get("panel_id")}
+    plan = load_plan()["items"]
+    path = latest_doc()
+    doc_rows = doc_decisions(path) if path else []
+    state = load_decisions()
+    records = [dict(r) for r in state["items"]]
+    if not state.get("doc_imported"):
+        known = {(r["panel"], r["question"]) for r in records}
+        for text, _ in doc_rows:
+            if "<!-- brief-decision:" not in text:
+                r = legacy_decision(text, plan, os.path.getmtime(path))
+                if (r["panel"], r["question"]) not in known:
+                    records.append(r)
+                    known.add((r["panel"], r["question"]))
+    today = datetime.date.today().isoformat()
+    nums = {it["panel"].lower(): n for n, it in enumerate(plan, 1) if not it.get("done")}
+    active, backlog, issues = [], [], []
+    inputs = {}
+    for x in sessions(data):
+        inputs[x["panel"].lower()] = turns(x)["input"]
+    for r in records:
+        panel = r["panel"]
+        if panel and panel not in live and not data.get("unavailable"):
+            if not r["id"].startswith("legacy:"):
+                issues.append({"reason": "closed_record", "id": r["id"], "panel": panel, "text": r["question"]})
+            continue
+        r.update(title=live.get(panel, ""), n=nums.get(panel, 0))
+        t = inputs.get(panel, 0)
+        r["answered_at"] = hhmm(t) if t > r.get("raised", r["created"]) else ""
+        r["text"] = decision_line(r)
+        (active if panel or (r["due"] and r["due"] <= today) else backlog).append(r)
+    ids = {r["id"] for r in active}
+    for text, _ in doc_rows:
+        ident, panel, valid = decision_binding(text, plan)
+        if not ident and state.get("doc_imported"):
+            original = next((r for r in records if r.get("source_text") == text), None)
+            if original:
+                ident, panel = original["id"], original["panel"]
+            else:
+                ident = "legacy:" + legacy_key(text)
+        reason = ""
+        if not valid:
+            reason = "ambiguous_row"
+        elif ident and ident not in ids:
+            reason = "stale_row"
+        elif panel and panel not in live and not data.get("unavailable"):
+            reason = "closed_row"
+        if reason:
+            issues.append({"reason": reason, "id": ident, "panel": panel, "text": text})
+    return {"managed": True, "decisions": active, "backlog": len(backlog), "deferred": backlog, "issues": issues}
+
+
+def decisions_cmd(argv: list[str]) -> None:
+    """Print the authoritative decision section or validate its pane bindings."""
+    p = argparse.ArgumentParser(prog="brief decisions")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--json", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--import-doc", action="store_true")
+    a = p.parse_args(argv)
+    if a.import_doc:
+        print(f"문서 가져오기 {import_decision_doc()}건")
+        return
+    view = decision_view()
+    if a.check:
+        for r in view["issues"]:
+            print(f"{r['reason']}: {r['id'] or r['panel']} {r['text']}")
+        sys.exit(bool(view["issues"]))
+    if a.json:
+        print(json.dumps(view, ensure_ascii=False))
+    else:
+        print("## 결정 필요")
+        print("\n".join(r["text"] for r in view["decisions"]) or "없음")
+        print(f"\n보관 {view['backlog']}건")
+
+
+def backlog_cmd(argv: list[str]) -> None:
+    """List, add, promote or drop deferred decisions; promotion makes one due today."""
+    if argv[:1] == ["add"]:
+        ask_cmd(argv[1:], backlog=True)
+        return
+    p = argparse.ArgumentParser(prog="brief backlog")
+    p.add_argument("action", nargs="?", choices=("list", "promote", "drop"), default="list")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    if a.action == "list":
+        if a.id:
+            p.error("list 는 ID를 받지 않습니다")
+        view = decision_view()
+        if a.json:
+            print(json.dumps(view["deferred"], ensure_ascii=False))
+        else:
+            print(f"보관 {view['backlog']}건")
+            for r in view["deferred"]:
+                print(f"- {r['id']} {r['question']} · 기한: {r['due'] or '없음'} · 만료: {r['expires'] or '없음'}")
+        return
+    if not a.id:
+        p.error("ID가 필요합니다")
+    with decision_store() as state:
+        expire_decisions(state)
+        r = next((r for r in state["items"] if r["id"] == a.id), None)
+        if not r:
+            p.error("찾지 못한 결정 ID입니다")
+        if a.action == "drop":
+            state["items"].remove(r)
+        else:
+            r.update(due=datetime.date.today().isoformat(), expires="", expiry_kind="")
+        decision_event(state, "backlog_" + a.action, r)
+    print(f"보관 {a.action}: {a.id}")
+
+
 def doc_decisions(path):
     """`## 결정 필요`의 줄을 Desk 패널(brief-mod 의 parseDesk)과 같은 기준·순서로 읽는다. [(줄, TODO 번호 또는 0)]"""
     out, on = [], False
@@ -953,10 +1367,18 @@ def doc_decisions(path):
 
 
 def decision_panels(path=None):
-    """`결정 필요`에 걸린 세션의 panel(소문자) 집합. 결정 줄의 "(N번)" 을 TODO 목록으로 바꾼다."""
+    """Read stable record identities, with legacy document bindings before migration."""
+    if os.path.exists(DECISIONS):
+        state = load_decisions()
+        panels = {r["panel"] for r in state["items"] if r["panel"]}
+        if state.get("doc_imported"):
+            return panels
+    else:
+        panels = set()
     path = path or latest_doc()
     items = load_plan()["items"]
-    return {items[n - 1]["panel"].lower() for _, n in (doc_decisions(path) if path else []) if 0 < n <= len(items)}
+    return panels | {panel for text, _ in (doc_decisions(path) if path else [])
+            for ident, panel, valid in [decision_binding(text, items)] if valid and panel and not ident}
 
 
 def answered(ss=None):
@@ -985,6 +1407,10 @@ def answered(ss=None):
     seen_input, out = {}, []
     for i, (text, n) in enumerate(rows):
         r = {"i": i, "n": n}
+        if DECISION_MARK.search(text):
+            # An input may be a clarification. Only explicit resolution removes a record.
+            out.append(r)
+            continue
         x = live.get(items[n - 1]["panel"].lower()) if 0 < n <= len(items) else None
         if x:
             if x["panel"] not in seen_input:
@@ -1007,10 +1433,14 @@ AVOIDABLE = {
 OUTWARD = re.compile(r"push|보내|넘길지|알릴지|전할지|티켓|Jira|DB|삭제|sudo|권한|비밀")
 
 
-def desk_asks(path):
+def desk_asks(path, data=None):
     """데스크 문서에서 사용자에게 넘긴 것: `결정 필요`의 모든 줄과, `진행 중`에서 대조를 마치고도 사용자의 말을
     기다리며 열어 둔 세션 줄. [(제목, 종류)] — 종류는 데스크가 스스로 할 수 있었던 일이면 AVOIDABLE 의 키, 아니면 ''."""
     out, sec = [], ""
+    for r in decision_view(data)["decisions"]:
+        title = r["question"]
+        kind = "" if OUTWARD.search(title) else next((k for k, rx in AVOIDABLE.items() if rx.search(title)), "")
+        out.append((r["id"] + ":" + title, kind))
     for line in open(path):
         if line.startswith("#"):
             sec = line.lstrip("# ").strip()
@@ -1021,14 +1451,12 @@ def desk_asks(path):
         title = body.split(" — ")[0].strip("* ")
         kind = "" if OUTWARD.search(title) else \
             next((k for k, rx in AVOIDABLE.items() if rx.search(title if k == "배치" else body)), "")
-        if sec.startswith("결정 필요"):
-            out.append((title, kind))
-        elif sec.startswith("진행 중") and kind == "닫기":
+        if sec.startswith("진행 중") and kind == "닫기":
             out.append((title, kind))
     return out
 
 
-def asked_today(day):
+def asked_today(day, data=None):
     """오늘 데스크 문서에 한 번이라도 올라온 넘긴 결정을 모은다(문서 윗부분은 다시 쓰여 사라지므로 볼 때마다 더한다).
     {제목: 종류}. 문서가 없으면 None."""
     d = os.path.join(DESK_DIR, "Desk")
@@ -1039,7 +1467,7 @@ def asked_today(day):
         allx = {}
     seen = allx.get(day, {})
     if os.path.exists(doc):
-        new = {re.sub(r"\s+", " ", t): k for t, k in desk_asks(doc)}
+        new = {re.sub(r"\s+", " ", t): k for t, k in desk_asks(doc, data)}
         if any(t not in seen for t in new):
             seen.update({t: k for t, k in new.items() if t not in seen})
             allx = {d: v for d, v in allx.items() if d >= time.strftime("%Y-%m-%d", time.localtime(time.time() - 60 * 86400))}
@@ -1060,7 +1488,12 @@ def board(log=False):
     hist = board_history()
     day = board_day(now)
     try:
-        asked = asked_today(day)
+        data = cmux_current()
+    except CmuxUnavailable:
+        data = {"items": [], "unavailable": True}
+        rows.append({"k": "cmux", "text": "연결 불가 · pane 상태 확인 대기", "warn": True})
+    try:
+        asked = asked_today(day, data)
     except (OSError, ValueError):
         asked = None
     if asked is not None:
@@ -1072,13 +1505,14 @@ def board(log=False):
         rows.append({"k": "사용자에게 넘김", "text": f"오늘 {shown['asked']}건 · 데스크가 할 수 있었던 것 {shown['avoidable']}"
                      + (f" ({kinds})" if kinds else "") + spark("avoidable", hist), "warn": shown["avoidable"] > 0,
                      "series": series("avoidable", hist, day, shown["avoidable"])})
-    ss = sessions()
+    ss = sessions(data)
     work = sum(x["state"] == "working" for x in ss)
     cut = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 86400))  # last_activity 는 UTC ISO 문자열
     stale = sum((x.get("last_activity") or cut) < cut for x in ss)
     codex = sum(x["agent"] == "codex" for x in ss)
-    m.update(sessions=len(ss), working=work, stale=stale)
-    rows.append({"k": "세션", "text": f"{len(ss)}개 · 일하는 중 {work} · 하루 넘게 멈춤 {stale}"
+    if not data.get("unavailable"):
+        m.update(sessions=len(ss), working=work, stale=stale)
+        rows.append({"k": "세션", "text": f"{len(ss)}개 · 일하는 중 {work} · 하루 넘게 멈춤 {stale}"
                  + (f" · Codex {codex}" if codex else "") + spark("stale", hist), "warn": False, "series": series("stale", hist, day, stale)})
     try:
         recs = [json.loads(l) for l in open(CLOSED) if l.strip()]
@@ -1088,7 +1522,7 @@ def board(log=False):
     ver = sum(bool(r.get("verified")) for r in today)
     items = load_plan().get("items", [])
     rev = sum(bool(it.get("review")) and not it.get("done") for it in items)
-    dec = desk_decisions()
+    dec = len(decision_view(data)["decisions"])
     m.update(done=len(today), unverified=len(today) - ver, reviewing=rev,
              todo_left=sum(not it.get("done") for it in items))
     if dec is not None:
@@ -1646,6 +2080,52 @@ def report(text):
         print("데스크에 바로 못 보냄: 보고를 기록했고, 데스크가 다음 순찰이나 시작할 때 읽습니다. 이 pane 은 열어 두세요")
 
 
+def reconcile_decisions(st: dict, data: dict, ss: list[dict], now: int, force: bool) -> list[str]:
+    """Queue record changes and periodically recheck all rows and quiet finished panes."""
+    live = {p["panel_id"].lower() for it in data["items"] for p in it.get("projections", []) if p.get("panel_id")}
+    with decision_store() as state:
+        expire_decisions(state)
+        closed = [r for r in state["items"] if r["panel"] and r["panel"] not in live]
+        for r in closed:
+            decision_event(state, "decision_closed", r)
+        state["items"] = [r for r in state["items"] if r not in closed]
+        events = list(state["events"])
+    for ev in events:
+        st["pending"]["decision:" + ev["event_id"]] = ev
+    if force or now - st.get("reconciled", 0) >= RECONCILE_MIN:
+        findings = {}
+        view = decision_view(data)
+        for issue in view["issues"]:
+            key = "reconcile:row:" + (issue["id"] or legacy_key(issue["text"]))
+            findings[key] = {"what": "decision_stale", "at": now,
+                "panel": issue["panel"], "title": issue["text"], **issue}
+        held_failed = False
+        try:
+            for x, spans in held_open(ss, strict=True):
+                findings["reconcile:held:" + x["panel"]] = {"what": "held_open", "at": now,
+                    "panel": x["panel"], "title": x["title"], "held": held_text(spans),
+                    "since": spans[-1][0]}
+        except Exception as e:
+            held_failed = True
+            findings["reconcile:diagnostic:held"] = {"what": "reconcile_error", "at": now,
+                "panel": "", "title": "완료 세션 대조 실패", "diagnostic": f"{type(e).__name__}: {e}"}
+        seen = st.setdefault("reconcile_seen", {})
+        day = time.strftime("%Y-%m-%d", time.localtime(now))
+        for key in list(seen):
+            if key not in findings and not (held_failed and key.startswith("reconcile:held:")):
+                seen.pop(key)
+                st["pending"].pop(key, None)
+        for key, event in findings.items():
+            # A running duration changes every scan; its start identifies the problem.
+            fingerprint = legacy_key(json.dumps({k: v for k, v in event.items() if k not in ("at", "held")}, sort_keys=True))
+            stamp = [day, fingerprint]
+            if seen.get(key) != stamp:
+                st["pending"][key] = event
+                seen[key] = stamp
+        st["reconciled"] = now
+    return [e["event_id"] for e in events]
+
+
 def _patrol(read, inp=None):
     try:
         board()  # 지표의 오늘 줄을 갱신(30분에 한 번만 쓴다)
@@ -1655,7 +2135,8 @@ def _patrol(read, inp=None):
         st = json.load(open(PATROL))
     except (OSError, ValueError):
         st = None
-    ss = sessions()
+    data = cmux_current()
+    ss = sessions(data)
     desk = (desk_panel() or "").lower()
     now = int(time.time())
     snap = {x["panel"]: {"state": x["state"], "at": x["last_activity"], "title": x["title"],
@@ -1691,6 +2172,7 @@ def _patrol(read, inp=None):
                 ev["verified"] = rec.get("verified")
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
+    decision_events = reconcile_decisions(st, data, ss, now, read)
     urgent = False
     if inp and not first:  # 사용자 입력 신호: 데스크·sib 가 넣은 글이 아니라 사용자 입력일 때만 변화로 쌓는다
         panel, at = inp
@@ -1727,6 +2209,9 @@ def _patrol(read, inp=None):
                 row.update(check=ev.get("check"), verified=ev.get("verified"))
             elif x:
                 row.update(fx.get(ev["panel"].lower(), {}))
+            for key in ("id", "reason", "held", "line", "diagnostic"):
+                if key in ev:
+                    row[key] = ev[key]
             out.append({k: v for k, v in row.items() if v is not None})
         for n in notes:  # 세션이 목표 밖에서 발견해 데스크에 넘긴 일
             out.append({k: v for k, v in {"ev": "note", "panel": n.get("panel"), "title": n.get("title"),
@@ -1773,6 +2258,9 @@ def _patrol(read, inp=None):
     tmp = PATROL + ".tmp"
     json.dump(st, open(tmp, "w"), ensure_ascii=False)
     os.replace(tmp, PATROL)
+    if decision_events:
+        with decision_store() as state:
+            state["events"] = [e for e in state["events"] if e["event_id"] not in decision_events]
 
 
 def review(days):
@@ -2296,7 +2784,7 @@ def held_text(spans):
     return ", ".join(f"{dur(b - a)} ({hm(a, b)}→{hm(b, b)})" for a, b in spans)
 
 
-def held_open(ss=None):
+def held_open(ss=None, strict=False):
     """지금 열려 있는 세션 중 끝났는데 HELD_MIN 분 넘게 열려 있는 것: [(세션, 구간들)]. 데스크 자신은 뺀다."""
     out = []
     desk = (desk_panel() or "").lower()
@@ -2306,6 +2794,8 @@ def held_open(ss=None):
         try:
             info = session_until(x, None)
         except Exception:
+            if strict:
+                raise
             continue
         if info and info["held"] and info["held"][-1][1] >= time.time() - 5:  # 마지막 구간이 지금까지 이어진다
             out.append((x, info["held"][-1:]))
@@ -4926,6 +5416,9 @@ def main(argv):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "cases", "src"))
         from cases.cli import main as cases_main
         sys.exit(cases_main(argv[2:]))
+    if cmd in ("ask", "decisions", "backlog"):
+        {"ask": ask_cmd, "decisions": decisions_cmd, "backlog": backlog_cmd}[cmd](argv[2:])
+        return
     if cmd == "lead":  # 영역 담당 호출(따로 둔 스크립트, 도움말도 그쪽)
         lead = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead")
         os.execv(sys.executable, [sys.executable, lead, *argv[2:]])
@@ -5020,7 +5513,7 @@ def main(argv):
         save_plan(plan)
         print(f"{len(plan['items'])}번으로 추가: {s['title']}")
     elif cmd in ("go", "ping") and len(argv) > 2:
-        s = resolve(" ".join(argv[2:]).strip())
+        s = resolve(" ".join(argv[2:]).strip(), unlisted=True)
         if cmd == "go":
             r = cmux("select-workspace", "--workspace", s["workspace"])
             r2 = cmux("focus-panel", "--panel", s["panel"], "--workspace", s["workspace"])

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import { bars, change, parseDecision } from './register'
-import { band, BOARD, DOC, harness, pane, series } from '../tests/desk-doc'
+import { bars, change, parseAsks, parseDecision, parseDesk, queue } from './register'
+import { band, BOARD, DOC, harness, pane, RECORD_DOC, series } from '../tests/desk-doc'
 
 test('/go 2 runs `brief go 2` and shows its output', async ($, on) => {
   const calls: string[][] = []
@@ -101,7 +101,7 @@ test('the band: now, the worst metric, and the next decision with a/b keys; chip
   await ui.press({ key: 'band-opt-1' } as any)
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', '1번 5차 판을 배포할지 → b. 배포 보류'])
   await ui.press({ key: 'band-go' } as any)
-  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '1']])
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', 'pane-a']])
 
   // [n] next: a decision with no session has a/b/c keys and no key to its pane.
   await ui.press({ key: 'band-next' } as any)
@@ -122,7 +122,7 @@ test('the band drops the four counts while the Desk pane is placed beside it', a
 })
 
 test('the band degrades: no board, no timeline, only old prose lines', async ($, on) => {
-  const doc = ['Desk/261112.md', '# Desk 11-12  ·  갱신 14:20', '**지금**: x.', '## 결정 필요', '- **정할 것 하나** — `세션 A` · 권고: 고정',
+  const doc = ['Desk/261112.md', '# Desk 11-12  ·  갱신 14:20', '**지금**: x.', '## 결정 필요', '- **정할 것 하나** — `세션 A` · 권고: 고정 · 기한: 2000-01-01',
     '\u001e', JSON.stringify({ items: [{ title: 'A', do: 'x', done: false }] })].join('\n')
   harness(on, [], { exitCode: 0, stdout: doc, stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -187,9 +187,9 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1')
   // Number keys fire only while the pane holds the focus (a click or ctrl+x tab), never from the
   // prompt, so the pane says how to press them; /go N works from the prompt.
-  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1·2·5 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
+  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1·2 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
   expect(await ui.find({ key: 'todo-go-1' } as any)).toBeFalsy()
-  expect((await ui.findAll({ type: 'Button' } as any)).filter((x: any) => x.props.hotkey === '5')).toHaveLength(1)
+  expect((await ui.findAll({ type: 'Button' } as any)).filter((x: any) => x.props.hotkey === '5')).toHaveLength(0)
   expect((await ui.find({ key: 'dec-go-0' } as any))?.props.hotkey).toBe('1')
   expect((await ui.find({ key: 'todo-go-2' } as any))?.props.hotkey).toBe('2')
   // 예약 sits with the running work, above the finished list.
@@ -198,9 +198,10 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   await ui.press({ key: 'todo-go-2' } as any)
   await ui.press({ key: 'run-go-0' } as any)
   // A queue row with a session has its own `→ N번` button to that pane; one without has none.
-  await ui.press({ key: 'dec-go-2' } as any)
+  // TODO 5 is missing from the snapshot: do not offer a dead numeric fallback.
+  expect(await ui.find({ key: 'dec-go-2' } as any)).toBeFalsy()
   expect(await ui.find({ key: 'dec-go-1' } as any)).toBeFalsy()
-  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '2'], ['go', '21'], ['go', '5']])
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '2'], ['go', '21']])
   // A queue row puts that decision on the band.
   await ui.press({ key: 'dec-pick-2' } as any)
   await ui.unmount()
@@ -254,4 +255,99 @@ test('the shelf line is drawn in the Desk pane and is not counted as a decision'
   expect((await p.find({ type: 'Text', text: /^선반 1$/ }))?.text).toBe('선반 1')
   expect((await p.find({ type: 'Text', text: /아이디어 선반/ }))?.text).toContain('brief shelf open 2')
   await p.unmount()
+})
+
+test('recorded decisions use panel IDs, need no TODO number, and ownerless rows have no arrow', async ($, on) => {
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: RECORD_DOC(), stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const p = await pane($)
+  expect((await p.find({ key: 'dec-go-a1' } as any))?.text).toBe('→ pane')
+  expect(await p.find({ key: 'dec-go-a2' } as any)).toBeFalsy()
+  expect((await p.find({ type: 'Text', text: /^보관/ }))?.text).toBe('보관 3건')
+  await p.press({ key: 'dec-go-a1' } as any)
+  await p.unmount()
+  const b = await band($, 100)
+  await b.press({ key: 'band-go' } as any)
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([
+    ['go', 'pane-stable'], ['go', 'pane-stable'],
+  ])
+  await b.unmount()
+})
+
+test('record snapshots replace old prose; empty records clear the queue', () => {
+  const v = parseDesk(RECORD_DOC())
+  expect(queue(v)).toHaveLength(2)
+  expect(queue(v).map(r => r.answered)).toEqual(['', ''])
+  const empty = DOC() + '\n\u001e\n' + JSON.stringify({ managed: true, decisions: [], backlog: 0 })
+  expect(queue(parseDesk(empty))).toEqual([])
+  const legacy = DOC().replace('(1번)', '(1번, more)').replace('(5번)', '(1번) and (2번)')
+  expect(parseDesk(legacy).decisionPanels).toEqual(['pane-a', '', ''])
+})
+
+test('identical decision titles still navigate to distinct panes after TODO renumbering', async ($, on) => {
+  const parts = RECORD_DOC().split('\u001e')
+  const state = JSON.parse(parts[5] ?? '{}')
+  state.decisions.push({ ...state.decisions[0], id: 'a3', panel: 'pane-other' })
+  parts[5] = JSON.stringify(state)
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: parts.join('\u001e'), stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await pane($)
+  await ui.press({ key: 'dec-go-a1' } as any)
+  await ui.press({ key: 'dec-go-a3' } as any)
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([
+    ['go', 'pane-stable'], ['go', 'pane-other'],
+  ])
+  await ui.unmount()
+})
+
+test('typed rows preserve punctuation, stable keys and exact choice text', async ($, on) => {
+  const parts = RECORD_DOC().split('\u001e')
+  const state = JSON.parse(parts[5] ?? '{}')
+  const question = 'Choose — A / B (2번) · detail?'
+  const options = ['A / B (keep)', '② literal · 선택: C']
+  state.decisions[0] = { ...state.decisions[0], question, options }
+  parts[5] = JSON.stringify(state)
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: parts.join('\u001e'), stderr: '' })
+  on('prompt.fill', (_: unknown, e: any) => { calls.push(['fill', e.text]); return { isFilled: true } })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const b = await band($, 120)
+  expect((await b.find({ key: 'band-opt-0' } as any))?.text).toBe(options[0])
+  await b.press({ key: 'band-opt-1' } as any)
+  expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', `${question} → b. ${options[1]}`])
+  await b.unmount()
+  const p = await pane($)
+  expect((await p.find({ key: 'dec-pick-a1' } as any))?.text).toContain(question)
+  await p.unmount()
+  state.decisions.reverse()
+  expect(queue(parseDesk(parts.slice(0, 5).join('\u001e') + '\u001e' + JSON.stringify(state))).map(r => r.key)).toEqual(['a2', 'a1'])
+})
+
+test('input dims every raised question in the pane without losing its record', async ($, on) => {
+  const parts = RECORD_DOC().split('\u001e')
+  const state = JSON.parse(parts[5] ?? '{}')
+  state.decisions = state.decisions.map((r: any) => ({ ...r, panel: 'pane-stable', answered_at: '12-02 14:32' }))
+  parts[5] = JSON.stringify(state)
+  const raw = parts.join('\u001e')
+  expect(queue(parseDesk(raw))).toHaveLength(2)
+  harness(on, [], { exitCode: 0, stdout: raw, stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await pane($)
+  const row = await ui.find({ type: 'Text', text: /같은 제목.*답함, 확인 대기/ })
+  expect(row?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /세션 없는 질문.*답함, 확인 대기/ }))?.props.dimColor).toBe(true)
+  expect(await ui.find({ key: 'dec-pick-a1' } as any)).toBeFalsy()
+  await ui.unmount()
+})
+
+test('legacy undated and future rows count only as backlog; malformed typed rows fall back', () => {
+  const raw = ['Desk/test.md', '## 결정 필요', '- Undated — no pane',
+    '- Future — no pane · 기한: 2999-01-01', '- Due — no pane · 기한: 2000-01-01'].join('\n')
+  const v = parseDesk(raw)
+  expect(queue(v).map(r => r.head)).toEqual(['Due'])
+  expect(v.backlog).toBe(2)
+  expect(parseAsks([{ id: 'a1', panel: '', options: ['A'] }])).toBe(null)
 })

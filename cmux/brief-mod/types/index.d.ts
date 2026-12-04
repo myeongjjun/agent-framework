@@ -1,4 +1,9 @@
-export type TodoItem = { n: number; title: string; do: string; done: boolean; review: boolean }
+export type TodoItem = { n: number; panel: string; title: string; do: string; done: boolean; review: boolean }
+
+export type AskRow = {
+  id: string; panel: string; question: string; options: string[]; recommendation: string
+  due: string; n: number; answered_at: string
+}
 
 // `brief board --json` 한 줄의 7일 값: 오늘까지 달력 날짜 순, 기록이 없는 날은 null.
 export type Series = { key: string; label: string; days: string[]; values: (number | null)[]; worse: 'up' | 'down' }
@@ -19,6 +24,9 @@ export type DeskView = {
   updated: string
   now: string
   decisions: string[]
+  asks: AskRow[] | null
+  decisionPanels: string[]
+  backlog: number
   running: string[]
   standing: string[]
   finished: string[]

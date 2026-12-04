@@ -179,10 +179,49 @@ need cmux and the corresponding Claude/Codex CLI; launchd operations require mac
 
 ## Checks
 
+Desk questions are tool-kept records at `~/.local/share/cmux/decisions.json`
+(`BRIEF_DECISIONS` overrides the path). The existing Python standard library is
+sufficient; no additional dependency or `uv add` step is needed.
+
+```bash
+brief ask "Which approach?" --option A --option B --recommendation A
+brief ask --json '[{"question":"When?","options":["today","later"],"recommendation":"today","due":"2027-01-10"}]'
+brief ask --json -                   # a JSON array on stdin; all entries validate before writing
+brief ask --clear <id>               # resolve one; --clear alone resolves this pane's questions
+brief decisions                     # copy this section into Desk/YYMMDD.md, with metadata comments
+brief decisions --json              # live records, deferred items, count and broken document bindings
+brief decisions --check             # nonzero for stale records or unresolvable document rows
+brief decisions --import-doc        # explicit one-shot import of legacy desk questions
+brief backlog add "Revisit?" --option yes --option no --recommendation yes --expires 2027-02-01
+brief backlog list                  # also accepts --json
+brief backlog promote <id>          # due today, no expiry
+brief backlog drop <id>
+```
+
+`ask` binds to `CMUX_PANEL_ID`; the desk uses `--no-session` for unassigned questions.
+Open-pane questions and those due today or overdue appear above the backlog count.
+Undated unassigned questions expire after thirty days; a due date removes the default expiry.
+Expiry is inclusive of the given date; patrol removal leaves a `backlog_expired` event
+with a ready timeline `line`. Explicit expiry dates are supported by `backlog add`.
+Repeated questions in one pane update their existing short IDs (`a1`, `a2`, ...);
+cleared IDs are never reused. Input after a question was raised dims its row as
+`답함, 확인 대기`. It remains stored until explicit clear or pane closure.
+Patrol removes records when their pane closes and reconciles all
+document links and finished-but-open sessions every ten minutes on calls, or every
+`--read`. Unchanged stale rows and held panes emit once per day; changed or returning
+problems emit again. `BRIEF_RECONCILE_MIN` overrides the scan interval.
+
+Reads never change the decision store. Run `brief decisions --import-doc` once before
+replacing legacy prose with generated rows. Before import, legacy rows resolve TODO
+numbers to panel IDs; unassigned undated rows contribute only to the backlog count.
+After import, document edits cannot resurrect cleared records. Preserve generated metadata comments; they bind
+links independently of TODO numbering. Backlog is separate from the idea shelf (`brief shelf`).
+
 ```bash
 tests/run.sh                         # parallel Bats suite (requires bats)
 uv run --with pytest pytest -q tests/test_shared_tree_check.py tests/test_agent_scout.py
 uv run --with pytest pytest -q tests/test_brief_resume.py  # resumed pane tracking
+uv run --with pytest pytest -q tests/test_brief_decisions.py  # decision records and reconciliation
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace

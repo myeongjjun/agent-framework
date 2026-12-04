@@ -15,6 +15,8 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
 ## What to do
 
 - The session MUST report when its task is done or the user asks to finish.
+- The session MUST emit its open questions with `brief ask`.
+- When the user answers, the session MUST clear the answered record with `brief ask --clear <id>`.
 - "Finish" includes plain phrases such as "끝내자", "마무리해", "여기까지",
   "닫아도 돼", "done", "wrap up". A session with no task reports what it did.
 - Report once and stay open:

@@ -177,11 +177,11 @@ desk_doc() {
 **지금**: x
 
 ## 결정 필요
-- **S3 후속 3건을 배치할지** — 맡은 세션 없음 · 권고: 새 세션
-- **query topology 일을 맡을 세션을 지금 띄울지** — 맡은 세션 없음
-- **완료 보고 커밋을 push 할지** — `t`(16번) · 대조와 일치 · 말씀하시면 데스크가 닫습니다
-- **talkserver 증설 감시가 끝난 일인지** — `d`(4번) · 권고: 끝났다고 말씀하시면 데스크가 대조한 뒤 닫음
-- **쿼리 비용 메모를 쓸지 답하기** — `p`(7번) · 그 pane 에서 답하시면 됩니다
+- **S3 후속 3건을 배치할지** — 맡은 세션 없음 · 권고: 새 세션 · 기한: 2000-01-01
+- **query topology 일을 맡을 세션을 지금 띄울지** — 맡은 세션 없음 · 기한: 2000-01-01
+- **완료 보고 커밋을 push 할지** — `t`(16번) · 대조와 일치 · 말씀하시면 데스크가 닫습니다 · 기한: 2000-01-01
+- **talkserver 증설 감시가 끝난 일인지** — `d`(4번) · 권고: 끝났다고 말씀하시면 데스크가 대조한 뒤 닫음 · 기한: 2000-01-01
+- **쿼리 비용 메모를 쓸지 답하기** — `p`(7번) · 그 pane 에서 답하시면 됩니다 · 기한: 2000-01-01
 ## 진행 중
 - `리서치`(19번) — 보고는 대조와 일치합니다. 사용자가 끝났다고 할 때까지 닫지 않습니다 · 다음 확인: 사용자가 말하면
 - `작업`(20번) — 고치고 있습니다 · 다음 확인: 완료 보고가 오면
@@ -313,7 +313,8 @@ TR
   ! grep -qi "agent message $DESK" "$STUB/calls" || false
   run python3 "$BRIEF" patrol --read
   [[ "$output" == *'"ev":"input"'* ]] || false
-  [[ "$output" != *decision* ]]
+  [[ "$output" != *'"decision":true'* ]] || false
+  [[ "$output" != *'"ev":"decision_stale"'* ]]  # already delivered by today's initial read
 }
 
 @test "renders running at once all finish: each writes its own temp file (11-24 sessions.js.tmp rename died)" {
