@@ -14,11 +14,22 @@ those jobs. The fix is a named executable, usually a small wrapper:
 
 and the plist's Program/ProgramArguments[0] pointing at that file.
 
+This is the one name check: the rule, the launchd-job constraint, the
+morning note, scripts/verify.sh, `launchd-job install` and the
+guard-launchd-name.sh hook all use it.
+
 Usage:
   launchd-name-lint [--json] [--quiet] [PLIST|DIR ...]
+  launchd-name-lint --hook < pre-tool-use.json
 
 With no paths it checks ~/Library/LaunchAgents/*.plist. A directory means
 its *.plist files; backups such as x.plist.bak are not read.
+
+--hook reads a PreToolUse event (Claude Code or Codex) on stdin. When its
+shell command loads a plist (`launchctl bootstrap|load`) that this check
+flags, it explains the fix on stderr and exits 2, which blocks the command.
+Anything else, a plist it cannot find or read, or LAUNCHD_NAME_GUARD=off in
+the environment, exits 0.
 
 Jobs that other software owns (and rewrites itself) are skipped by label:
 one glob per line in ${XDG_CONFIG_HOME:-~/.config}/launchd-name-lint/ignore
@@ -27,13 +38,14 @@ one glob per line in ${XDG_CONFIG_HOME:-~/.config}/launchd-name-lint/ignore
 Exit codes:
   0  no finding
   1  one or more jobs run under a generic name
-  2  usage error or an unreadable plist
+  2  usage error or an unreadable plist; with --hook, the command is blocked
 """
 import fnmatch
 import json
 import os
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 
@@ -46,12 +58,13 @@ GENERIC = {
     "ruby", "perl", "php", "java", "lua", "rscript", "swift", "go", "dotnet",
     "osascript", "pwsh", "tclsh", "open", "caffeinate", "nohup", "arch",
 }
-PYTHON_VERSIONED = re.compile(r"^python\d+(\.\d+)*$")
+VERSION_SUFFIX = re.compile(r"[0-9.]+$")
 
 
 def is_generic(name):
-    n = name.lower()
-    return n in GENERIC or bool(PYTHON_VERSIONED.match(n))
+    """python3, python3.12, node22 ... count as the command they version."""
+    n = os.path.basename(name).lower()
+    return n in GENERIC or VERSION_SUFFIX.sub("", n) in GENERIC
 
 
 def ignore_globs():
@@ -114,7 +127,148 @@ def check(path, globs):
     return {"plist": path, "label": label, "executable": exe, "shown_as": name}, None
 
 
+# --- PreToolUse hook --------------------------------------------------------
+SEPARATORS = {";", "&", "&&", "|", "||", "(", ")", ";;"}
+LOAD_FLAGS_WITH_VALUE = {"-S", "-D"}  # `launchctl load -S <session> -D <domain>`
+
+
+SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
+
+
+def words(command):
+    # `gui/$(id -u)` stays one word; a newline ends a command like `;`.
+    command = SUBSTITUTION.sub("$SUBST", command).replace("\n", " ; ")
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        return list(lex)
+    except ValueError:  # unbalanced quote: fall back to plain splitting
+        return command.split()
+
+
+SHELL_TOOLS = {"Bash", "shell", "exec_command", "local_shell"}  # Claude Code, Codex
+SHELL_STRING_FLAG = re.compile(r"^-[A-Za-z]*c$")  # bash -c, zsh -lc
+
+
+def loaded_plists(command, depth=0, cdir=None):
+    """(path, cd dir) pairs a shell command hands to `launchctl bootstrap` or `launchctl load`."""
+    out, toks = [], words(command)
+    for i, t in enumerate(toks):
+        prev = toks[i - 1] if i else ""
+        if prev == "cd" and t not in SEPARATORS:
+            cdir = t if cdir is None or os.path.isabs(os.path.expanduser(t)) else os.path.join(cdir, t)
+            continue
+        if depth < 3 and "launchctl" in t and any(c.isspace() for c in t) \
+                and (SHELL_STRING_FLAG.match(prev) or prev == "eval"):
+            out += loaded_plists(t, depth + 1, cdir)  # bash -c "launchctl ...", eval '...'
+            continue
+        if os.path.basename(t) != "launchctl" or i + 1 >= len(toks):
+            continue
+        sub, rest = toks[i + 1], []
+        for r in toks[i + 2:]:
+            if r in SEPARATORS:
+                break
+            rest.append(r)
+        args = []
+        if sub == "bootstrap":
+            args = rest[1:]  # the first argument is the domain target (gui/501)
+        elif sub == "load":
+            skip = False
+            for r in rest:
+                if skip:
+                    skip = False
+                elif r in LOAD_FLAGS_WITH_VALUE:
+                    skip = True
+                elif not r.startswith("-"):
+                    args.append(r)
+        out += [(r, cdir) for r in args]
+    return out
+
+
+ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
+
+
+def resolve(command, args, cwd):
+    """Existing plist paths for (arg, cd dir) pairs; a path the command creates first is found by its source."""
+    cwd = cwd or os.getcwd()
+    toks = words(command)
+    env = dict(os.environ)
+    env.update(m.groups() for m in map(ASSIGNMENT.match, toks) if m)  # P=~/x.plist; ... "$P"
+
+    def expand(a):
+        a = re.sub(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?",
+                   lambda m: env.get(m.group(1), m.group(0)), a)
+        a = os.path.expanduser(a)
+        return a if os.path.isabs(a) else os.path.join(cwd, a)
+
+    out = []
+    for a, cdir in args:
+        p = expand(a if cdir is None or os.path.isabs(os.path.expanduser(a)) else os.path.join(cdir, a))
+        if "$" in p:  # a variable the hook cannot know
+            continue
+        if os.path.exists(p):
+            out.append(p)
+            continue
+        # `cp job.plist ~/Library/LaunchAgents/ && launchctl bootstrap ... ~/Library/LaunchAgents/job.plist`
+        out += [q for q in map(expand, toks)
+                if os.path.basename(q) == os.path.basename(p) and os.path.isfile(q)]
+    return out
+
+
+def hook():
+    if os.environ.get("LAUNCHD_NAME_GUARD", "").lower() in ("off", "0", "false", "no"):
+        return 0
+    try:
+        event = json.load(sys.stdin)
+    except Exception:  # noqa: BLE001 — not ours to judge
+        return 0
+    if not isinstance(event, dict):
+        return 0
+    if event.get("tool_name") not in SHELL_TOOLS:
+        return 0
+    ti = event.get("tool_input") or {}
+    command = ti.get("command") or ti.get("cmd") or ""
+    if isinstance(command, list):
+        # Codex sends argv; `bash -lc "<script>"` keeps the script as one item.
+        command = " ".join(shlex.quote(c) for c in command)
+    if not isinstance(command, str) or "launchctl" not in command:
+        return 0
+    paths = resolve(command, loaded_plists(command), event.get("cwd") or ti.get("workdir"))
+    if not paths:  # plist_paths([]) would mean every LaunchAgent
+        return 0
+    globs = ignore_globs()
+    findings = []
+    for p in plist_paths(list(dict.fromkeys(paths))):
+        f, _ = check(p, globs)
+        if f:
+            findings.append(f)
+    if not findings:
+        return 0
+    lines = "\n".join(f"  {f['plist']}: {f['label']} runs {f['executable']}, "
+                      f"so Login Items shows it as \"{f['shown_as']}\"" for f in findings)
+    print(f"""BLOCKED: this command loads a LaunchAgent that System Settings > Login Items
+would list under a generic name (rule ~/.claude/rules/launchd-named-programs.md):
+{lines}
+
+Fix, then load it again:
+  - Point Program / ProgramArguments[0] at a small named wrapper that execs the
+    real command, e.g. ~/.local/libexec/<job-name>:
+        #!/bin/sh
+        # launchd entry for <label>: <what it does>.
+        # A named file so that Login Items shows "<job-name>" instead of "{findings[0]['shown_as']}".
+        exec {findings[0]['executable']} ... "$@"
+  - Or let launchd-job write the wrapper and load the job:
+        launchd-job install <plist> [--name <job-name>]
+  - Check with: launchd-name-lint <plist>
+If other software writes and rewrites this job itself, add its label glob to
+~/.config/launchd-name-lint/ignore instead.""", file=sys.stderr)
+    return 2
+
+
 def main(argv):
+    if argv[:1] == ["--hook"]:
+        return hook()
     as_json = quiet = False
     paths = []
     for a in argv:

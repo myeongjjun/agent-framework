@@ -31,9 +31,10 @@ job() {
   job com.example.py312 /opt/homebrew/bin/python3.12 x.py
   job com.example.web /opt/homebrew/bin/node server.js
   job com.example.envy /usr/bin/env python3 x.py
+  job com.example.node22 /opt/homebrew/opt/node@22/bin/node22 server.js
   run "$LINT"
   [ "$status" -eq 1 ]
-  for l in dash receiver status py312 web envy; do
+  for l in dash receiver status py312 web envy node22; do
     [[ "$output" == *"com.example.$l shows as"* ]] || false
   done
   [[ "$output" == *'com.example.receiver shows as "uv"'* ]] || false
@@ -63,7 +64,7 @@ EOF
   [[ "$output" == *'com.example.prog shows as "bash"'* ]] || false
 }
 
-@test "ignored labels, backups and empty placeholder plists stay quiet" {
+@test "architecture-launchd-job-named.R5 ignored labels, backups and empty placeholder plists stay quiet" {
   job ai.vendor.gateway /bin/sh /x/wrapper.sh
   job com.example.ok /usr/local/bin/nightly-report
   cp "$LA/ai.vendor.gateway.plist" "$LA/ai.vendor.gateway.plist.reconcile.bak"

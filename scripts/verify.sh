@@ -15,7 +15,7 @@
 #   1  source vs snapshot drift (install.sh needed)
 #   2  deployed vs source drift (one or more copies differ)
 #   3  framework root or snapshot missing
-#   4  a per-user launchd job runs as an interpreter (launchd-job check)
+#   4  a per-user launchd job runs under a generic name (launchd-name-lint)
 
 set -uo pipefail
 
@@ -190,10 +190,12 @@ fi
 # 3) Per-user launchd jobs: each must run its own named launcher, not an
 #    interpreter, or macOS lists it as "bash"/"sh"/... (constraint
 #    architecture-launchd-job-named). Only on macOS, where launchd exists.
+#    Findings go to stdout; a plist it cannot read (stderr) is not ours to judge.
 if [[ "$(uname -s)" == Darwin ]]; then
-  if ! launchd_out="$(python3 -I "${FRAMEWORK_ROOT}/bin/launchd-job" check)"; then
+  launchd_out="$(python3 -I "${FRAMEWORK_ROOT}/bin/launchd-name-lint" --quiet 2>/dev/null)"
+  if [[ -n "${launchd_out}" ]]; then
     say "${launchd_out}"
-    say "[verify] launchd jobs run as an interpreter — register them with launchd-job install"
+    say "[verify] launchd jobs run under a generic name — register them with launchd-job install"
     exit 4
   fi
 fi

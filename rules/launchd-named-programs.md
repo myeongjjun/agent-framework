@@ -36,6 +36,10 @@ no wrapper. Then `ProgramArguments[0]` is the script itself.
 - When you write or change a plist, you MUST run `launchd-name-lint <plist>` on it.
 - When `launchd-name-lint` reports a finding, you MUST fix it before `launchctl bootstrap`.
 
+The `guard-launchd-name.sh` hook runs the same check before a shell command
+runs `launchctl bootstrap` or `launchctl load`, and blocks a flagged plist.
+It sees only paths in the command itself, so the rule above still holds.
+
 `launchd-name-lint` with no argument checks all of `~/Library/LaunchAgents`.
 A job that other software writes and rewrites itself is not ours to rename:
 add its label glob to `~/.config/launchd-name-lint/ignore` instead.

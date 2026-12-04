@@ -21,7 +21,7 @@
 | [code-style-requirement-sentences](code-style-requirement-sentences.md) | English requirement sentences use one RFC 2119 keyword + ASD-STE100 rules; checked by `req-lint`. All personas |
 | [architecture-one-agent-control-path](architecture-one-agent-control-path.md) | One way to start, watch, message, stop and get reports from agents, for every model and use; outlives cmux. All personas |
 | [architecture-l1-environment-neutral](architecture-l1-environment-neutral.md) | L1 holds only environment-neutral content; machine/job specifics, local numbers and lower-layer names go below L1. Repo-scoped |
-| [architecture-launchd-job-named](architecture-launchd-job-named.md) | Per-user launchd jobs are registered only with `launchd-job install`, so macOS shows each under its own name, never an interpreter's; checked by `scripts/verify.sh`. All personas |
+| [architecture-launchd-job-named](architecture-launchd-job-named.md) | Per-user launchd jobs are registered only with `launchd-job install`, so macOS shows each under its own name, never an interpreter's; one check (`launchd-name-lint`) runs in `scripts/verify.sh` and in a hook before `launchctl` loads a plist. All personas |
 
 ### Medium
 
