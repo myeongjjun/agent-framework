@@ -216,6 +216,25 @@ function headerText(list) {
   return (mine ? mine + " waiting · " : "") + (run ? run + " running · " : "") + (stale ? stale + " to close · " : "") + rows.length + " sessions";
 }
 
+// 요약 카드: 제목이 SUMMARY_PREFIX 로 시작하는 워크스페이스가 있으면, 그 워크스페이스 설명
+// (`cmux workspace-action --action set-description`)을 머리줄 아래 카드로 보여 주고, 누르면 그리로 간다.
+// 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다. 없으면 카드는 비어 있다.
+const SUMMARY_PREFIX = "📊";
+const summaryWs = computed(() => (data.workspaces() ?? []).find((w) => String(w.title ?? "").startsWith(SUMMARY_PREFIX)));
+
+function summaryCard() {
+  return VStack({ spacing: 1 }, [
+    Text(() => summaryWs()?.description ?? "")
+      .font(10).monospaced().color("secondary").lineLimit(3).truncation("tail"),
+  ])
+    .paddingHorizontal(10).paddingVertical(4)
+    .cornerRadius(8)
+    .hoverBackground("#7f7f7f24")
+    .frame({ maxWidth: "infinity", alignment: "leading" })
+    .cursor("pointer")
+    .onTap(() => { const w = summaryWs(); if (w && !w.selected) cmux("workspace.select", { workspace_id: w.id }); });
+}
+
 sidebar(() =>
   VStack({ spacing: 4 }, [
     HStack({ spacing: 6 }, [
@@ -223,6 +242,8 @@ sidebar(() =>
       Spacer(),
       Text(() => headerText(entries())).font(10).monospaced().color("tertiary"),
     ]).paddingHorizontal(10),
+
+    summaryCard(),
 
     TextField("", {
       placeholder: "Search title, prompt, dir",
