@@ -73,6 +73,9 @@
                             cmux 없이도 돈다(예약 작업에서 부를 수 있다).
   brief note <한 줄>         목표 밖에서 발견한 일을 고치지 않고 데스크에 넘긴다. 다음 순찰에서 데스크가
                             `결정 필요`에 올리고, 승인되면 새 세션에 배치한다.
+  brief cases [--day YYYY-MM-DD|--week [YYYY-Www]] [--format json]
+                            기존 기록을 읽어 주간 사례 카드 후보를 출력한다. 파일·커서·검사 캐시를 바꾸지 않는다.
+                            --select <id> 로 사례를 고르고 --review-note <노트> 로 판정 두 지표를 센다.
   brief shelve --title <제목> --brief <글|-> [--ask <열린 질문>]... [--so-far <글>] [--next <글>]
                [--artifacts <글>] [--state open|parked] [--area <영역>] [--slug <이름>]
                             새 뿌리 일(아무것도 바꾸지 않고 결과가 제안·열린 질문뿐인 일)을 선반에 카드 한 장으로 올린다.
@@ -4918,6 +4921,11 @@ def shelve_args(argv):
 
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "show"
+    if cmd == "cases":
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "cases", "src"))
+        from cases.cli import main as cases_main
+        sys.exit(cases_main(argv[2:]))
     if cmd == "lead":  # 영역 담당 호출(따로 둔 스크립트, 도움말도 그쪽)
         lead = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead")
         os.execv(sys.executable, [sys.executable, lead, *argv[2:]])

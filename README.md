@@ -85,6 +85,10 @@ applies changes is ordinary work even if its brief began with that flag.
 
 ## cmux desk
 
+`brief cases` assembles read-only weekly case-card candidates from existing desk
+traces. See [weekly cases](cmux/cases/README.md) for local configuration, selection,
+the three card depths, judgment counts, and uv test commands.
+
 `cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
 `cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.
 `brief sessions` and `brief tree` show the sessions; `brief send` delivers work.
