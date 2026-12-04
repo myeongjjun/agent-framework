@@ -138,6 +138,23 @@ Read the proposal first." "$@"
   grep -q "$SHELF/" "$STUB/sib-args"
 }
 
+@test "shelf open: Codex resume keeps the new terminal environment instead of the old shell snapshot" {
+  shelve --state parked
+  python3 - "$SHELF" <<'PY'
+import glob, os, sys
+p = glob.glob(sys.argv[1] + '/*.md')[0]
+text = open(p).read().replace('"agent": "claude"', '"agent": "codex"')
+open(p, 'w').write(text)
+folder = os.path.expanduser('~/.codex/sessions/2030/01/01')
+os.makedirs(folder)
+open(folder + '/rollout-sid-a.jsonl', 'w').write('{}\n')
+PY
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 0 ]
+  grep -q 'exec codex -c features.shell_snapshot=false resume sid-a' "$STUB/calls"
+  [ ! -e "$STUB/sib-args" ]
+}
+
 @test "close gate: a kind: root report without a card keeps the pane; with the card it closes as root" {
   python3 "$BRIEF" report "done-report: ready
 kind: root

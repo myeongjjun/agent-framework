@@ -88,6 +88,11 @@ applies changes is ordinary work even if its brief began with that flag.
 `cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
 `cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.
 `brief sessions` and `brief tree` show the sessions; `brief send` delivers work.
+For resumed Codex sessions, `brief` reconciles stale ended registrations with
+live processes and explicit transcript turn events. A missing registration
+keeps the pane visible; patrol records a close only when the pane disappears.
+Reports resolve the current conversation's pane, and shelf resumes disable
+shell snapshot restoration for that invocation to preserve the new pane IDs.
 The [session report rule](cmux/session-report.md) (installed as `~/.claude/rules/cmux-session-report.md`
 and a marked block in `~/.codex/AGENTS.md`) defines completion reporting
 and who closes a finished pane.
@@ -173,6 +178,7 @@ need cmux and the corresponding Claude/Codex CLI; launchd operations require mac
 ```bash
 tests/run.sh                         # parallel Bats suite (requires bats)
 uv run --with pytest pytest -q tests/test_shared_tree_check.py tests/test_agent_scout.py
+uv run --with pytest pytest -q tests/test_brief_resume.py  # resumed pane tracking
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace
