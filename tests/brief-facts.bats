@@ -130,7 +130,7 @@ EOF
   [[ "$output" == *"보고 안 한 닫힌 세션 없음"* ]]
 }
 
-@test "sessions: a sib brief stored as pasted content still counts as the desk's hand-off (11-23)" {
+@test "sessions: a sib brief stored as pasted content still counts as the desk's hand-off" {
   transcript <<EOF2
 $(line user 2026-11-19T01:00:00Z '"\n\n<pasted_content id=\"d1\">\n# Brief: x\n--- completion contract (from sib) ---\n</pasted_content id=\"d1\">"' ',"origin":{"kind":"human"}')
 $(line assistant 2026-11-19T01:00:05Z '[{"type":"text","text":"on it"}]')
@@ -141,7 +141,7 @@ EOF2
   [ "$(echo "$output" | field input_at)" = "None" ]   # the brief is not the user's own input
 }
 
-@test "sessions: a message that woke the session counts as reached before it is marked read (11-23)" {
+@test "sessions: a message that woke the session counts as reached before it is marked read" {
   transcript <<EOF2
 $(line assistant 2026-11-19T01:00:05Z '[{"type":"tool_use","name":"AskUserQuestion","input":{}}]')
 EOF2
@@ -317,7 +317,7 @@ TR
   [[ "$output" != *'"ev":"decision_stale"'* ]]  # already delivered by today's initial read
 }
 
-@test "renders running at once all finish: each writes its own temp file (11-24 sessions.js.tmp rename died)" {
+@test "renders running at once all finish: each writes its own temp file (a shared sessions.js.tmp rename died)" {
   pids=()
   for i in $(seq 1 8); do python3 "$BRIEF" render 2>"$HOME/err$i" & pids+=($!); done
   rc=0

@@ -49,7 +49,7 @@ Codex MUST run in a cmux pane that the desk and the user can see.
 The agent MUST NOT start `codex exec` or any other headless Codex run.
 
 Why: a headless run has no pane, so nobody can watch, answer or stop it.
-On 11-23 a headless run sat blocked on stdin for 10 minutes unseen. The
+A headless run can sit blocked on stdin, unseen, for minutes. The
 user ruled that Codex always runs on cmux to keep it controllable.
 
 Check before calling:

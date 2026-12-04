@@ -276,7 +276,7 @@ EOF
   [[ "$output" == *"입력 칸을 읽을 수 없음"* ]]
 }
 
-@test "audit: input-box text in a record without an input state (before 11-24) is a note, not work left" {
+@test "audit: input-box text in a record without an input state (an older record) is a note, not work left" {
   transcript <<EOF
 $(line assistant 2026-11-19T01:00:00Z '[{"type":"text","text":"done-report: ready | did: x"}]')
 EOF

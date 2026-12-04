@@ -138,7 +138,7 @@ for agent in "${FRAMEWORK_ROOT}/agents"/*.md; do
   check_copy "${HOME}/.claude/agents/$(basename "$agent")" "${agent}"
 done
 # An installed agent is owned by its layer repo; a committee draft left next
-# to it can go stale (user rule 12-02). Warn only: never move it, never fail.
+# to it can go stale. Warn only: never move it, never fail.
 HR_AGENTS="${AGENT_SCOUT_HR:-${HOME}/.local/share/cmux/hr}/agents"
 for draft in "${HR_AGENTS}"/*.md; do
   [[ -f "${draft}" && -f "${HOME}/.claude/agents/$(basename "${draft}")" ]] || continue

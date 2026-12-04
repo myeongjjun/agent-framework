@@ -574,7 +574,7 @@ def hhmm(t):
 HANDOFF = ("done-request:", "desk-message:", "completion contract (from sib)")
 OURS = ("done-request:", "desk-message:", "close-request:")  # 데스크가 입력 칸에 넣는 글의 머리(예전 close-request 포함)
 PASTE_TAG = re.compile(r"</?pasted_content[^>]*>")  # 긴 붙여 넣기는 기록에 이 태그로 감싸여 남는다
-# '골라'·'선택해' 만으로는 묻는 말이 아니다("제 변경만 골라 커밋했습니다", 11-23 오탐): 부탁하는 꼴일 때만 친다
+# '골라'·'선택해' 만으로는 묻는 말이 아니다("제 변경만 골라 커밋했습니다" 같은 오탐): 부탁하는 꼴일 때만 친다
 QUESTION = re.compile(r"[?？]|할까요|주세요|골라\s*줘|선택해\s*줘|고르세요|선택하세요")
 
 
@@ -675,7 +675,7 @@ def facts(ss, desk=None):
             continue
         to = (m.get("recipient_surface_id") or "").lower()
         # 닿은 시각: 읽힌 시각, 없으면 전달된 시각. 멈춘 세션을 깨운 메시지(claude.wake)는 그 턴이 승인 대기 등으로
-        # 끝나지 않으면 read_at 이 비어 있어도 이미 턴을 시작시켰다(11-23 Spectacle).
+        # 끝나지 않으면 read_at 이 비어 있어도 이미 턴을 시작시켰다.
         reached = m.get("read_at") or (m.get("delivered_at") if m.get("state") in ("delivered", "read") else 0) or 0
         if to and (to not in sent or m.get("created_at", 0) > sent[to][0]):
             sent[to] = (m.get("created_at") or 0, reached)
@@ -728,7 +728,7 @@ def render():
         sys.exit("brief: template marker missing in " + TEMPLATE)
     rjs = "const RECAPS = " + json.dumps(recaps(sessions()), ensure_ascii=False) + ";"
     # 순찰·done·render 가 동시에 그릴 수 있다: 이름이 하나인 임시 파일은 먼저 끝난 쪽이 옮겨 버려
-    # 다른 쪽의 os.replace 가 FileNotFoundError 로 죽었다(11-24 2회). 그리는 쪽마다 제 임시 파일을 쓴다.
+    # 다른 쪽의 os.replace 가 FileNotFoundError 로 죽었다. 그리는 쪽마다 제 임시 파일을 쓴다.
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".sessions.js.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
@@ -2351,7 +2351,7 @@ def input_draft(s):
 def input_state(s):
     """cmux 가 본 그 pane 입력 칸의 상태: "draft"(친 글이 있음), "empty", "dialog" 등. 못 읽으면 None.
     화면 글자에는 색이 없어 Claude Code 의 프롬프트 제안(흐린 글씨)과 사용자가 친 글이 똑같이 보인다.
-    cmux 는 둘을 가른다: 제안만 떠 있으면 "empty", 친 글이 있으면 "draft"(11-24 확인)."""
+    cmux 는 둘을 가른다: 제안만 떠 있으면 "empty", 친 글이 있으면 "draft"."""
     r = cmux("rpc", "surface.input_state", json.dumps({"surface_id": s["panel"], "workspace_id": s.get("workspace") or ""}))
     try:
         j = json.loads(r.stdout)
@@ -2406,7 +2406,7 @@ def closing_snapshot(s):
 
 HELD_MIN = float(os.environ.get("BRIEF_HELD_MIN", "60"))  # 끝난 세션을 이보다 오래 열어 두면 '끝났는데 열어 둠'
 NOTHING_LEFT = re.compile(r"남은 (일|것|작업)[은이]?\s*없|할 일[은이]?\s*(없|끝났|다 했)|nothing (is )?left|remaining:\s*none", re.I)
-# 사용자가 그 세션에 끝내라고 한 말(그 뒤의 not-ready 는 사용자가 남은 일을 접은 것이다. 11-23)
+# 사용자가 그 세션에 끝내라고 한 말(그 뒤의 not-ready 는 사용자가 남은 일을 접은 것이다)
 USER_STOP = re.compile(r"(작업|여기서|이제|그만).{0,6}(종료|끝내|끝|마무리|접)|종료해|끝내자|끝내|마무리해|여기까지|그만하|닫아도|"
                        r"\bwrap up\b|\bstop here\b|\bwe'?re done\b", re.I)
 
@@ -2581,10 +2581,10 @@ def audit_one(rec):
     if q:
         reasons.append(f"답 없는 질문 \"{q[:80]}\"")
     unsent = chk.get("unsent")
-    if not unsent and rec.get("verified"):  # 닫을 때 찍은 화면이 없던 기록(11-23 이전): 데스크가 적은 입력 칸의 글
+    if not unsent and rec.get("verified"):  # 닫을 때 찍은 화면이 없던 옛 기록: 데스크가 적은 입력 칸의 글
         m = UNSENT_NOTE.search(rec["verified"])
         unsent = m and m.group(1)
-    if unsent and (chk.get("input") == "dialog" or set(unsent) <= set("… .")):  # 11-24 이전: 대화상자 줄·좁은 칸의 '…'
+    if unsent and (chk.get("input") == "dialog" or set(unsent) <= set("… .")):  # 입력 상태를 찍기 전 기록: 대화상자 줄·좁은 칸의 '…'
         notes.append(f"입력 칸의 '{unsent[:60]}' 는 친 글이 아님(" + ("선택 대화상자" if chk.get("input") == "dialog"
                                                               else "입력 칸을 읽을 수 없음: pane 이 좁음") + ")")
         unsent = None
@@ -2592,7 +2592,7 @@ def audit_one(rec):
         notes.append(chk["unreadable"])
     if unsent and "input" in chk:  # 닫을 때 cmux 입력 상태로 제안과 가른 글(상태를 못 읽었으면 친 글로 남긴 것)
         reasons.append(f"보내지 않은 글 '{unsent[:60]}'")
-    elif unsent:  # 11-24 이전 기록: 제안과 친 글을 가르지 못하고 찍은 글이라 일이 남은 근거로 쓰지 않는다
+    elif unsent:  # 입력 상태를 찍기 전 기록: 제안과 친 글을 가르지 못하고 찍은 글이라 일이 남은 근거로 쓰지 않는다
         notes.append(f"입력 칸의 글 '{unsent[:60]}'(프롬프트 제안일 수 있음: 닫을 때 입력 상태를 찍지 않은 기록)")
     if chk.get("suggested"):
         notes.append(f"프롬프트 제안 '{chk['suggested'][:60]}'(사용자가 친 글 아님)")
@@ -2890,7 +2890,7 @@ DELIVER = os.environ.get("BRIEF_DELIVER") or next((p for p in (  # BRIEF_DELIVER
 def in_transcript(s, text, since, wait=float(os.environ.get("BRIEF_TRANSCRIPT_WAIT", "6"))):  # 시험은 0(한 번만 봄)
     """입력창에 넣은 글이 세션의 대화 기록에 들어갔는지: "user"(턴 입력이 됨), "queued"(일하는 중이라 Claude 가
     대기열에 넣음), None. 좁은 pane 은 일하는 중 표시(spinner·esc to interrupt)를 그리지 않아 화면만으로는
-    제출을 확인 못 할 때가 있다(11-23 시험: 폭 12자·높이 24줄)."""
+    제출을 확인 못 할 때가 있다(예: 폭 12자·높이 24줄)."""
     path = transcript(s)
     needle = json.dumps(text[:30], ensure_ascii=False)[1:-1]
     for i in range(max(1, int(wait * 2))):  # 적어도 한 번은 보고, 마지막 확인 뒤에는 쉬지 않는다
@@ -2918,12 +2918,12 @@ def send(s, text):
     전달기는 하나다: pane-deliver(`sib send`·`/pane-msg` 와 같은 것, docs/agent-control-one-path.md 5절 3단계).
     그 pane 의 입력창에 직접 넣으므로 받는 세션이 틀릴 수 없다. cmux 메시지(`cmux agent message`)는 쓰지 않는다:
     전달기를 하나로 둔다(제약 architecture-one-agent-control-path). cmux 메시지는 재시작 전부터 떠 있던 세션에는
-    닿지 않는다. 받는 곳은 surface(pane) 단위다: cmux 0.65.2 로 12-01 에 한 워크스페이스의 두 pane 에 각각
-    보내 보니 각 pane 이 자기 메시지만 받았다. 11-23 에 한 세션에 보낸 글을 다른 세션이 읽은 일은 그 전의
+    닿지 않는다. 받는 곳은 surface(pane) 단위다: cmux 0.65.2 로 한 워크스페이스의 두 pane 에 각각
+    보내 보니 각 pane 이 자기 메시지만 받았다. 예전에 한 세션에 보낸 글을 다른 세션이 읽은 일은 그 전의
     기록이다(그때는 워크스페이스의 에이전트를 깨운다고 보았다).
     쉬는 세션: 넣고 턴 시작을 확인한다. 일하는 중(cmux 상태 또는 화면): 입력 대기열(--queue)에 넣는다(지금 턴이
     끝나면 읽힘). 승인 화면: 넣지 않는다(사용자의 답이 먼저). 긴 글은 pane-deliver 가 파일에 쓰고 경로 한 줄만
-    넣는다(11-20·11-21: 폭 12자 pane). 화면으로 제출을 확인 못 하면 대화 기록에서 확인한다."""
+    넣는다(폭 12자쯤인 좁은 pane 대비). 화면으로 제출을 확인 못 하면 대화 기록에서 확인한다."""
     if not any(text.startswith(h) for h in HANDOFF):
         text = "desk-message: " + text  # 대화 기록에서 데스크가 넘긴 일로 찾는 표시(started)
     if s["panel"].lower() == (os.environ.get("CMUX_PANEL_ID") or "").lower():
@@ -2935,7 +2935,7 @@ def send(s, text):
         """(rc, 무엇이 확인됐는지). rc: 0 입력됨, "queued" 대기열, 그 밖은 pane-deliver 의 종료 코드.
         rc 5 라도 대화 기록에 들어갔으면 0(입력) 또는 "queued" 로 본다."""
         since = time.time()
-        ours = [a for h in OURS for a in ("--ours", h)]  # 입력 칸에 남은 데스크의 글은 지우고 다시 넣는다(11-23)
+        ours = [a for h in OURS for a in ("--ours", h)]  # 입력 칸에 남은 데스크의 글은 지우고 다시 넣는다
         r = subprocess.run([DELIVER, "--surface", s["panel"], "--workspace", s["workspace"], *ours, *flags, "--", text],
                            capture_output=True, text=True)
         out = r.stdout.splitlines()
@@ -3584,7 +3584,7 @@ def dcut(s, n):
 
 def fit(line, n):
     """색 코드가 섞인 줄을 화면 폭 n 에 맞춰 자른다(색 코드는 폭 0, 한글·이모지는 2칸). 넘치면 '…' 로 끝내고
-    색을 닫는다. (11-24 view-check VC5: '기다림: 사용자의 답: …' 줄이 132~142칸이라 pane 에서 접혀
+    색을 닫는다. ('기다림: 사용자의 답: …' 줄이 132~142칸이라 pane 에서 접혀
     트리가 깨졌다. 전문은 --json 과 사무실 창에 그대로 있다.)"""
     import re
     import unicodedata
@@ -4942,7 +4942,7 @@ USER_QUOTE = re.compile(r"사용자(?:의 말|가 한 말|의 요청)?[^:：'\"�
 def user_words(text):
     """첫 프롬프트에서 사용자의 말. 데스크·sib 가 배치한 세션의 첫 프롬프트는 브리프(머리말·Context·Goal·계약)라서,
     Context 에 인용된 사용자의 말(`사용자의 말(11-25): '...'`)을 꺼낸다. 인용이 없으면 계약을 떼고 Context 부터
-    Goal 앞까지, 브리프가 아니면 글 그대로. 500자까지(11-25: 머리말이 들어가고 사용자의 말 앞에서 잘림)."""
+    Goal 앞까지, 브리프가 아니면 글 그대로. 500자까지(머리말이 들어가 사용자의 말 앞에서 잘리지 않게)."""
     text = text.split("--- completion contract")[0].strip()
     m = USER_QUOTE.search(text)
     if m:
