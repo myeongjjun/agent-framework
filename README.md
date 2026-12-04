@@ -83,6 +83,12 @@ Every spawned brief inherits `## Language` / `- Reply language:` from the local
 profile when set. `--root` marks proposal-only work for the idea shelf; work that
 applies changes is ordinary work even if its brief began with that flag.
 
+`agent-scout board` counts member answers only after the meeting caller accepts
+them. Each call records its state in `call.json` beside `task.md`; failed spawns
+and timeouts remain failures even if an answer arrives later. Legacy archived
+answers remain visible, while unconfirmed answers in work folders show
+`확인 필요` and do not increase the answered count.
+
 ## cmux desk
 
 `brief cases` assembles read-only weekly case-card candidates from existing desk
