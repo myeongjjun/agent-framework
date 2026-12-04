@@ -295,10 +295,25 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - Top = state, rewritten whole. Timeline = events, one line each, never edited; correct a wrong line
   with a new one. Record failures, reversals and mismatches between what a session said and what you
   verified.
+- For session timeline events, the desk MUST append `[slug:<sib-slug>]` when the slug is known.
+- The desk MUST NOT guess missing slugs or rewrite earlier timeline lines.
 - Every sentence in the top block is backed by a timeline line or an artifact. Mark what a session
   claimed versus what you checked.
 - Keep it current before the user asks: update on every placement, standing order, completion and
   patrol action. Each morning carry over what is still valid from the previous document.
+
+## Weekly case review
+- The desk MUST read the review weekday and time from local configuration.
+- When the review time has passed, the desk MUST run `brief cases --week` on its first patrol.
+- The desk MUST select about five cases using the four criteria in `cmux/cases/README.md`.
+- The desk MUST include one ordinary case when evidence supports it.
+- The desk MUST save selected cards under `Desk/cases/YYYY-Www.md` within the configured desk directory.
+- The desk MUST preserve existing cards and user judgments.
+- The desk MUST use the fixed fields and three depth levels printed by `brief cases`.
+- The desk MUST leave judgments to the user: good, change, or unsure.
+- For a change judgment, the desk MUST send the user's requested change through `brief note`.
+- The desk MUST count judgments and confirmed choices differing from the area lead.
+- The desk MUST NOT infer disagreement from adjacent log lines alone.
 
 ## Tools
 - `brief sessions` — open sessions as JSON (panel, workspace, title, cwd, state, last activity, `recap`)
