@@ -8,7 +8,7 @@ SEED="$ROOT/cmux/seeds/orch-areas.md"
 ORCH="$ROOT/agents/orch.md"
 
 @test "orch definition: reads orch-areas.md at session start" {
-  grep -q '^- `~/.config/cmux/orch-areas.md`' "$ORCH"
+  grep -q '^- `~/.local/share/cmux/orch/orch-areas.md`' "$ORCH"
   grep -q 'lives in four local files' "$ORCH"
 }
 
@@ -28,7 +28,7 @@ ORCH="$ROOT/agents/orch.md"
 }
 
 @test "orch definition: area session briefs carry the profile path" {
-  grep -q 'Area profile: `~/.config/cmux/orch-areas.md` (<area>) — read its decision log before you ask the user' "$ORCH"
+  grep -q 'Area profile: `~/.local/share/cmux/orch/orch-areas.md` (<area>) — read its decision log before you ask the user' "$ORCH"
 }
 
 @test "orch definition: discussion briefs ask the area lead before bringing a judgment question to the user" {

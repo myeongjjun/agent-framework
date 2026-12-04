@@ -1439,7 +1439,7 @@ def cmd_check(args):
 
 
 def deploy_report(path):
-    """the four-part report the user reads before an agent goes in (user rule 11-24): what it does, how it is
+    """the four-part report the user reads before an agent goes in (a user rule): what it does, how it is
     measured, how it is kept or removed, and the evidence. Built from the card and the records, not the agent."""
     text, fm, card, sec = read_card(path)
     name = os.path.basename(path)[:-3]
@@ -1569,12 +1569,12 @@ def cmd_install(args):
     os.makedirs(home, exist_ok=True)
     src = os.path.join(home, f"{name}.md")
     if os.path.exists(src) and open(src).read() != text:  # no --force: the owner's copy is never overwritten by a draft
-        print(f"refused: {src} exists and differs. That repo owns {name} (user rule 12-02): edit {src}, commit and "
+        print(f"refused: {src} exists and differs. That repo owns {name}: edit {src}, commit and "
               f"deploy it with that repo's flow, and move the draft to {os.path.join(HR, 'agents', 'archive')}/.",
               file=sys.stderr)
         return 3
     if os.path.exists(src):  # same text: the repo already owns it, and may hold it back (--no-deploy) for approval
-        print(f"refused: {src} already holds this draft. That repo owns {name} (user rule 12-02): deploy it with that "
+        print(f"refused: {src} already holds this draft. That repo owns {name}: deploy it with that "
               f"repo's flow after the user approves; nothing deployed. Move the draft to "
               f"{os.path.join(HR, 'agents', 'archive')}/.", file=sys.stderr)
         return 3
@@ -2177,7 +2177,7 @@ def cmd_measure(args):
 BRIEF = E("AGENT_SCOUT_BRIEF") or "brief"
 DESK_EVAL = E("AGENT_SCOUT_DESK_EVAL") or os.path.join(HOME, ".local/share/desk-eval")
 BOARD = E("AGENT_SCOUT_BOARD") or os.path.join(HOME, ".local/share/cmux/board.jsonl")
-DESK_KEEP, DESK_REPLACE = 1, 5  # 7-day sum of sessions the desk closed with work left (user 11-24)
+DESK_KEEP, DESK_REPLACE = 1, 5  # 7-day sum of sessions the desk closed with work left (a user rule)
 LEAD_RATIO, LEAD_ASKED, LEAD_STOP, LEAD_BACK = 0.05, 5, 3, 2  # the area's Trial lines (orch-areas.md)
 JUDGE_LIFTED = 2  # holds the user lifted in 14 days
 LEAD_DIFFER = re.compile(r"권고[^|]*(다르게 고|반대로 고)|권고와 (다르|반대)")  # how the desk writes "the user chose otherwise"
@@ -2367,7 +2367,7 @@ def measure_lead(role, args):
         return line
     print(f"lead:{key} ({head}) · 창 {since}..{until} · 판정자 user · 조건은 그 영역 프로파일의 Trial")
     print(f"  by:lead     {len(lead):<4} {AREAS} 의 Decision log 중 by:lead 줄 (brief lead 만 쓴다)")
-    print(f"  뒤집힘      {len(rev_lead):<4} 그중 reversed_by 가 붙었거나 뒤의 줄이 그 시각을 들어 되돌린 것 — 누가 뒤집었든 센다(사용자 11-24). "
+    print(f"  뒤집힘      {len(rev_lead):<4} 그중 reversed_by 가 붙었거나 뒤의 줄이 그 시각을 들어 되돌린 것 — 누가 뒤집었든 센다. "
           f"비율 {r}, 다음 단계 ≤ {LEAD_RATIO:.0%}, {LEAD_BACK}건 이상이면 1단계로")
     for l, who in rev_lead:
         print(f"              {l[2:13]} ← {who}")
@@ -2529,7 +2529,7 @@ def member_records(members):
                     if rv["member"] == n and rv.get("grounded") is not None:
                         r["graded"] += 1
                         r["score"] += rv["grounded"] / 2
-        # the user went against the member: it said reject and the user put the role in anyway (user 11-24)
+        # the user went against the member: it said reject and the user put the role in anyway
         r["overruled"] = sum(1 for role, v in said.items() if v == "reject" and role in hires)
         for run in runs:
             if not sat(run, n):
@@ -2625,14 +2625,23 @@ RESULT_KO = {"pass": "통과", "hold": "보류", "watch": "관찰", "drop": "탈
              "approve": "승인", "revise": "수정", "reject": "거절"}
 
 
-def meetings():
+def meetings() -> list[dict]:
     """committee meetings running now, from the process table: [{pid, kind, roles, started}].
-    AGENT_SCOUT_PS names a file with `ps -axo pid=,lstart=,command=` output (tests)."""
+    AGENT_SCOUT_PS names a file with `ps -axo pid=,lstart=,command=` output (tests).
+    Raise RuntimeError when the process table cannot be read; an empty list means known idle."""
     try:
-        out = (open(E("AGENT_SCOUT_PS")).read() if E("AGENT_SCOUT_PS") else
-               subprocess.run(["ps", "-axo", "pid=,lstart=,command="], capture_output=True, text=True, timeout=10).stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+        if E("AGENT_SCOUT_PS"):
+            with open(E("AGENT_SCOUT_PS")) as source:
+                out = source.read()
+        else:
+            result = subprocess.run(["ps", "-axo", "pid=,lstart=,command="],
+                                    capture_output=True, text=True, timeout=10)
+            if result.returncode:
+                detail = result.stderr.strip() or "no diagnostic output"
+                raise RuntimeError(f"ps exited {result.returncode}: {detail}")
+            out = result.stdout
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(f"process lookup failed: {exc}") from exc
     found = []
     for line in out.splitlines():
         m = re.match(r"\s*(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$", line)
@@ -2756,12 +2765,16 @@ def board_text(now=None):
     now = now or time.time()
     members, rule, _ = load_config()
     out = [f"위원회 상황판 · {dt.datetime.fromtimestamp(now).strftime('%m-%d %H:%M:%S')} (읽기 전용)", ""]
-    live = meetings()
+    try:
+        live = meetings()
+    except RuntimeError as exc:
+        live = None
+        out += [f"진행 중인 회의 확인 불가 — {exc}", ""]
     if live:
         panes = open_panes()
         for mt in live:
             out += board_meeting(mt, members, rule, panes, now) + [""]
-    else:
+    elif live is not None:
         out += ["진행 중인 회의 없음", ""]
     runs = held_runs()
     if runs:

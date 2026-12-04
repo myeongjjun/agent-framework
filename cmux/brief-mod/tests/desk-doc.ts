@@ -49,8 +49,8 @@ export const DOC = (board: unknown = BOARD, answered: unknown = [], evals: unkno
   '**지금**: 1번이 배포할지 묻습니다.',
   '## 결정 필요',
   '- **5차 판을 배포할지** — `협업`(1번) · 12:10 선택 창 · 선택: ① 뒤집고 배포(점검 재개) ② 배포 보류 ③ 6차 개정 · 권고(세션): ① · 미루면: 점검이 꺼진 채 남습니다',
-  '- **답글 두 줄을 정정할지** — 맡은 세션 없음 · 선택: 기존 답글 수정 / 정정 답글 / 그대로 둠',
-  '- **남은 선택 6가지에 답하기** — `문서`(5번) · 09:45 보고: 남은 선택: ① 자동 실행 ② 옛 사본 정리 · 미루면: 변화 없음',
+  '- **답글 두 줄을 정정할지** — 맡은 세션 없음 · 선택: 기존 답글 수정 / 정정 답글 / 그대로 둠 · 기한: 2000-01-01',
+  '- **남은 선택 6가지에 답하기** — `문서`(5번) · 09:45 보고: 남은 선택: ① 자동 실행 ② 옛 사본 정리 · 미루면: 변화 없음 · 기한: 2000-01-01',
   '## 진행 중',
   '- `desk-view-merge-build`(21번, agent-framework) — 구현 중 · 다음 확인: 턴이 끝나면',
   '- `Generic desk slots`(collab 일꾼) — 읽고 넘어가실 때까지 · 다음 확인: 사용자가 됐다고 하면 닫기',
@@ -64,6 +64,15 @@ export const DOC = (board: unknown = BOARD, answered: unknown = [], evals: unkno
   '- 12:52 19번이 ready 로 보고: 사용자가 합침안을 고름 → 선반 카드 확인 뒤 닫음 [사실: 보고, 카드 파일]',
   '- 12:13 순찰 8건: 1번이 선택 창을 띄움 → 결정 필요 [사실: brief patrol]',
   '\u001e',
-  JSON.stringify({ items: [{ title: 'A', do: 'x', done: true }, { title: 'B', do: 'y', done: false }] }),
+  JSON.stringify({ items: [{ panel: 'pane-a', title: 'A', do: 'x', done: true }, { panel: 'pane-b', title: 'B', do: 'y', done: false }] }),
   '\u001e', JSON.stringify(board), '\u001e', JSON.stringify(answered), '\u001e', JSON.stringify(evals),
 ].join('\n')
+
+// A tool snapshot replaces stale prose. The first record has no TODO number.
+export const RECORD_DOC = () => DOC() + '\n\u001e\n' + JSON.stringify({
+  managed: true, backlog: 3,
+  decisions: [
+    { id: 'a1', panel: 'pane-stable', question: '같은 제목', options: ['A', 'B'], recommendation: 'A', due: '', n: 0, answered_at: '' },
+    { id: 'a2', panel: '', question: '세션 없는 질문', options: ['A', 'B'], recommendation: 'A', due: '2000-01-01', n: 0, answered_at: '' },
+  ],
+})

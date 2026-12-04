@@ -103,7 +103,7 @@ card, the scouts' evidence and quotes, and `TODO` marks. Then fill every `TODO`:
 ### 5. Check and install
 
 Run `agent-scout check <role>` until it says `ready`. Then run `agent-scout report <role>` and show
-the report to the user: role, metrics, keep/remove rule, evidence (user rule 11-24). Ask with
+the report to the user: role, metrics, keep/remove rule, evidence (a user rule). Ask with
 `AskUserQuestion`, one role per option. Install refuses without `--user-approved` (exit 3), in every area.
 You MUST pass `--user-approved` only for a role the user said yes to after reading its report.
 

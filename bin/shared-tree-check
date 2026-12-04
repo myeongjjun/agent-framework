@@ -22,16 +22,18 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
     {x} (an f-string) or * matches one path component; `cp x/<name> <dir>/`
     counts. This drops files another process changed while the command ran,
     including the case where the command works on a copy with the same
-    relative name in a scratchpad or worktree (12-01). Message text is not read
+    relative name in a scratchpad or worktree. Message text is not read
     for names: a heredoc fed to cat/tee/a sender, and a quoted argument of a
-    sender (sib send, brief, cmux send/message, echo, printf) (12-01).
+    sender (sib send/spawn, brief, cmux send/message, echo, printf). A quoted
+    variable used only by sib/brief/cmux message arguments is also message text; a
+    command substitution or a use outside messages remains edit evidence.
   - Bash calls whose recorded edit diff names the file and whose command runs
     a git operation that writes file content without naming the file, in this
     tree (the cwd at that point, after `cd` and `git -C`, is inside this tree and
     not inside another worktree under it):
       git stash pop|apply, git apply (not --cached/--check/--stat), git checkout
       <ref> -- <path>, git restore --source=<ref>, git revert, git cherry-pick,
-      git am, git merge --squash.
+      git am, git merge --squash, agent-promote.sh (except --dry-run/--help).
     Such an edit is timed at the command's start, so a revert or cherry-pick that
     commits its own result does not count; one that stops on a conflict or ran
     with --no-commit does.
@@ -48,8 +50,8 @@ Claude Code evidence, from the transcripts under ${CLAUDE_CONFIG_DIR:-~/.claude}
         diff lists it as well (a git command runs for about a second);
       - git with --git-dir / --work-tree, and patch(1).
   A Bash call that also commits in this tree (git commit, revert, cherry-pick,
-  am, merge) is timed at its start: `sed -i ... && git commit` records its
-  result after the commit it made, though that commit holds the edit (12-01).
+  am, merge, or agent-promote.sh) is timed at its start: `sed -i ... && git commit`
+  records its result after the commit it made, though that commit holds the edit.
   A start is cut to the whole second, as a commit's time is.
 Subagent lines carry their parent's sessionId, so a session's own subagents
 count as self.
@@ -58,6 +60,10 @@ Codex evidence, from the rollouts under ${CODEX_HOME:-~/.codex}/sessions
 (override with $SHARED_TREE_CODEX_TRANSCRIPTS): FileChange items (apply_patch),
 which name each changed file by absolute path (and move_path for a rename);
 the session is the item's thread_id. A failed or declined patch does not count.
+Consecutive completed updates by one session on one path cancel when their
+unified hunks are exact inverses, including line positions and context. Both
+updates must fall inside the file's commit window. Renames, unsupported diffs,
+and other evidence remain ownership hits.
 Codex shell commands (sed -i, python, ...) record no file list, so edits made
 that way are not seen.
 
@@ -73,6 +79,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 
@@ -131,18 +138,19 @@ def shell_text(cmd):
     return shell, events
 
 
-SENDER = r"""(?:sib\s+send|brief\s+(?:send|report|note|shelve)|cmux\s+(?:send|notify|agent\s+message|message)|echo|printf)"""
-SENDS = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*""" + SENDER + r"""\b""")
+SENDER = r"""(?:sib\s+(?:send|spawn)|brief\s+(?:send|report|note|shelve)|cmux\s+(?:send|notify|agent\s+message|message)|echo|printf)"""
+SENDS = re.compile(r"""(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*(?:[A-Za-z_]\w*=\S*\s+)*(?P<sender>""" + SENDER + r""")\b""")
 DATA_IN = re.compile(r"""\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:cat|tee|""" + SENDER + r""")\b""")
 
 
 def message_spans(cmd, shell):
-    """Spans of message text: words there are not files the command works on (12-01).
+    """Spans of message text: words there are not files the command works on.
       - a heredoc body fed to cat, tee or a sender, with no pipe after it on its line
         (`cat > note.md <<EOF`, `brief report <<EOF`); a script's heredoc still counts;
-      - a quoted argument of a sender (sib send, brief send/report/note/shelve, cmux
+      - a quoted argument of a sender (sib send/spawn, brief send/report/note/shelve, cmux
         send/notify/message, echo, printf), unless it holds $( or ` (it runs code)
-        or is a redirect target (`echo x > "file"`).
+        or is a redirect target (`echo x > "file"`);
+      - a single quoted variable assignment used only in sib/brief/cmux messages.
     Not seen: a message file that a later command runs as a script."""
     spans = []
     for m in HEREDOC.finditer(cmd):
@@ -151,6 +159,7 @@ def message_spans(cmd, shell):
         if DATA_IN.match(shell, cut + 1) and "|" not in rest:
             spans.append((m.start(3), m.end(3)))
     quoted = quoted_spans(shell)
+    variable_messages = []
     for m in SENDS.finditer(shell):
         end = next((i for i in range(m.end(), len(shell)) if shell[i] in ";&|\n"
                     and not any(a <= i <= b for a, b in quoted)), len(shell))
@@ -159,6 +168,41 @@ def message_spans(cmd, shell):
             if m.end() <= a < end and not (body[0] == '"' and ("$(" in body or "`" in body)) \
                     and not re.search(r"[<>]\s*$", shell[m.end():a]):
                 spans.append((a, b + 1))
+                if m.group("sender") not in ("echo", "printf"):
+                    variable_messages.append((a, b + 1))
+    spans.extend(message_variable_spans(shell, quoted, variable_messages))
+    return spans
+
+
+def message_variable_spans(
+    shell: str, quoted: list[tuple[int, int]], messages: list[tuple[int, int]]
+) -> list[tuple[int, int]]:
+    """Find literal assignments whose references are exclusively message data.
+
+    Keep ambiguous assignments, executable substitutions, and variables also
+    passed to scripts or redirects as evidence of potential edits.
+    """
+    spans = []
+    for start, end in quoted:
+        assignment = re.search(r"(?:^|[;&|\n])\s*([A-Za-z_]\w*)=$", shell[:start])
+        if not assignment or end >= len(shell):
+            continue
+        if not re.match(r"[ \t]*(?:[;&\n]|$)", shell[end + 1:]):
+            continue  # An inline environment assignment can be read by a script.
+        name = assignment.group(1)
+        body = shell[start:end + 1]
+        if body[0] == '"' and ("$(" in body or "`" in body):
+            continue
+        if len(re.findall(r"\b" + re.escape(name) + r"=", shell)) != 1:
+            continue
+        references = list(re.finditer(r"\$(?:" + re.escape(name) + r"\b|\{"
+                                      + re.escape(name) + r"(?=\W))", shell))
+        if references and all(
+            ref.start() > end
+            and any(a <= ref.start() and ref.end() <= b for a, b in messages)
+            for ref in references
+        ):
+            spans.append((start, end + 1))
     return spans
 
 
@@ -210,6 +254,10 @@ def git_writes_in(cmd, cwd, root, test=None):
     directory is the cwd at that point (after `cd`), then each `-C`; it must exist
     and its nearest .git must be root's."""
     test = test or writes_content
+    # Promotion wraps a merge and commit; its result can arrive after that commit.
+    # A failed promotion still counts when the file has no newer commit.
+    if test("merge", ["--squash"]) and promotes_in(cmd, cwd, root):
+        return True
     shell, events = shell_text(cmd)
     quoted = quoted_spans(shell)
     for m in GIT.finditer(shell):
@@ -224,6 +272,42 @@ def git_writes_in(cmd, cwd, root, test=None):
             if o == "-C":
                 here = resolve(opts[i + 1].strip("'\""), here, env)
         if here and os.path.isabs(here) and tree_of(here) == os.path.realpath(root):
+            return True
+    return False
+
+
+PROMOTE = re.compile(
+    r"(?:^|[;&|(){}\n]|\b(?:then|do|else|command|exec|env|time)\s)\s*"
+    r"(?:[A-Za-z_]\w*=\S*\s+)*(?:bash\s+)?"
+    r"(?P<program>(?:[^\s;|&()<>\"'`]+/)?agent-promote\.sh)(?=\s|$)"
+)
+
+
+def promotes_in(cmd: str, cwd: str | None, root: str) -> bool:
+    """Find a promotion that can write in root, excluding quoted text and dry runs."""
+    shell, events = shell_text(cmd)
+    quoted = quoted_spans(shell)
+    for match in PROMOTE.finditer(shell):
+        if any(a <= match.start("program") <= b for a, b in quoted):
+            continue
+        end = next((i for i in range(match.end(), len(shell))
+                    if shell[i] in ";&|\n"
+                    and not any(a <= i <= b for a, b in quoted)), len(shell))
+        try:
+            args = iter(shlex.split(shell[match.end():end]))
+        except ValueError:
+            continue
+        dry = False
+        for arg in args:
+            if arg == "--":
+                break
+            if arg in ("--message", "--target", "--branch"):
+                next(args, None)  # A message containing '--help' is still data.
+            elif arg in ("--dry-run", "--help", "-h"):
+                dry = True
+        here, _ = state_at(match.start("program"), cwd, events)
+        if (not dry and here and os.path.isabs(here)
+                and tree_of(here) == os.path.realpath(root)):
             return True
     return False
 
@@ -297,6 +381,41 @@ def epoch(ts):
         return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
     except (AttributeError, ValueError):
         return None
+
+
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?\n?")
+DiffSide = tuple[tuple[int, tuple[str, ...]], ...]
+
+
+def diff_sides(diff: object) -> tuple[DiffSide, DiffSide] | None:
+    """Read complete unified hunks; unknown or malformed diffs cannot cancel."""
+    if not isinstance(diff, str) or not diff:
+        return None
+    lines = diff.splitlines(keepends=True)
+    before, after = [], []
+    index = 0
+    while index < len(lines):
+        header = HUNK.fullmatch(lines[index])
+        if not header:
+            return None
+        old_start, old_count, new_start, new_count = header.groups()
+        old, new = [], []
+        index += 1
+        while index < len(lines) and not lines[index].startswith("@@ "):
+            line = lines[index]
+            # Unsupported metadata (including no-newline markers) stays evidence.
+            if line[:1] not in (" ", "-", "+"):
+                return None
+            if line[0] in " -":
+                old.append(line[1:])
+            if line[0] in " +":
+                new.append(line[1:])
+            index += 1
+        if len(old) != int(old_count or 1) or len(new) != int(new_count or 1):
+            return None
+        before.append((int(old_start), tuple(old)))
+        after.append((int(new_start), tuple(new)))
+    return tuple(before), tuple(after)
 
 
 def main():
@@ -393,6 +512,7 @@ def main():
 
     cdir = os.environ.get("SHARED_TREE_CODEX_TRANSCRIPTS") or os.path.join(
         os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
+    codex = {}  # (session, path) -> chronological changes within the commit window
     for tf in glob.glob(os.path.join(cdir, "**", "*.jsonl"), recursive=True):
         try:
             if os.path.getmtime(tf) <= oldest:
@@ -419,9 +539,27 @@ def main():
                 continue
             changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}
             for path, ch in changes.items():
-                hit(sid, when, path, tf)
+                if sid not in me and path in since and since[path] < when <= until:
+                    sides = None
+                    if (item.get("status") == "completed" and isinstance(ch, dict)
+                            and ch.get("type") == "update" and not ch.get("move_path")):
+                        sides = diff_sides(ch.get("unified_diff"))
+                    codex.setdefault((sid, path), []).append((when, tf, sides))
                 if isinstance(ch, dict) and ch.get("move_path"):
                     hit(sid, when, ch["move_path"], tf)
+
+    for (sid, path), edits in codex.items():
+        pending = []
+        for edit in sorted(edits, key=lambda entry: entry[0]):
+            sides = edit[2]
+            # Cancel only adjacent exact inverses for this session and path.
+            # Unknown changes remain barriers, and other evidence is never erased.
+            if sides is not None and pending and pending[-1][2] == sides[::-1]:
+                pending.pop()
+            else:
+                pending.append(edit)
+        for when, tf, _ in pending:
+            hit(sid, when, path, tf)
 
     if not hits:
         return 0

@@ -2,8 +2,8 @@
 # brief send / brief done: the desk's one path to hand work to an open session.
 # One deliverer (pane-deliver, as `sib send` and /pane-msg): an idle pane gets the text typed in, a
 # busy pane gets it in its own input queue, an approval screen gets nothing. Never a cmux message,
-# to keep one deliverer. cmux 0.65.2 delivers per surface (12-01 probe: two panes in one workspace
-# each got only their own message); the 11-23 cross-pane read is history. Every outcome says which
+# to keep one deliverer. cmux 0.65.2 delivers per surface (a probe of two panes in one workspace:
+# each got only its own message); an earlier cross-pane read is history. Every outcome says which
 # one happened.
 # cmux and pane-deliver are stubbed; no live pane is touched.
 
@@ -70,7 +70,7 @@ EOF
   grep -qF "deliver [--surface] [$B] [--workspace] [W2]" "$STUB/calls"
 }
 
-@test "send: a working session gets the text in its own pane's input queue, never a cmux message (11-23 misroute)" {
+@test "send: a working session gets the text in its own pane's input queue, never a cmux message (a misroute)" {
   state working
   run python3 "$BRIEF" send "$A" "also check the tests"
   [ "$status" -eq 0 ]
@@ -134,7 +134,7 @@ EOF
   [ ! -e "$HOME/.cache/cmux/brief-notes.jsonl" ]
 }
 
-@test "send: an unsent desk text left in the box is cleared and the send goes through (11-23 holds text)" {
+@test "send: an unsent desk text left in the box is cleared and the send goes through (box holds text)" {
   STUB_CLEARED=1 run python3 "$BRIEF" send "$A" "please rebase on main"
   [ "$status" -eq 0 ]
   [[ "$output" == "전달됨: "*"보내지 않은 글을 지우고 넣음"* ]]

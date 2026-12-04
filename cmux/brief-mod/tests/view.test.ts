@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { band, DOC, harness, pane } from './desk-doc'
+import { band, DOC, harness, pane, RECORD_DOC } from './desk-doc'
 import { keyFindings, lines, show } from './view'
 
 // Run before showing a brief-mod change: `claude plugin test cmux/brief-mod` prints the band and
@@ -12,6 +12,21 @@ const FULL = DOC(undefined, [{ i: 2, n: 5, answered: true, input_at: '12-02 14:3
   .replace('## 선반\n없음', '## 선반\n- 선반에서: 아이디어 — 열린 질문 A or B? · 다시 열기 `brief shelf open 2`')
 
 const SECTIONS = ['☀ 지금', '최근', ' 내 차례', ' 돌아감', '예약', '선반', ' 끝남', ' 나빠짐', '평가', '그 밖 TODO']
+
+test('view check: stable pane arrow, no-session row without arrow, and backlog count', async ($, on) => {
+  harness(on, [], { exitCode: 0, stdout: RECORD_DOC(), stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await pane($)
+  const tree = (await ui.drawn()) as any
+  const rendered = show('Desk pane, recorded decisions', tree, 'pane')
+  console.log(rendered)
+  expect(rendered).toContain('같은 제목  a b → pane')
+  expect(rendered).toContain('세션 없는 질문  a b')
+  expect(rendered).toContain('보관 3건')
+  expect(await ui.find({ key: 'dec-go-a2' } as any)).toBeFalsy()
+  expect(keyFindings(tree, 'pane')).toEqual([])
+  await ui.unmount()
+})
 
 test('view check: the band and the Desk pane, every section as drawn, every key reachable as its hint says', async ($, on) => {
   harness(on, [], { exitCode: 0, stdout: FULL, stderr: '' })

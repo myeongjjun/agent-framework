@@ -7,7 +7,7 @@ member's model, approach, evidence or rounds, the quorum, the evaluate rule, the
 rule or the schedule — all here.
 
 Members differ on purpose, in **model** (vendor, and model inside a vendor) and in **approach**.
-Every member and the judge run on a **top-tier** model only (user rule 11-24): Claude `fable` or
+Every member and the judge run on a **top-tier** model only (a user rule): Claude `fable` or
 `opus`, Codex `astra`. No lower tier (sonnet, haiku, Codex sol/terra/luna or `default`).
 Write the model as a family name, never a version, so a new model version reaches the committee with
 no edit: Claude resolves `opus`/`fable` itself, and `agent-scout` runs Codex `astra` as the newest
@@ -50,7 +50,7 @@ own approach and evidence (narrowed to the drafts' kinds) and says hire, revise 
 grades each review's grounding blind; a review under `ground_min` is kept in the record but not counted.
 `install` refuses a made draft (`new --by-user`) without an `approve`, and any draft whose latest
 evaluation is not `approve`. Every install, in every area, waits for the user: `agent-scout report <role>`
-shows role, metrics, keep/remove rule and evidence, and `--user-approved` follows the user's yes (rule 11-24).
+shows role, metrics, keep/remove rule and evidence, and `--user-approved` follows the user's yes (a user rule).
 - approve: 4     # counted `hire` reviews for approve
 - reject: 2      # counted `reject` reviews for reject (checked first); anything else is revise
 - ground_min: 1  # judge's grounding grade (0-2) a review needs to count

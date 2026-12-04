@@ -15,6 +15,8 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
 ## What to do
 
 - The session MUST report when its task is done or the user asks to finish.
+- The session MUST emit its open questions with `brief ask`.
+- When the user answers, the session MUST clear the answered record with `brief ask --clear <id>`.
 - "Finish" includes plain phrases such as "끝내자", "마무리해", "여기까지",
   "닫아도 돼", "done", "wrap up". A session with no task reports what it did.
 - Report once and stay open:
@@ -36,6 +38,17 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
   the decision with `brief decided`.
 - Findings outside the task are not fixed and not listed as remaining: register
   each with `brief note "<one line: what and where>"`.
+
+## The message to the user when you finish
+
+This shape applies to the last message the user reads in the pane, not to the `brief report` text.
+
+- The first sentence MUST say what changed or which decision the user faces.
+- The first sentence MUST NOT start with background or with what the session did first.
+- The next lines MUST show the result with its evidence: paths, commits, numbers or links.
+- The message MUST end with at most one question.
+- The question MUST put the recommended option first.
+- The session MUST put further detail after the question, under its own heading.
 
 ## New-root tasks: the shelf
 

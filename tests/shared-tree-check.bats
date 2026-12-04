@@ -118,8 +118,8 @@ codex_patch() {
   [ "$status" -eq 0 ]
 }
 
-@test "a Bash call that cd-s into a scratchpad copy while another session edits the tree → passes (12-01)" {
-  # Real 12-01 line: session B ran its sib-spawn timing from a worktree copy in its scratchpad
+@test "a Bash call that cd-s into a scratchpad copy while another session edits the tree → passes" {
+  # Shape of a real line: session B ran its sib-spawn timing from a worktree copy in its scratchpad
   # (cwd recorded as the shared tree, then `cd`). For 2.5 min, session A edited bin/sib and
   # tests/sib-spawn.bats in the shared tree; B's bashEditDiff recorded those files. B's command
   # names tests/sib-spawn.bats (the copy) and holds "sib" only inside that name.
@@ -283,7 +283,7 @@ edit_bash_at() {
   [ "$status" -eq 0 ]
 }
 
-@test "a git operation in another tree (a scratchpad worktree, or one nested in this tree) → passes (12-01 shape)" {
+@test "a git operation in another tree (a scratchpad worktree, or one nested in this tree) → passes" {
   now=$(date +%s)
   W="$T/scratchpad/merge-wt"; git worktree add -q --detach "$W" HEAD
   N="$R/.claude/worktrees/x"; mkdir -p "$R/.claude/worktrees"; git worktree add -q --detach "$N" HEAD
@@ -314,8 +314,8 @@ edit_bash_at() {
   [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
 }
 
-@test "a Bash call that edits a file and commits it in the same command → its result time does not count (12-01)" {
-  # Real 12-01 line: `sed -i ... bin/shared-tree-check && git commit --only ...` started at
+@test "a Bash call that edits a file and commits it in the same command → its result time does not count" {
+  # Shape of a real line: `sed -i ... bin/shared-tree-check && git commit --only ...` started at
   # 20:55:57.014, committed at 20:55:57 (git keeps whole seconds) and recorded its result at 20:55:59.
   now=$(date +%s)
   echo fixed >>bin/tool
@@ -330,6 +330,31 @@ edit_bash_at() {
   CLAUDE_CODE_SESSION_ID=sess-A run "$CK"
   [ "$status" -eq 1 ]
   [[ "$output" == *"bin/tool: edited by session sess-C"* ]] || false
+}
+
+@test "a promotion already committed its README change before returning → a later own edit passes" {
+  now=$(date +%s)
+  echo promoted >>README.md
+  GIT_COMMITTER_DATE="@$((now - 7)) +0000" GIT_AUTHOR_DATE="@$((now - 7)) +0000" git commit -qam promoted
+  edit_bash_at sess-B $((now - 8)) "$now" "$R/README.md" \
+    "cd $R; agent-promote.sh docs-worker --yes --message \\\"docs: refresh README.md\\\" 2>&1 | tail -15; git status --short"
+  [ -z "$(git status --short)" ]
+  printf 'my first line\nmy second line\n' >>README.md
+  codex_patch codex-A $((now + 1)) "$R/README.md"
+  git add README.md
+  CODEX_THREAD_ID=codex-A run "$CK"
+  [ "$status" -eq 0 ]
+}
+
+@test "a promotion that leaves changes uncommitted is blocked even without a filename in its command" {
+  now=$(date +%s)
+  echo theirs >>README.md
+  edit_bash_at sess-B $((now - 8)) "$now" "$R/README.md" \
+    "agent-promote.sh docs-worker --yes"
+  git add README.md
+  CODEX_THREAD_ID=codex-A run "$CK"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"README.md: edited by session sess-B"* ]] || false
 }
 
 # edit_bash_stdin <session> <epoch> <abs path[,...]> [cwd] — edit_bash with the command text read
@@ -349,8 +374,8 @@ with open(out, "a") as fh:
 PY
 }
 
-@test "a Bash call that only sends a message naming tree files → passes; a real edit next to a message still counts (12-01)" {
-  # Real 12-01 line (shortened): session B wrote a message into its scratchpad with
+@test "a Bash call that only sends a message naming tree files → passes; a real edit next to a message still counts" {
+  # Shape of a real line (shortened): session B wrote a message into its scratchpad with
   # `cat > port.md <<'EOF'` and sent it with sib send. The text names tests/brief-report.bats,
   # and holds "cmux" and "brief" as prose words. Meanwhile session A edited cmux/brief and
   # tests/brief-report.bats; B's bashEditDiff recorded them.

@@ -367,7 +367,7 @@ tab to queue message" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Wor
   grep -q "cmux send-key .* enter" "$CMUX_STUB_LOG"
 }
 
-@test "a codex first turn that fails on the model is reported, not claimed booted (11-25)" {
+@test "a codex first turn that fails on the model is reported, not claimed booted" {
   # The error replaces the work signal, so the submit check alone would call it unconfirmed.
   export SIB_CODEX_TURN_CHECK=3 CMUX_STUB_SCREEN="›
 do the thing" CMUX_STUB_SCREEN_AFTER_ENTERS=2
@@ -813,8 +813,8 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [ -z "$(ls "$STATE")" ]
 }
 
-# --- folded input box + placeholder + split failure (11-23 incident) ---------
-# ~12 of 30 desk spawns exited 5 although the whole prompt sat in the box:
+# --- folded input box + placeholder + split failure ----------------------------
+# Desk spawns exited 5 although the whole prompt sat in the box:
 # claude scrolled the tall box ('─── ↑ 2 more ───' on its top rule) so the
 # head was off screen. Screens below are shaped on the captured ones.
 
@@ -865,7 +865,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [[ "$output" == *"cannot add a pane to workspace workspace:1"* ]]
 }
 
-# --- one deliverer (docs/agent-control-one-path.md §5 step 3, 11-23) ----------
+# --- one deliverer (docs/agent-control-one-path.md §5 step 3) -----------------
 # The first prompt goes through pane-deliver.sh, the same deliverer as
 # `sib send` and `brief send`.
 
@@ -879,7 +879,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [ ! -d "$XDG_DATA_HOME/pane-msg" ]
 }
 
-@test "a prompt whose last chunk follows '[Pasted text #1]' is submitted (11-23 exit 5)" {
+@test "a prompt whose last chunk follows '[Pasted text #1]' is submitted (was exit 5)" {
   export CMUX_STUB_SCREEN="$BOOT_SCREEN" CMUX_STUB_SCREEN_AFTER_SENDS=2 \
     CMUX_STUB_SCREEN2=$'❯ a long head that the agent folded\n  i[Pasted text #1].\n──────────────────────\n  ⚡Opus 5.5' \
     CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3=$'✻ Cooking…\n──────────────────────\n❯ '
@@ -888,7 +888,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [ "$(grep -c "cmux send-key .* enter" "$CMUX_STUB_LOG")" -eq 2 ]
 }
 
-@test "a prompt in a 4-column pane (head wrapped away, no fold marker) is submitted (11-23)" {
+@test "a prompt in a 4-column pane (head wrapped away, no fold marker) is submitted" {
   export CMUX_STUB_SCREEN="$BOOT_SCREEN" CMUX_STUB_SCREEN_AFTER_SENDS=2 \
     CMUX_STUB_SCREEN2=$'  ay\n  an\n  d \n  th\n  e \n  ta\n  il\n  en\n  d \n  of\n  it\n────' \
     CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3=$'  ✻\n────\n❯\xc2\xa0\n────'
@@ -907,14 +907,14 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   ! grep -q "^cmux send " "$CMUX_STUB_LOG"
 }
 
-# --- no silent exit (11-23/11-24: "sib spawn failed (exit 1, no output)") ----
+# --- no silent exit ("sib spawn failed (exit 1, no output)") ------------------
 # Under `set -euo pipefail` a `x="$(cmux ... 2>/dev/null | grep ... | head -1)"`
 # that finds nothing ended the spawn with exit 1 and nothing on stderr, and a
 # --new-workspace spawn left its empty workspace behind. Every failure now
 # says why, and a spawn that fails before its agent is launched closes the
 # workspace or pane it created.
 
-@test "a new workspace whose surface lookup fails says why and is closed (11-24 silent exit 1)" {
+@test "a new workspace whose surface lookup fails says why and is closed (no silent exit 1)" {
   export CMUX_STUB_FAIL_LIST_PANE_SURFACES="not_found: Pane or workspace not found" CMUX_STUB_WS="workspace:42"
   run "$SIB" spawn nw-nosurf --workdir "$WORKDIR" --new-workspace --no-report -- "task"
   [ "$status" -ne 0 ]
@@ -993,7 +993,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
 
 # --- Codex start screens (11-24: update screen ate committee prompts) --------
 
-# Screens as Codex 0.170 / 0.172 draws them (update screen captured 11-24).
+# Screens as Codex 0.170 / 0.172 draws them (update screen as captured).
 CODEX_UPDATE_SCREEN='  Update available · 0.170.0 → 0.172.0
   Release notes: https://github.com/openai/codex/releases/latest
 › 1. Update now (runs `brew upgrade --cask codex`)
@@ -1063,7 +1063,7 @@ CODEX_UPDATE_SCREEN_1202='  Update available · 0.172.0 → 0.173.0
   [ -f "$STATE/hooks.env" ]
 }
 
-@test "an empty spawn --codex at the update screen is not reported as booted (research-codex, 11-24)" {
+@test "an empty spawn --codex at the update screen is not reported as booted" {
   export CMUX_STUB_SCREEN="$CODEX_UPDATE_SCREEN"
   run "$SIB" spawn upd-empty --codex --workdir "$WORKDIR"
   [ "$status" -eq 6 ]
@@ -1107,7 +1107,7 @@ ghost='{"ref":"pane:9","selected_surface_ref":null,"surface_count":0,"pixel_fram
 layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":1050},\"panes\":[$*,${ghost}]}"; }
 
 @test "a squeezed workspace: the wide pane is split, not the focused narrow one" {
-  # 11-25 shape: 20 | 18 | 164 cols, the 20-col pane focused.
+  # Recorded shape: 20 | 18 | 164 cols, the 20-col pane focused.
   export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 143 true)" \
     "$(pane pane:2 surface:12 143 129)" "$(pane pane:3 surface:13 272 1148)")"
   run "$SIB" spawn wide-pick
@@ -1168,6 +1168,26 @@ layout() { local IFS=,; echo "{\"container_frame\":{\"width\":1433,\"height\":10
   grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
 }
 
+# cmux lists global dock panes (dock_scope set, no geometry) in every workspace.
+dock='{"ref":"pane:7","selected_surface_ref":"surface:77","surface_count":1,"dock_scope":"global","pixel_frame":null},{"ref":"pane:8","selected_surface_ref":"surface:78","surface_count":1,"dock_scope":"global"}'
+
+@test "dock panes do not count: a never-shown lone pane is still split right" {
+  export CMUX_STUB_WS_CWD="$WORKDIR"
+  export CMUX_STUB_PANES_JSON='{"container_frame":{"width":0,"height":0},"panes":[{"ref":"pane:1","selected_surface_ref":"surface:11","surface_count":1,"dock_scope":null,"pixel_frame":{"x":0,"y":0,"width":0,"height":0}},'"${dock},${ghost}"']}'
+  run "$SIB" spawn dock-lone --workspace workspace:5
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:5 --surface surface:11" "$CMUX_STUB_LOG"
+  ! grep -q "cmux new-workspace" "$CMUX_STUB_LOG" || false
+}
+
+@test "dock panes are never chosen as the pane to split" {
+  export CMUX_STUB_PANES_JSON="$(layout "$(pane pane:1 surface:11 0 700 true)" "${dock}")"
+  run "$SIB" spawn dock-wide
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:1 --surface surface:11" "$CMUX_STUB_LOG"
+  ! grep -q "surface:7[78]" "$CMUX_STUB_LOG" || false
+}
+
 # --- one control path: agent definitions and non-pane callers (one-path step 4) ---
 
 @test "--agent runs claude with that agent definition" {
@@ -1220,7 +1240,7 @@ collab_worker_state() {  # $1 spawner surface recorded at spawn
     "spawner_surface=$1" spawner_workspace=workspace:1 > "$STATE/cw.env"
 }
 
-@test "send: the spawner's follow-up to its busy worktree worker is queued, not refused (12-01)" {
+@test "send: the spawner's follow-up to its busy worktree worker is queued, not refused" {
   collab_worker_state surface:5
   export CMUX_STUB_OUT_IDENTIFY='{"caller":{"surface_ref":"surface:5"}}'
   export CMUX_STUB_SCREEN_AFTER_SENDS=1 CMUX_STUB_SCREEN2=@echo

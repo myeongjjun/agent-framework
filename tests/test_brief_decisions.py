@@ -1,0 +1,361 @@
+"""Decision reconciliation: uv run --offline --with pytest pytest -q tests/test_brief_decisions.py."""
+
+import importlib.machinery
+import json
+from pathlib import Path
+import types
+
+import pytest
+
+
+@pytest.fixture
+def brief(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
+    """Import the CLI with isolated records and no live cmux access."""
+    path = Path(__file__).resolve().parents[1] / "cmux/brief"
+    loader = importlib.machinery.SourceFileLoader("brief_decisions", str(path))
+    mod = types.ModuleType(loader.name)
+    mod.__file__ = str(path)
+    loader.exec_module(mod)
+    monkeypatch.setattr(mod, "DECISIONS", str(tmp_path / "decisions.json"))
+    monkeypatch.setattr(mod, "PLAN", str(tmp_path / "plan.json"))
+    monkeypatch.setattr(mod, "RAISED", str(tmp_path / "raised.json"))
+    monkeypatch.setattr(mod, "DESK_DIR", str(tmp_path))
+    for name in ("PATROL", "REPORTS", "LEDGER", "CLOSED", "NOTES", "ASKED", "BOARD_LOG", "AUDIT"):
+        monkeypatch.setattr(mod, name, str(tmp_path / name))
+    monkeypatch.setattr(mod, "RECONCILE_MIN", 600)
+    monkeypatch.setattr(mod, "cmux_current", lambda: {"items": []})
+    monkeypatch.setenv("CMUX_PANEL_ID", "pane-a")
+    return mod
+
+
+def test_quiet_finished_pane_resurfaces_periodically(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reconciliation does not need a new turn and removes resolved findings."""
+    session = {"panel": "pane-a", "title": "Finished"}
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [(session, [(0, 7200)])])
+    st = {"pending": {}, "reconciled": 900}
+    data = {"items": []}
+    brief.reconcile_decisions(st, data, [], 1000, False)
+    assert st["pending"] == {}
+    brief.reconcile_decisions(st, data, [], 1600, False)
+    assert list(st["pending"].values())[0]["what"] == "held_open"
+    st["pending"] = {}
+    brief.reconcile_decisions(st, data, [], 2200, False)
+    assert st["pending"] == {}
+    brief.reconcile_decisions(st, data, [], 2201, True)
+    assert st["pending"] == {}
+    brief.reconcile_decisions(st, data, [], 90000, True)
+    assert list(st["pending"].values())[0]["panel"] == "pane-a"
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    brief.reconcile_decisions(st, data, [], 2201, True)
+    assert st["pending"] == {}
+
+
+def test_recorded_question_is_not_answered_by_input(
+    brief: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    doc = tmp_path / "Desk" / "270101.md"
+    doc.parent.mkdir()
+    doc.write_text("## 결정 필요\n- Choice — Task(1번) <!-- brief-decision:abc panel:pane-a -->\n")
+    Path(brief.PLAN).write_text(json.dumps({"items": [{"panel": "pane-a"}]}))
+    monkeypatch.setattr(brief, "turns", lambda _: {"input": 2**40})
+    assert brief.answered([{"panel": "pane-a"}]) == [{"i": 0, "n": 1}]
+
+
+@pytest.mark.parametrize("raw", [None, [], {"question": "Q?", "options": "A", "recommendation": "A"},
+    {"question": "Q?", "options": ["A"], "recommendation": "A", "due": "2027-02-30"},
+    {"question": "Q?\nAnother", "options": ["A"], "recommendation": "A"}])
+def test_bad_record_input(brief: types.ModuleType, raw: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        brief.decision_input(raw, "pane-a")
+
+
+def test_full_scan_finds_stale_record_metadata_without_todo(
+    brief: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    doc = tmp_path / "Desk" / "270101.md"
+    doc.parent.mkdir()
+    doc.write_text("## 결정 필요\n- Old <!-- brief-decision:abc panel:pane-a -->\n")
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    data = {"items": [{"projections": [{"panel_id": "PANE-A"}]}]}
+    st = {"pending": {}}
+    brief.reconcile_decisions(st, data, [], 1000, True)
+    issue = list(st["pending"].values())[0]
+    assert issue["what"] == "decision_stale"
+    assert issue["reason"] == "stale_row"
+    assert issue["panel"] == "pane-a"
+
+
+def test_legacy_import_keeps_questions_and_does_not_resurrect_resolution(
+    brief: types.ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Old prose survives activation, renumbering and resolution before document refresh."""
+    doc = tmp_path / "Desk" / "270101.md"
+    doc.parent.mkdir()
+    doc.write_text("## 결정 필요\n- Legacy — Task(1번, detail) · 선택: A / B\n"
+                   "- Ownerless — no session\n- Due — no session · 기한: 2000-01-01\n")
+    Path(brief.PLAN).write_text(json.dumps({"items": [{"panel": "pane-a"}]}))
+    brief.ask_cmd(["New?", "--option", "yes", "--recommendation", "yes"])
+    assert brief.import_decision_doc() == 3
+    data = {"items": [{"label": "Task", "projections": [{"panel_id": "pane-a"}]}]}
+    view = brief.decision_view(data)
+    assert [r["question"] for r in view["decisions"]] == ["New?", "Legacy", "Due"]
+    assert view["backlog"] == 1
+    legacy = view["decisions"][1]
+    Path(brief.PLAN).write_text(json.dumps({"items": [{"panel": "pane-other"}, {"panel": "pane-a"}]}))
+    view = brief.decision_view(data)
+    assert view["decisions"][1]["id"] == legacy["id"]
+    assert "(2번, detail)" in view["decisions"][1]["text"]
+    assert not any(r["reason"] == "closed_row" for r in view["issues"])
+    brief.ask_cmd(["--clear", legacy["id"]])
+    view = brief.decision_view(data)
+    assert "Legacy" not in [r["question"] for r in view["decisions"]]
+    assert any(r["reason"] == "stale_row" for r in view["issues"])
+    doc.write_text(doc.read_text().replace("Legacy", "Legacy revised"))
+    assert brief.import_decision_doc() == 0
+    assert "Legacy revised" not in [r["question"] for r in brief.decision_view(data)["decisions"]]
+
+
+def test_store_rolls_back_failed_batch(brief: types.ModuleType) -> None:
+    brief.ask_cmd(["Keep?", "--option", "yes", "--recommendation", "yes"])
+    before = Path(brief.DECISIONS).read_bytes()
+    with pytest.raises(SystemExit):
+        brief.ask_cmd(["--json", '[{"question":"Good?","options":["yes"],"recommendation":"yes"},null]'])
+    assert Path(brief.DECISIONS).read_bytes() == before
+
+
+def test_date_boundary_and_malformed_marker(brief: types.ModuleType) -> None:
+    assert brief.decision_expiry("9999-12-31") == ""
+    assert brief.decision_binding("Q <!-- brief-decision:invalid panel:gone -->", []) == ("", "", False)
+
+
+def add(brief: types.ModuleType, question: str, *args: str) -> dict:
+    """Create a record with the normal CLI validation path."""
+    brief.ask_cmd([question, "--option", "A", "--recommendation", "A", *args])
+    return brief.load_decisions()["items"][-1]
+
+
+def document(brief: types.ModuleType, text: str) -> Path:
+    """Write an isolated legacy desk document."""
+    path = Path(brief.DESK_DIR) / "Desk" / "270101.md"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("## 결정 필요\n" + text)
+    return path
+
+
+def test_unrelated_input_dims_multiple_records_without_resolving(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second = add(brief, "First?"), add(brief, "Second?")
+    data = {"items": [{"projections": [{"panel_id": "pane-a"}]}]}
+    monkeypatch.setattr(brief, "sessions", lambda _: [{"panel": "pane-a"}])
+    monkeypatch.setattr(brief, "turns", lambda _: {"input": second["raised"] + 10})
+    before = Path(brief.DECISIONS).read_bytes()
+    rows = brief.decision_view(data)["decisions"]
+    assert len(rows) == 2 and all(r["answered_at"] for r in rows)
+    assert Path(brief.DECISIONS).read_bytes() == before
+    brief.ask_cmd(["--clear", first["id"]])
+    assert [r["id"] for r in brief.decision_view(data)["decisions"]] == [second["id"]]
+
+
+@pytest.mark.parametrize("damaged", ["broken", "{}", '{"version":1,"items":[{}],"events":[]}'])
+def test_damaged_store_is_never_replaced(brief: types.ModuleType, damaged: str) -> None:
+    Path(brief.DECISIONS).write_text(damaged)
+    for operation in (brief.decision_view, lambda: add(brief, "Q?"),
+                      lambda: brief.reconcile_decisions({"pending": {}}, {"items": []}, [], 1000, True)):
+        with pytest.raises(SystemExit, match="결정 기록"):
+            operation()
+        assert Path(brief.DECISIONS).read_text() == damaged
+
+
+@pytest.mark.parametrize("date", ["20270101", "2027-1-01", "2027-W01-1", "2027-02-30"])
+def test_noncanonical_dates_fail_before_mutation(brief: types.ModuleType, date: str) -> None:
+    with pytest.raises(SystemExit):
+        add(brief, "Q?", "--due", date)
+    assert not Path(brief.DECISIONS).exists()
+
+
+@pytest.mark.parametrize("label", ["Task(1번)", "Task(1번, detail)", "Task(1번 extra)"])
+def test_three_legacy_binding_forms(brief: types.ModuleType, label: str) -> None:
+    assert brief.decision_binding(label, [{"panel": "PANE-A"}]) == ("", "pane-a", True)
+
+
+@pytest.mark.parametrize("text", ["Task(99번, detail)", "Task(1번), Missing(99번)",
+                                "Task(99번) [ask a99]", "Task <!-- brief-decision:a99 panel:pane-a -->"])
+def test_unresolved_p4_document_forms_fail_check(
+    brief: types.ModuleType, text: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    document(brief, "- " + text + "\n")
+    Path(brief.PLAN).write_text(json.dumps({"items": [{"panel": "pane-a"}]}))
+    monkeypatch.setattr(brief, "cmux_current", lambda: {"items": [{"projections": [{"panel_id": "pane-a"}]}]})
+    with pytest.raises(SystemExit) as result:
+        brief.decisions_cmd(["--check"])
+    assert result.value.code == 1
+
+
+def test_short_ids_never_reuse_after_clear_and_delivery(brief: types.ModuleType) -> None:
+    assert add(brief, "One?")["id"] == "a1"
+    brief.ask_cmd(["--clear", "a1"])
+    with brief.decision_store() as state:
+        state["events"] = []
+    assert add(brief, "Two?")["id"] == "a2"
+
+
+def test_stale_copied_record_does_not_make_input_urgent(brief: types.ModuleType) -> None:
+    add(brief, "One?")
+    document(brief, "- One? <!-- brief-decision:a1 panel:pane-a -->\n")
+    brief.ask_cmd(["--clear", "a1"])
+    assert brief.decision_panels() == set()
+
+
+def test_due_activation_survives_default_expiry(brief: types.ModuleType) -> None:
+    record = add(brief, "Later?", "--no-session")
+    with brief.decision_store() as state:
+        state["items"][0].update(expires="2000-01-01", due="2000-01-02")
+    with brief.decision_store() as state:
+        brief.expire_decisions(state)
+    row = brief.decision_view()["decisions"][0]
+    assert row["id"] == record["id"] and row["expires"] == ""
+    dated = add(brief, "Dated?", "--no-session", "--due", "2999-01-01")
+    assert dated["expires"] == ""
+
+
+def test_pure_reads_and_legacy_backlog_classification(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = document(brief, "- Undated — no session\n- Dated — no session · 기한: 2000-01-01\n")
+    view = brief.decision_view()
+    assert view["backlog"] == 1 and len(view["decisions"]) == 1
+    assert len(brief.desk_asks(path)) == len(view["decisions"])
+    brief.decisions_cmd(["--json"])
+    brief.backlog_cmd(["list"])
+    brief.board()
+    assert not Path(brief.DECISIONS).exists()
+    assert not Path(brief.DECISIONS + ".lock").exists()
+    add(brief, "Expires?", "--no-session")
+    with brief.decision_store() as state:
+        state["items"][0]["expires"] = "2000-01-01"
+    before = Path(brief.DECISIONS).read_bytes()
+    brief.decisions_cmd(["--json"])
+    brief.backlog_cmd(["list"])
+    brief.desk_asks(path)
+    board = brief.board()
+    assert Path(brief.DECISIONS).read_bytes() == before
+    count = len(brief.decision_view()["decisions"])
+    assert next(r for r in board if r["k"] == "결정 대기")["text"].startswith(f"{count}건")
+    monkeypatch.setattr(brief, "cmux_current", lambda: (_ for _ in ()).throw(brief.CmuxUnavailable("offline")))
+    assert any(r["k"] == "cmux" and r["warn"] for r in brief.board())
+    assert Path(brief.DECISIONS).read_bytes() == before
+
+
+def test_stale_full_keys_change_resolve_return_and_daily_dedup(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prefix = "Same prefix " * 20
+    path = document(brief, f"- {prefix}A (9번)\n- {prefix}B (9번)\n")
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    st = {"pending": {}}
+    scan = lambda now: brief.reconcile_decisions(st, {"items": []}, [], now, True)
+    scan(1000)
+    assert len(st["pending"]) == 2
+    st["pending"] = {}
+    scan(1001)
+    assert not st["pending"]
+    original = path.read_text()
+    path.write_text("## 결정 필요\n없음\n")
+    scan(1002)
+    path.write_text(original)
+    scan(1003)
+    assert len(st["pending"]) == 2
+    st["pending"] = {}
+    scan(90000)
+    assert len(st["pending"]) == 2
+
+
+def patrol_fixture(brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate unrelated transcript and live-UI reads from patrol delivery tests."""
+    monkeypatch.setattr(brief, "board", lambda: None)
+    monkeypatch.setattr(brief, "desk_panel", lambda: None)
+    monkeypatch.setattr(brief, "messages", lambda: [])
+    monkeypatch.setattr(brief, "recaps", lambda _: {})
+    monkeypatch.setattr(brief, "facts", lambda *args: {})
+
+
+def test_expiry_survives_delete_delivery_interruption(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+) -> None:
+    add(brief, "Expires?", "--no-session")
+    with brief.decision_store() as state:
+        state["items"][0]["expires"] = "2000-01-01"
+        state["events"] = []
+    patrol_fixture(brief, monkeypatch)
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    # Reconciliation commits deletion before delivery. Simulate a killed patrol here.
+    brief.reconcile_decisions({"pending": {}}, {"items": []}, [], 1000, True)
+    assert brief.load_decisions()["items"] == []
+    assert brief.load_decisions()["events"][0]["line"].startswith("보관 만료: a1")
+    capsys.readouterr()
+    brief._patrol(True)
+    out = capsys.readouterr().out
+    assert '"ev":"backlog_expired"' in out and '"line":"보관 만료:' in out
+    brief._patrol(True)
+    assert "backlog_expired" not in capsys.readouterr().out
+
+
+def test_audit_failure_still_delivers_pending_report(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+) -> None:
+    patrol_fixture(brief, monkeypatch)
+    monkeypatch.setattr(brief, "sessions", lambda _: [{"panel": "pane-a", "title": "Task", "state": "idle",
+        "last_activity": "", "cwd": "/tmp", "agent": "claude", "session": "test"}])
+    monkeypatch.setattr(brief, "turns", lambda _: {"input": 0})
+    monkeypatch.setattr(brief, "session_until", lambda *args: (_ for _ in ()).throw(OSError("audit unavailable")))
+    Path(brief.REPORTS).write_text(json.dumps({"panel": "pane-a", "title": "Task", "text": "done-report: ready"}) + "\n")
+    brief._patrol(True)
+    out = capsys.readouterr().out
+    assert '"ev":"report"' in out and '"ev":"reconcile_error"' in out
+    assert "audit unavailable" in out
+    brief._patrol(True)
+    assert "reconcile_error" not in capsys.readouterr().out
+
+
+def test_quiet_held_pane_is_found_without_a_turn_event(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(brief, "desk_panel", lambda: None)
+    monkeypatch.setattr(brief.time, "time", lambda: 10000)
+    monkeypatch.setattr(brief, "session_until", lambda *args: {"held": [(100, 10000)]})
+    ss = [{"panel": "quiet", "state": "idle", "title": "Finished"}]
+    st = {"pending": {}, "snap": {"quiet": ss[0]}}
+    brief.reconcile_decisions(st, {"items": []}, ss, 10000, False)
+    assert [e["what"] for e in st["pending"].values()] == ["held_open"]
+    st["pending"] = {}
+    monkeypatch.setattr(brief, "session_until", lambda *args: {"held": [(100, 10600)]})
+    brief.reconcile_decisions(st, {"items": []}, ss, 10600, False)
+    assert st["pending"] == {}
+
+
+def test_failed_patrol_save_keeps_closed_record_event_for_retry(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+) -> None:
+    add(brief, "Closing?")
+    patrol_fixture(brief, monkeypatch)
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    replace = brief.os.replace
+
+    def interrupted(src: str, dst: str) -> None:
+        if dst == brief.PATROL:
+            raise OSError("patrol write interrupted")
+        replace(src, dst)
+
+    monkeypatch.setattr(brief.os, "replace", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        brief._patrol(True)
+    assert brief.load_decisions()["items"] == []
+    assert any(e["what"] == "decision_closed" for e in brief.load_decisions()["events"])
+    capsys.readouterr()
+    monkeypatch.setattr(brief.os, "replace", replace)
+    brief._patrol(True)
+    assert '"ev":"decision_closed"' in capsys.readouterr().out
+    assert brief.load_decisions()["events"] == []

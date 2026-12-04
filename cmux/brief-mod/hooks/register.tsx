@@ -9,16 +9,16 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { BoardRow, DeskView, Evals, Event, Gauge, Series, TodoItem } from '../types'
+import type { AskRow, BoardRow, DeskView, Evals, Event, Gauge, Series, TodoItem } from '../types'
 
 const PANE = 'desk'
-const desk = atom({ plugin: 'brief-nav', key: 'desk' } as const, null, { shape: 'desk-5' })
+const desk = atom({ plugin: 'brief-nav', key: 'desk' } as const, null, { shape: 'desk-7' })
 // 띠 아래 두 줄에 보이는 결정(열린 결정 중 몇 번째). [n] 이나 패널의 줄로 고른다.
 const pick = atom({ plugin: 'brief-nav', key: 'pick' } as const, 0, { shape: 'pick-1' })
 const SEP = '\u001e'
 // 가장 최근 데스크 문서와 TODO 파일을 한 번에 읽는다.
 // 문서 경로는 brief 에 묻는다: 세션의 cwd 가 바뀌어도(orch 가 cd 한 경우) 같은 문서를 읽어야 한다.
-const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" evals 2>/dev/null`
+const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" evals 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" decisions --json 2>/dev/null`
 
 const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished' | 'shelf'> = {
   '결정 필요': 'decisions',
@@ -52,12 +52,41 @@ export function parseDecision(text: string): Decision {
   return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
 }
 
+type QueueRow = Decision & { key: string; panel: string; answered: string; verb: string; legacy: boolean }
+
+// Structured fields are never round-tripped through the Markdown display format.
+export function queue(view: DeskView): QueueRow[] {
+  if (view.asks !== null) return view.asks.map(r => ({
+    key: r.id, panel: r.panel, head: r.question, n: r.n, options: r.options, late: '',
+    answered: r.answered_at, verb: r.panel ? '답' : '고름', legacy: false,
+  }))
+  const today = new Date().toLocaleDateString('sv-SE')
+  return view.decisions.flatMap((text, i) => {
+    const panel = view.decisionPanels[i] ?? ''
+    const due = /기한\s*[:：]\s*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? ''
+    if (!panel && (!due || due > today)) return []
+    return [{ ...parseDecision(text), key: String(i), panel, answered: view.answered[i] ?? '',
+      verb: panel ? '답' : verbOf(text), legacy: true }]
+  })
+}
+
+export function parseAsks(value: unknown): AskRow[] | null {
+  if (!Array.isArray(value) || !value.every(r => r && typeof r.id === 'string' && r.id &&
+    typeof r.panel === 'string' && typeof r.question === 'string' &&
+    typeof r.recommendation === 'string' && typeof r.due === 'string' &&
+    Array.isArray(r.options) && r.options.every((o: unknown) => typeof o === 'string'))) return null
+  if (new Set(value.map(r => r.id)).size !== value.length) return null
+  return value.map(r => ({ id: r.id, panel: r.panel, question: r.question, options: r.options,
+    recommendation: r.recommendation, due: r.due, n: Number.isInteger(r.n) ? r.n : 0,
+    answered_at: typeof r.answered_at === 'string' ? r.answered_at : '' }))
+}
+
 // 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
 // 그래서 띠는 누르는 법을 함께 보인다. pane 이동은 프롬프트에서 /go N 으로도 된다.
-export function keysHint(dec: Decision, open: number): string {
-  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(dec.n > 0 ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
+export function keysHint(dec: Decision, open: number, panel = ''): string {
+  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(panel ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
   if (keys.length === 0) return ''
-  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
+  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${panel && dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
 }
 
 // 패널의 숫자 키도 같다: 패널에 포커스가 있을 때만 눌린다(클릭이나 ctrl+x tab). 프롬프트에서는 /go N.
@@ -171,11 +200,11 @@ export const verbOf = (text: string): '답' | '직접' | '고름' =>
 
 // 데스크 문서의 위 블록(지금 상태)과 타임라인의 최신 몇 줄을 읽는다.
 export function parseDesk(raw: string): DeskView {
-  const [docPart = '', planPart = '', boardPart = '', answeredPart = '', evalsPart = ''] = raw.split(SEP)
+  const [docPart = '', planPart = '', boardPart = '', answeredPart = '', evalsPart = '', decisionsPart = ''] = raw.split(SEP)
   const lines = docPart.split('\n')
   const view: DeskView = {
     file: (lines.shift() ?? '').trim(), updated: '', now: '',
-    decisions: [], running: [], standing: [], finished: [], shelf: [], recent: [], todo: [], board: [], answered: [], evals: null,
+    decisions: [], asks: null, decisionPanels: [], backlog: 0, running: [], standing: [], finished: [], shelf: [], recent: [], todo: [], board: [], answered: [], evals: null,
   }
   let section = ''
   let timeline = false
@@ -197,14 +226,22 @@ export function parseDesk(raw: string): DeskView {
     }
     const now = /^\*\*지금\*\*\s*[:：]\s*(.*)$/.exec(line.trim())
     if (now) { view.now = plain(now[1] ?? ''); continue }
+    const count = /^보관 (\d+)건$/.exec(line.trim())
+    if (count) { view.backlog = Number(count[1]); continue }
     const text = plain(line)
     if (!section || !text || text === '없음' || !/^\s*(?:[-*]|\d+\.)\s+/.test(line)) continue
     const key = SECTIONS[section]
     if (key) view[key].push(text)
   }
   try {
-    const items = (JSON.parse(planPart).items ?? []) as { title?: string; do?: string; done?: boolean; review?: boolean }[]
-    view.todo = items.map((it, i): TodoItem => ({ n: i + 1, title: it.title ?? '', do: it.do ?? '', done: !!it.done, review: !!it.review && !it.done }))
+    const items = (JSON.parse(planPart).items ?? []) as { panel?: string; title?: string; do?: string; done?: boolean; review?: boolean }[]
+    view.todo = items.map((it, i): TodoItem => ({ n: i + 1, panel: it.panel ?? '', title: it.title ?? '', do: it.do ?? '', done: !!it.done, review: !!it.review && !it.done }))
+    view.decisionPanels = view.decisions.map(text => {
+      const marker = /<!-- brief-decision:(?:a[0-9]+|[a-f0-9]+) panel:([A-Za-z0-9_-]*) -->/.exec(text)
+      if (marker) return marker[1] ?? ''
+      const nums = [...new Set([...text.matchAll(/\((\d+)번/g)].map(m => Number(m[1])))]
+      return nums.length === 1 ? items[(nums[0] ?? 0) - 1]?.panel ?? '' : ''
+    })
   } catch {
     view.todo = []
   }
@@ -214,7 +251,7 @@ export function parseDesk(raw: string): DeskView {
     const rows = JSON.parse(answeredPart) as { i?: number; n?: number; answered?: boolean; input_at?: string }[]
     view.answered = view.decisions.map((text, i) => {
       const r = rows.find(x => x.i === i)
-      return r?.answered && r.n === todoOf(text) && r.n > 0 ? (r.input_at ?? '').slice(-5) || '?' : ''
+      return !text.includes('<!-- brief-decision:') && r?.answered && r.n === todoOf(text) && r.n > 0 ? (r.input_at ?? '').slice(-5) || '?' : ''
     })
   } catch {
     view.answered = view.decisions.map(() => '')
@@ -237,6 +274,17 @@ export function parseDesk(raw: string): DeskView {
     view.board = []
   }
   view.evals = parseEvals(evalsPart)
+  try {
+    const state = JSON.parse(decisionsPart)
+    const asks = parseAsks(state.decisions)
+    if (state.managed === true && asks !== null && Number.isInteger(state.backlog) && state.backlog >= 0) {
+      view.asks = asks
+      view.backlog = state.backlog
+    }
+  } catch {
+    // Older tools/documents keep their legacy view until records are available.
+  }
+  if (view.asks === null) view.backlog += view.decisions.length - queue(view).length
   return view
 }
 
@@ -273,7 +321,7 @@ async function refresh($: EngineInterface): Promise<void> {
   try {
     const ran = await $.process.run(['/bin/sh', '-c', LOAD], { timeoutMs: 5000 })
     const view = parseDesk(ran.stdout ?? '')
-    const fresh = view.file || view.todo.length > 0 ? view : null
+    const fresh = view.file || view.todo.length > 0 || view.asks !== null ? view : null
     const before = await read($, desk)
     if (JSON.stringify(before) !== JSON.stringify(fresh)) await update($, desk, () => fresh)
   } catch {
@@ -285,7 +333,7 @@ async function refresh($: EngineInterface): Promise<void> {
 export const ANSWERED = '답함, 확인 대기'
 
 // 결정 줄이 가리키는 TODO 번호("…(1번)"). 없으면 0.
-export const todoOf = (text: string): number => Number(/\((\d+)번\)/.exec(text)?.[1] ?? 0)
+export const todoOf = (text: string): number => Number(/\((\d+)번/.exec(text)?.[1] ?? 0)
 
 // 결정 줄의 머리. 결정에는 따로 번호를 매기지 않는다: 화면에 보이는 번호는 TODO 번호 하나뿐이라
 // 사용자가 "N번"이라고 하면 늘 같은 세션을 가리킨다. 세션 없는 결정은 번호 없이 글머리표만 둔다.
@@ -364,13 +412,14 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const view = await read($, desk)
-    if (e.props.hasSurvey || view === null || (!view.now && view.todo.length === 0)) return next(e)
+    if (e.props.hasSurvey || view === null || (!view.now && view.todo.length === 0 && queue(view).length === 0)) return next(e)
 
     const { Box, Text, Button } = $.ui.resolve(e)
-    const open = view.decisions.map((text, i) => ({ text, i })).filter(d => !view.answered[d.i])
+    const open = queue(view).filter(d => !d.answered)
     const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
     const cur = open[at]
-    const dec = cur ? parseDecision(cur.text) : null
+    const dec = cur ?? null
+    const panel = cur?.panel ?? ''
     const worse = worsening(view.board)
     // Desk 패널이 옆에 보이면 네 갈래 숫자는 패널 제목에 있다. 패널이 자리를 못 잡았을 때만 띠가 대신 보인다(R3).
     let panelUp = false
@@ -420,14 +469,14 @@ export const register: Register = on => {
           <Box flexDirection="row" columnGap={2}>
             {dec.options.slice(0, LETTERS.length).map((o, k) => (
               <Button key={`band-opt-${k}`} plain hotkey={LETTERS[k]}
-                onPress={() => void answer($, dec, LETTERS[k] ?? '', o)}>{optionName(o)}</Button>
+                onPress={() => void answer($, dec, LETTERS[k] ?? '', o)}>{dec.legacy ? optionName(o) : o}</Button>
             ))}
             {dec.options.length === 0 && dec.late ? <Text dimColor wrap="truncate-end">{`미루면: ${dec.late}`}</Text> : null}
-            {dec.n > 0 && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', String(dec.n)])}>pane 으로</Button>}
+            {panel && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', panel])}>pane 으로</Button>}
             {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
           </Box>
         )}
-        {dec && keysHint(dec, open.length) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length)}</Text>}
+        {dec && keysHint(dec, open.length, panel) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length, panel)}</Text>}
       </Box>
     )
   })
@@ -454,7 +503,7 @@ export const register: Register = on => {
     const { Box, Text, Button } = $.ui.resolve(e)
     const view = await read($, desk)
     if (view === null) return <Text dimColor>데스크 문서가 아직 없습니다 (Desk/YYMMDD.md).</Text>
-    const go = (n: number) => () => void press($, ['go', String(n)])
+    const go = (ref: number | string) => () => void press($, ['go', String(ref)])
 
     const block = (title: string, rows: string[], color?: 'warning') => (
       <Box flexDirection="column" marginTop={1}>
@@ -471,11 +520,12 @@ export const register: Register = on => {
         {note ? <Text dimColor>{`  ${note}`}</Text> : null}
       </Text>
     )
-    const open = view.decisions.map((text, i) => ({ text, i })).filter(d => !view.answered[d.i])
+    const rows = queue(view)
+    const open = rows.filter(d => !d.answered)
     const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
     // TODO 번호가 위 칸(내 차례·돌아감)에 이미 나온 세션은 TODO 목록에서 뺀다(R3). 숫자 키는 그 번호가
     // 처음 보이는 버튼 하나에 붙는다: 내 차례의 `→ N번`, 아니면 돌아감 줄, 아니면 TODO 줄.
-    const decNos = new Set(open.map(d => todoOf(d.text)).filter(n => n > 0))
+    const decNos = new Set(open.filter(d => d.panel).map(d => d.n).filter(n => n > 0))
     const runNos = new Set(view.running.map(itemNo).filter(n => n > 0))
     const covered = new Set([...decNos, ...runNos].filter(n => view.todo.some(it => it.n === n)))
     const rest = view.todo.filter(it => !it.done && !covered.has(it.n))
@@ -485,7 +535,7 @@ export const register: Register = on => {
       return owner === where ? String(n) : undefined
     }
     const paneHint = paneKeysHint([...decNos, ...runNos, ...rest.map(it => it.n)])
-    const answered = view.decisions.map((text, i) => ({ text, i })).filter(d => view.answered[d.i])
+    const answered = rows.filter(d => d.answered)
     const worse = worsening(view.board)
     const closed = closedToday(view.board)
     const withSeries = view.board.filter(r => r.series)
@@ -567,15 +617,14 @@ export const register: Register = on => {
         <Box flexDirection="column" marginTop={1}>
           {head('내 차례', open.length, 'warning', [answered.length ? `답함 ${answered.length}` : '', open.length ? '줄을 누르면 띠에 올림' : ''].filter(Boolean).join(' · '))}
           {open.length === 0 && <Text dimColor>  없음</Text>}
-          {open.map(({ text, i }, k) => {
-            const d = parseDecision(text)
-            const verb = verbOf(text)
+          {open.map((d, k) => {
+            const { panel, verb } = d
             const tail = d.options.length ? d.options.slice(0, 7).map((_, j) => 'abcdefg'[j]).join(' ') : ''
             // 줄을 누르면 띠에 올리고, 세션이 딸린 줄은 끝의 `→ N번` 이 그 pane 으로 간다(R7: 누른 대로).
             return (
-              <Box flexDirection="row" columnGap={1}>
+              <Box key={`dec-${d.key}`} flexDirection="row" columnGap={1}>
                 <Box flexShrink={1}>
-                  <Button key={`dec-pick-${i}`} plain onPress={() => void update($, pick, () => k)}>
+                  <Button key={`dec-pick-${d.key}`} plain onPress={() => void update($, pick, () => k)}>
                     <Text wrap="truncate-end">
                       <Text color="warning" bold>{k === at ? '▶' : ' '}</Text>
                       <Text bold>{String(k + 1).padStart(3)} </Text>
@@ -585,13 +634,14 @@ export const register: Register = on => {
                     </Text>
                   </Button>
                 </Box>
-                {d.n > 0 && <Button key={`dec-go-${i}`} plain dimColor hotkey={open.findIndex(o => todoOf(o.text) === d.n) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(d.n)}>{`→ ${d.n}번`}</Button>}
+                {panel && <Button key={`dec-go-${d.key}`} plain dimColor hotkey={open.findIndex(o => o.panel === panel) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(panel)}>{d.n > 0 ? `→ ${d.n}번` : '→ pane'}</Button>}
               </Box>
             )
           })}
-          {answered.map(({ text, i }) => (
-            <Text wrap="wrap" dimColor>{`  ✓ ${decisionHead(text)} · ${ANSWERED} (${view.answered[i]} 입력)`}</Text>
+          {answered.map(d => (
+            <Text key={`dec-${d.key}`} wrap="wrap" dimColor>{`  ✓ ${d.n ? `${d.n}번 ` : ''}${d.head} · ${ANSWERED} (${d.answered.slice(-5)} 입력)`}</Text>
           ))}
+          <Text dimColor>{`보관 ${view.backlog}건`}</Text>
         </Box>
 
         <Box flexDirection="column" marginTop={1}>

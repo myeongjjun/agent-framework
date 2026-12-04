@@ -9,6 +9,18 @@ setup() {
   T="$BATS_TEST_TMPDIR"
   export HOME="$T/home" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
   mkdir -p "$HOME"
+  # Never query the developer's desktop from a fixture home.
+  mkdir -p "$T/bin"
+  export PATH="$T/bin:$PATH"
+  cat >"$T/bin/cmux" <<'EOF'
+#!/bin/sh
+case "$*" in
+  list-windows) echo '0: fixture-window' ;;
+  'rpc workspace.list '*) if [ -n "$TEST_WORKSPACES" ]; then printf '%s\n' "$TEST_WORKSPACES"; else echo '{"workspaces":[]}'; fi ;;
+  'rpc surface.list '*) if [ -n "$TEST_SURFACES" ]; then printf '%s\n' "$TEST_SURFACES"; else echo '{"surfaces":[]}'; fi ;;
+esac
+EOF
+  chmod +x "$T/bin/cmux"
   git config --file "$GIT_CONFIG_GLOBAL" user.name t
   git config --file "$GIT_CONFIG_GLOBAL" user.email t@example.com
   git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
@@ -188,4 +200,102 @@ EOF
 
 @test "the word list is not stored in the tool" {
   ! grep -qiE 'widgetdb|persona-ws' "$LC"
+}
+
+@test "regression: area-only sibling repo and a live workspace title leak into code and message" {
+  mkdir -p "$HOME/personal/shell-vault"
+  git -C "$HOME/personal/shell-vault" init -q
+  printf '## A. Tools\n### Scope\n- Covers: `~/personal/shell-vault`\n' >"$T/orch-areas.md"
+  export TEST_WORKSPACES='{"workspaces":[{"id":"board","title":"📈 위젯 현황"}]}'
+  commit sidebar.js '// shell-vault updates the "📈 위젯 현황" workspace.' \
+    'Show the "📈 위젯 현황" workspace maintained by shell-vault.'
+  run "$LC"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"message: [shell-vault, 📈 위젯 현황]"* ]] || false
+  [[ "$output" == *"sidebar.js:1: [shell-vault, 📈 위젯 현황]"* ]] || false
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"sidebar.js:1: [shell-vault, 📈 위젯 현황]"* ]]
+}
+
+@test "machine: sibling repos and pane titles are derived without profile references" {
+  mkdir -p "$HOME/shell-vault"
+  git -C "$HOME/shell-vault" init -q
+  export TEST_WORKSPACES='{"workspaces":[{"id":"board","title":"Terminal"}]}'
+  export TEST_SURFACES='{"surfaces":[{"title":"위젯 재고 점검"}]}'
+  commit sidebar.js 'shell-vault: 위젯 재고 점검'
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[shell-vault, 위젯 재고 점검]"* ]]
+}
+
+@test "titles: whole phrases are checked without splitting format examples or fake fixtures" {
+  export TEST_WORKSPACES='{"workspaces":[{"id":"board","title":"📈 위젯 현황"},{"id":"two","title":"standup"}]}'
+  commit examples.md 'Workspace format: 📈 <title>. Fake fixture: 📈 가상 현황. A daily standup is short.'
+  run "$LC" --tree
+  [ "$status" -eq 0 ]
+  commit examples.md 'Select the "standup" workspace.'
+  run "$LC"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'[standup] Select the "standup" workspace.'* ]]
+}
+
+@test "cmux failure warns but still checks profile names" {
+  printf '#!/bin/sh\necho unavailable >&2\nexit 1\n' >"$T/bin/cmux"
+  commit a.md 'persona-ws'
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cmux titles unavailable"* ]] || false
+  [[ "$output" == *"[persona-ws]"* ]]
+}
+
+@test "repo discovery excludes public desk tools, nonexistent examples and non-repository siblings" {
+  # A containing repo is not a sibling checkout just because an ordinary folder exists.
+  git -C "$HOME" init -q
+  mkdir -p "$HOME/plain-folder" "$HOME/desktool/skills/public-skill"
+  git -C "$HOME/desktool" init -q
+  echo 'desktool is a public desktop tool' >>agents/orch.md
+  git add agents/orch.md && git commit -qm vocabulary && git push -q origin main 2>/dev/null
+  printf '\n- Example: `~/absent/placeholder`\n' >>"$L1_LEAK_PROFILE"
+  commit examples.md 'desktool public-skill home plain-folder placeholder'
+  run "$LC" --tree
+  [ "$status" -eq 0 ]
+}
+
+@test "area profile resolves absolute file paths within a linked lower-layer worktree" {
+  git -C "$L2" add -A && git -C "$L2" commit -qm base
+  git -C "$L2" worktree add -q "$T/persona-copy" -b copy
+  export L1_LEAK_AREAS="$T/custom-areas.md"
+  printf -- '- Covers: `%s/agents/acme-reviewer.md`\n' "$T/persona-copy" >"$L1_LEAK_AREAS"
+  run "$LC" --words
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'persona-copy\tl2-repo:persona-copy'* ]]
+}
+
+@test "a title in the commit message alone is checked only inside the requested range" {
+  export TEST_WORKSPACES='{"workspaces":[{"id":"board","title":"📈 위젯 현황"}]}'
+  commit a.md 'neutral' 'Show 📈 위젯 현황'
+  commit b.md 'still neutral'
+  run "$LC" HEAD~2..HEAD
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"message: [📈 위젯 현황]"* ]] || false
+  run "$LC" HEAD~1..HEAD
+  [ "$status" -eq 0 ]
+  run "$LC" --tree
+  [ "$status" -eq 0 ]
+}
+
+@test "a plain sibling name needs name syntax until a profile references the repo" {
+  mkdir -p "$HOME/widget"
+  git -C "$HOME/widget" init -q
+  commit examples.md 'A widget is a generic example.'
+  run "$LC" --tree
+  [ "$status" -eq 0 ]
+  commit examples.md 'Use ~/widget/config.'
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  printf -- '- Covers: `~/widget`\n' >"$T/orch-areas.md"
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"[widget] A widget is a generic example."* ]]
 }

@@ -2,7 +2,7 @@
 """cmux-automations-merge — merge a layer's automation rules into ~/.cmuxterm/automations.json.
 
 cmux reads a single automations file, but rules come from several layers
-(L1 agent-framework, dotfiles, L2 persona). Each layer ships a fragment
+(the framework, machine configuration, persona extensions). Each layer ships a fragment
 ({"version": 1, "rules": [...]}) and merges it by rule id: rules with the
 same id are replaced in place, new ids are appended, every other rule is
 left untouched. Re-running is a no-op.

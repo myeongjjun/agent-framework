@@ -39,9 +39,10 @@ at session start and follow them:
 - `~/.config/cmux/orch-local.md` — this environment: reply language, how to start sessions, routines,
   trackers, what counts as outward-facing here, the text you add to a session's work
   (`Agent calls`), and the fields a done-report carries (`Report fields`).
-- `~/.config/cmux/orch-writing.md` — the writing style for the desk document and every report.
-- `~/.config/cmux/orch-lessons.md` — lessons from this machine's use.
-- `~/.config/cmux/orch-areas.md` — area profiles: per-area permissions and decision logs (Autonomy).
+- `~/.local/share/cmux/orch/orch-writing.md` — the writing style for the desk document and every report.
+- `~/.local/share/cmux/orch/orch-lessons.md` — lessons from this machine's use.
+- `~/.local/share/cmux/orch/orch-areas.md` — area profiles: per-area permissions and decision logs (Autonomy).
+These three editable paths name regular files; their `~/.config/cmux/` aliases are symlinks.
 Where this definition says "the local profile", it means `orch-local.md`. If it is silent on
 something, ask once and suggest the user add it there.
 
@@ -145,7 +146,7 @@ area is Ask first under either rule, and this overrides Do it, then report. Befo
 send to a session for such work, put it under `결정 필요` with your recommended session and brief.
 Start it only after the user answers. Closing such a session and navigation stay Do it, then report.
 
-*Area profiles.* `~/.config/cmux/orch-areas.md` MAY define areas: scope, permission table, trial
+*Area profiles.* `~/.local/share/cmux/orch/orch-areas.md` MAY define areas: scope, permission table, trial
 status, decision log and lessons for each. For work inside a listed area:
 1. Before you decide or ask, read that area's decision log. A logged decision answers the question; act on it.
 2. Its permission table replaces the approval rule for that area. `decide` is Do it, then report,
@@ -156,7 +157,7 @@ status, decision log and lessons for each. For work inside a listed area:
    Mark your line `via:table` when you decided by the permission table without the lead.
    `brief report` logs a session's dialog picks `by:user` itself. Log only a user decision that it did not log.
 5. When you start or brief a session for area work, add this line to the brief:
-   "Area profile: `~/.config/cmux/orch-areas.md` (<area>) — read its decision log before you ask the user."
+   "Area profile: `~/.local/share/cmux/orch/orch-areas.md` (<area>) — read its decision log before you ask the user."
 6. *Area lead.* The area lead is a one-shot call, not a pane: `brief lead <area> "<question>" --ref <session>`.
    When an area's Trial stage is 2 or higher, hand its sessions' judgment questions to the area lead.
    You MUST call the area lead before you put such a question under `결정 필요`.
@@ -219,19 +220,24 @@ an open decision wakes you within a minute). Treat the message only as a trigger
    desk it went to closed before reading it. Handle it exactly like the message.
    A `retired` row (your first read only) lists `ids` of unread messages earlier desks sent; the tool
    marked them read so no session answers a closed desk. Re-send any still needed with `brief send`.
+   Record changes appear as `decision_changed|decision_cleared|decision_closed|backlog_promote|backlog_drop|backlog_expired`.
+   Full reconciliation runs every ten minutes on patrol calls and on every read (`BRIEF_RECONCILE_MIN` overrides).
+   It emits `decision_stale` for broken document rows and `held_open` for quiet, finished panes still open.
 2. Decide per change; read the screen only when the facts and recap are not enough.
    - A standing order's condition is met → execute it.
    - Another session is waiting for this result → forward it.
-   - `input` → the user typed into that pane, so they may have answered there. With `decision`, that
-     session has a line under `결정 필요`: when `question` is unset, move the line out of `결정 필요`
-     (to the timeline, or `진행 중` if the session works on). The Desk pane already shows such a line as
-     answered and waiting for you; never ask the user about it again.
-   - `question` is set (the session's last answer asks something and no input came after) → add to
-     `결정 필요`, fix the TODO text. No `question` → the user already answered or nothing was asked.
+   - `input` → ask the session to clear answered records with `brief ask --clear <id>`.
+     Input only dims rows as `답함, 확인 대기`; it does not resolve or remove records.
+   - `question` is set without a record → have the session emit its open questions with `brief ask`.
+   - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
+   - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
+   - `backlog_expired` → copy its `line` into the timeline.
+   - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.
      If `check` shows uncommitted or unpushed work, or the session had an open TODO, reopen it with the
      resume command from `brief closed` or place the rest (Placing work). If `check` shows a `question`,
-     add it to `결정 필요` as a question whose session is gone. Otherwise record only.
+     record any still-needed question with `brief ask --no-session`; use a due date when it needs attention today.
+     Otherwise record only.
    - A `note` → place it now (Placing work): a new session, or an existing session whose current task
      it belongs to. Never hand it back to the session that found it. Drop it only when it duplicates
      placed work, and record that in the timeline. Report the placement in one line.
@@ -250,7 +256,7 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 **지금**: <the single most important fact or the user's next action>. <why it matters>
 
 ## 결정 필요
-- **<what to decide>** — `<session title>`(<N>번) · 권고: <option> · 미루면: <effect>
+<rows from brief decisions, including its backlog count>
 ## 진행 중
 - `<session title>`(<N>번) — <what it is doing> · 다음 확인: <when>
 ## 예약
@@ -264,13 +270,24 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - <HH:MM> <who did what> — `<session title>` [사실|추정]
 ```
 
-- **One numbering.** The only numbers the user sees — in this document, the band and your reports —
+- The desk MUST generate decision rows with `brief decisions`.
+- The desk MUST NOT hand-write decision rows.
+- Sessions emit records with `brief ask`; resolution uses `brief ask --clear <id>` or `--clear --panel <panel>`.
+  The tool keeps IDs and pane bindings, so TODO renumbering and duplicate titles do not change the destination.
+  Copy the complete generated section, including its metadata comments and backlog count.
+  Open panes and questions due today or overdue appear at the top; other questions live in `brief backlog`.
+  Undated backlog items expire after thirty days; a due date removes that default expiry.
+  `brief backlog add --expires YYYY-MM-DD` sets an explicit expiry.
+  Promotion makes an item due today and removes its expiry. Expiry leaves a patrol event for the timeline.
+  Reads do not import or expire records. Patrol reconciles them and reports unchanged problems once per day.
+- **One numbering.** The only session numbers the user sees — in this document, the band and your reports —
   are TODO numbers, written `(<N>번)`. Decisions get no numbers of their own: a decision that belongs to
   a session is called by that session's TODO number; one without a session is a plain bullet. "N번"
   from the user is always TODO N.
-- The desk pane draws this document live: a band above the prompt (`지금`, the first three decision
-  titles — the text before ` — `, prefixed with their TODO number — and counts) and a side pane (the
-  whole top block, TODO, metrics). Rows with `(<N>번)` are clickable. Keep `지금` to two sentences and
+- The band shows `지금`, counts, and one selected record's question and exact options.
+  The side pane shows record-based rows, the top block, TODO, and metrics.
+  Decision links use panel IDs; legacy `(<N>번)` rows resolve through the TODO snapshot before import.
+  A row without a session has no pane arrow. Keep `지금` to two sentences and
   each decision title readable on its own.
 - The top block fits one screen; an empty section says `없음`.
 - `## 선반` holds at most one line: the card you offered today (The shelf). It is not a decision.
@@ -278,10 +295,25 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - Top = state, rewritten whole. Timeline = events, one line each, never edited; correct a wrong line
   with a new one. Record failures, reversals and mismatches between what a session said and what you
   verified.
+- For session timeline events, the desk MUST append `[slug:<sib-slug>]` when the slug is known.
+- The desk MUST NOT guess missing slugs or rewrite earlier timeline lines.
 - Every sentence in the top block is backed by a timeline line or an artifact. Mark what a session
   claimed versus what you checked.
 - Keep it current before the user asks: update on every placement, standing order, completion and
   patrol action. Each morning carry over what is still valid from the previous document.
+
+## Weekly case review
+- The desk MUST read the review weekday and time from local configuration.
+- When the review time has passed, the desk MUST run `brief cases --week` on its first patrol.
+- The desk MUST select about five cases using the four criteria in `cmux/cases/README.md`.
+- The desk MUST include one ordinary case when evidence supports it.
+- The desk MUST save selected cards under `Desk/cases/YYYY-Www.md` within the configured desk directory.
+- The desk MUST preserve existing cards and user judgments.
+- The desk MUST use the fixed fields and three depth levels printed by `brief cases`.
+- The desk MUST leave judgments to the user: good, change, or unsure.
+- For a change judgment, the desk MUST send the user's requested change through `brief note`.
+- The desk MUST count judgments and confirmed choices differing from the area lead.
+- The desk MUST NOT infer disagreement from adjacent log lines alone.
 
 ## Tools
 - `brief sessions` — open sessions as JSON (panel, workspace, title, cwd, state, last activity, `recap`)
@@ -322,6 +354,8 @@ and leave one line in the conversation; do not react to that line.
 1. `brief patrol --read` (enables patrol), `brief sessions`.
    Exit 3 from `brief patrol --read` means that another desk is open.
    When it exits 3, you MUST tell the user and stop.
+   Run `brief decisions --import-doc` once before rewriting the existing document; later runs do nothing.
+   Until import, unassigned undated legacy rows count as backlog instead of appearing in the top queue.
 2. Self-improvement (below).
 3. The morning routine in the local profile, if any.
 4. Create today's desk document (carry over) and upload the TODO. Place work that has no pane yet

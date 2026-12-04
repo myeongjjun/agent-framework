@@ -12,7 +12,7 @@ setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME/bin" "$HOME/.cache/cmux"
   # No BRIEF_DESK_PANEL: `patrol --read` goes through second_desk() → desk_candidates() → sessions(),
-  # the path that died on 11-26.
+  # the path that once died here.
   unset BRIEF_DESK_PANEL
   export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK" BRIEF_CMUX_TIMEOUT=1
   export STUB="$HOME/stub"; mkdir -p "$STUB"

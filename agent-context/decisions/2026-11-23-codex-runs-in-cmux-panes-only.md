@@ -28,7 +28,7 @@ The user ruled: "codex exec 방식으로 하는거 없애. 이제는 무조건 c
 - A one-shot job also gets a pane: the whole brief goes in the prompt, the agent reads the pane, then closes it with `sib kill`.
 - `skills/codex/SKILL.md` 4.0.0 removes Mode B and states this rule.
 - `hooks/general/guard-codex-exec.sh` (PreToolUse, matcher `Bash`, for Claude Code and Codex) blocks `codex exec`, `codex e` and `codex review` with exit 2 and points to `sib spawn --codex`. No opt-out. `tests/guard-codex-exec.bats` checks what it blocks and what it lets through.
-- The one script that ran Codex headless, dotfiles `bin/xreview`, now saves the diff to a file and spawns a Codex pane with `sib spawn --codex`.
+- Lower-layer review scripts save the diff to a file and spawn a Codex pane with `sib spawn --codex`.
 
 Observation is not affected: `brief tree` still shows a headless run that
 something else started, so a stray one is visible.

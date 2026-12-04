@@ -8,8 +8,9 @@ list at run time from this machine's local profile and never stores it:
   - Ask-first areas in the local profile: each area name and the backticked words of its scope
     sentence (the first one; the procedure and quoted words after it are not read)
     (same rule as `brief` / `brief lead`), minus words the L1 desk definition already uses;
-  - lower-layer repos: every backticked `~/...` git repo the profile names, other than this repo;
-    each repo's name, its `agents/*.md` names and its `skills/*` names, minus names L1 also has.
+  - lower-layer repos: paths in the local and area profiles, plus sibling repositories;
+    each repo's name, its `agents/*.md` names and its `skills/*` names, minus names L1 also has;
+  - live cmux workspace and pane titles, kept as whole names, never split into words.
 
   l1-leak-check [<range>]     scan commits in <range> (default origin/main..HEAD):
                               messages, file paths and added lines
@@ -18,15 +19,19 @@ list at run time from this machine's local profile and never stores it:
 
 Exit 0 clean, 1 hits found, 2 usage or git error.
 Env: L1_LEAK_PROFILE (default ~/.config/cmux/orch-local.md), L1_LEAK_L2 (colon-separated repo
-dirs; replaces the repos read from the profile).
+dirs; replaces repository discovery), L1_LEAK_AREAS (default orch-areas.md beside the profile).
+Unavailable cmux data emits a warning; profile and repository checks still run.
 """
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 
 HOME = os.path.expanduser("~")
 PROFILE = os.environ.get("L1_LEAK_PROFILE") or os.path.join(HOME, ".config/cmux/orch-local.md")
+AREAS = os.environ.get("L1_LEAK_AREAS") or os.path.join(os.path.dirname(PROFILE), "orch-areas.md")
 
 
 def git(*args, check=True):
@@ -100,17 +105,78 @@ def common_dir(repo):
     return os.path.realpath(os.path.join(repo, d)) if d else None
 
 
-def l2_repos(text):
+def l2_repos(text: str) -> list[tuple[str, bool]]:
+    """Return repos and whether a profile names them; exclude all L1 worktrees."""
     env = os.environ.get("L1_LEAK_L2")
     if env is not None:
-        return [d for d in env.split(":") if d]
-    seen, mine = [], common_dir(ROOT)
-    for p in re.findall(r"`(~/[^`\s]+)`", text):
-        d = os.path.realpath(os.path.expanduser(p))
-        if d != os.path.realpath(ROOT) and os.path.isdir(os.path.join(d, ".git")) and d not in seen \
-                and common_dir(d) != mine:  # a worktree's main checkout is L1 itself, not a lower layer
-            seen.append(d)
-    return seen
+        return [(d, True) for d in env.split(":") if d]
+    if not text.strip():
+        return []
+    seen: dict[str, bool] = {}
+    mine = common_dir(ROOT)
+    candidates = [(p, True) for p in re.findall(r"`((?:~/|/)[^`]+)`", text)]
+    # The common git directory points back to the main checkout from a worktree.
+    parent = os.path.dirname(os.path.dirname(mine)) if mine else os.path.dirname(ROOT)
+    try:
+        candidates.extend(
+            (os.path.join(parent, n), False) for n in sorted(os.listdir(parent))
+            if os.path.exists(os.path.join(parent, n, ".git"))
+        )
+    except OSError:
+        pass
+    for p, from_profile in candidates:
+        d = os.path.realpath(os.path.expanduser(p.rstrip("/")))
+        if not os.path.exists(d):
+            continue
+        # A profile can point at a file or subdirectory within a repository.
+        while d != os.path.dirname(d) and not os.path.exists(os.path.join(d, ".git")):
+            d = os.path.dirname(d)
+        if os.path.exists(os.path.join(d, ".git")) and d not in seen and common_dir(d) != mine:
+            seen[d] = from_profile
+    return list(seen.items())
+
+
+def cmux_titles() -> list[tuple[str, str]]:
+    """Read titles across every window within a bounded desktop lookup budget."""
+    titles = []
+    deadline = time.monotonic() + 8
+
+    def call(*args: str) -> str:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("desktop lookup budget exceeded")
+        result = subprocess.run(
+            ["cmux", *args], capture_output=True, text=True, errors="replace",
+            timeout=min(2, remaining), check=True,
+        )
+        return result.stdout
+
+    def rows(method: str, params: dict[str, str], key: str) -> list[dict]:
+        data = json.loads(call("rpc", method, json.dumps(params)))
+        if not isinstance(data, dict) or not isinstance(data.get(key), list):
+            raise ValueError(f"invalid {method} response")
+        if not all(isinstance(row, dict) for row in data[key]):
+            raise ValueError(f"invalid {method} rows")
+        return data[key]
+
+    def collect(items: list[dict], kind: str) -> None:
+        for item in items:
+            title = item.get("title")
+            if isinstance(title, str) and title.strip():
+                titles.append((title.strip(), kind))
+
+    try:
+        windows = re.findall(r"^\*?\s*\d+:\s+(\S+)", call("list-windows"), re.M)
+        for window in windows:
+            workspaces = rows("workspace.list", {"window_id": window}, "workspaces")
+            collect(workspaces, "workspace")
+            for workspace in workspaces:
+                if isinstance(workspace.get("id"), str):
+                    collect(rows("surface.list", {"workspace_id": workspace["id"]}, "surfaces"), "pane")
+    except (OSError, ValueError, subprocess.SubprocessError, TimeoutError) as exc:
+        # Do not print RPC payloads: they can include conversation or environment data.
+        sys.stderr.write(f"l1-leak-check: cmux titles unavailable or incomplete ({type(exc).__name__})\n")
+    return titles
 
 
 def names_in(repo, sub, md=False):
@@ -134,10 +200,20 @@ def words():
     """[(word, source, pattern)]"""
     text = read(PROFILE)
     vocab = l1_vocab()
-    out, seen = [], set()
+    out, seen, evidence = [], set(), set()
 
     def add(w, src, pat):
-        if w.lower() not in seen:
+        key = (w.lower(), src, pat.pattern)
+        if key in evidence:
+            return
+        evidence.add(key)
+        if w.lower() in seen:
+            for i, (old, source, pattern) in enumerate(out):
+                if old.lower() == w.lower():
+                    out[i] = (old, source + ";" + src,
+                              re.compile(f"(?:{pattern.pattern})|(?:{pat.pattern})", re.I))
+                    break
+        else:
             seen.add(w.lower())
             out.append((w, src, pat))
 
@@ -147,17 +223,37 @@ def words():
                 continue
             add(w, f"ask-first:{area}", re.compile(re.escape(w), re.I))
     l1_names = names_in(ROOT, "agents", md=True) | names_in(ROOT, "skills")
-    for repo in l2_repos(text):
+    for repo, from_profile in l2_repos(text + "\n" + read(AREAS)):
         rname = os.path.basename(os.path.normpath(repo))
-        add(rname, f"l2-repo:{rname}", word_re(rname))
+        # A checkout of a public tool already named by L1 is not a persona.
+        if word_re(rname).search(vocab):
+            continue
+        # A plain sibling name can also be ordinary prose or a public product.
+        pattern = word_re(rname) if from_profile else re.compile(
+            rf"(?:{name_re(rname).pattern})|(?<=/){re.escape(rname)}(?![\w-])", re.I)
+        add(rname, f"l2-repo:{rname}", pattern)
         for kind, sub, md in (("agent", "agents", True), ("skill", "skills", False)):
             for n in sorted(names_in(repo, sub, md) - l1_names):
                 add(n, f"l2-{kind}:{rname}", name_re(n))
+    defaults = {"terminal", "bash", "sh", "zsh", "fish", "python", "python3"}
+    for title, kind in cmux_titles():
+        if title.lower() in defaults or title in l1_names or title.lower() in vocab:
+            continue
+        add(title, f"cmux-{kind}", title_re(title))
     return out
 
 
 def word_re(w):
     return re.compile(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", re.I)
+
+
+def title_re(title: str) -> re.Pattern[str]:
+    """Match full titles; plain words require a quoted name or title assignment."""
+    if not re.fullmatch(r"\w+", title):
+        return word_re(title)
+    escaped = re.escape(title)
+    return re.compile(
+        rf"(?:[\"'`]{escaped}[\"'`]|\btitle\s*[:=]\s*{escaped}(?![\w-]))", re.I)
 
 
 def name_re(n):

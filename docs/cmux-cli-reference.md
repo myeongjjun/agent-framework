@@ -55,7 +55,7 @@ cmux workspace list        # (구) cmux list-workspaces — alias로 계속 동�
 출력:
 ```
 * workspace:2  ⠐ Approver LaunchAgent 설치 및 검증  [selected]
-  workspace:1  bunx tokscale@latest
+  workspace:1  widget-preview
   workspace:13  ⠂ 최신 기준으로 pull 해주기
   ...
 ```
