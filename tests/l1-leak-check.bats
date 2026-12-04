@@ -211,8 +211,8 @@ EOF
     'Show the "📈 위젯 현황" workspace maintained by shell-vault.'
   run "$LC"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"message: [shell-vault, 📈 위젯 현황]"* ]]
-  [[ "$output" == *"sidebar.js:1: [shell-vault, 📈 위젯 현황]"* ]]
+  [[ "$output" == *"message: [shell-vault, 📈 위젯 현황]"* ]] || false
+  [[ "$output" == *"sidebar.js:1: [shell-vault, 📈 위젯 현황]"* ]] || false
   run "$LC" --tree
   [ "$status" -eq 1 ]
   [[ "$output" == *"sidebar.js:1: [shell-vault, 📈 위젯 현황]"* ]]
@@ -245,7 +245,7 @@ EOF
   commit a.md 'persona-ws'
   run "$LC" --tree
   [ "$status" -eq 1 ]
-  [[ "$output" == *"cmux titles unavailable"* ]]
+  [[ "$output" == *"cmux titles unavailable"* ]] || false
   [[ "$output" == *"[persona-ws]"* ]]
 }
 
@@ -278,7 +278,7 @@ EOF
   commit b.md 'still neutral'
   run "$LC" HEAD~2..HEAD
   [ "$status" -eq 1 ]
-  [[ "$output" == *"message: [📈 위젯 현황]"* ]]
+  [[ "$output" == *"message: [📈 위젯 현황]"* ]] || false
   run "$LC" HEAD~1..HEAD
   [ "$status" -eq 0 ]
   run "$LC" --tree
