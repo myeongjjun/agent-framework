@@ -78,8 +78,9 @@
                             새 뿌리 일(아무것도 바꾸지 않고 결과가 제안·열린 질문뿐인 일)을 선반에 카드 한 장으로 올린다.
                             세션이 `kind: root` 보고 직전에 부른다. 대화 중에 `git commit`·`git push` 를 돌린 세션은
                             적용까지 간 일이라 거부한다(exit 1). 도구가 cwd·대화 id·다시 열기 명령·첫 요청 원문·
-                            대화 기록 보존 기한을 채운다. 이 세션의 카드가 있으면 고쳐 쓴다. --brief 는 대화 기록이
-                            지워져도 이 카드만으로 새 세션을 띄울 3~5줄. 카드: ~/.local/share/cmux/shelf/<YYMMDD>-<slug>.md
+                            대화 기록 보존 기한을 채운다. 같은 --slug 의 카드가 있으면 날이 달라도 그 카드를,
+                            없으면 이 세션의 카드를 고쳐 쓴다. --brief 는 대화 기록이 지워져도 이 카드만으로
+                            새 세션을 띄울 3~5줄. 카드: ~/.local/share/cmux/shelf/<YYMMDD>-<slug>.md
                             (BRIEF_SHELF_DIR 로 바꾼다).
   brief shelf [--all|--json|--summary]
                             open·parked 카드 목록(번호, 날짜, 제목, 열린 질문 수, 보존 기한이 7일 안이면 남은 날).
@@ -1039,6 +1040,16 @@ def board(log=False):
                      "warn": late + len(live) > 0, "series": series("held_open", ahist, day, late + len(live))})
     except Exception:
         pass
+    try:  # 영역 시험: 사용자가 적은 단계와 도구가 Decision log 에서 센 실제 단계(멈춤 조건)
+        lead = lead_module()
+        text = open(AREAS).read()
+        for title in re.findall(r"^## (.+)$", text, re.M):
+            _, a, b = lead.find_area(text, title)
+            t = lead.trial_state("".join(text.splitlines(keepends=True)[a:b]))
+            if t:
+                rows.append({"k": f"영역 시험 {title.split('.')[0]}", "text": lead.trial_text(t), "warn": t["actual"] < t["stage"]})
+    except Exception:
+        pass
     if dec is not None:
         rows.append({"k": "결정 대기", "text": f"{dec}건" + spark("decisions", hist), "warn": False,
                      "series": series("decisions", hist, day, dec)})
@@ -1476,6 +1487,17 @@ def ledger_report(raw, worker=None):
 
 
 DECIDED = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-decided")
+
+
+def lead_module():
+    """brief-lead 를 모듈로(영역 시험의 실제 단계 계산을 한 곳에 둔다)."""
+    import types
+    from importlib.machinery import SourceFileLoader
+    ld = SourceFileLoader("brief_lead", os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead"))
+    mod = types.ModuleType("brief_lead")
+    mod.__file__ = ld.path
+    ld.exec_module(mod)
+    return mod
 
 
 def harvest_decisions():
@@ -4305,6 +4327,12 @@ def shelf_of(s):
                  or (not sid and panel and (c["meta"].get("panel") or "").lower() == panel)), None)
 
 
+def shelf_of_slug(slug):
+    """The card named <YYMMDD>-<slug>.md (or its same-day -HHMMSS twin), any day; the latest if several. None if none."""
+    pat = re.compile(r"\d{6}-" + re.escape(slug) + r"(?:-\d{6})?")
+    return next((c for c in reversed(shelf_cards()) if pat.fullmatch(c["name"])), None)
+
+
 def shelf_find(ref):
     cards = shelf_cards()
     if ref.isdigit():
@@ -4360,7 +4388,9 @@ def shelve(opts):
     state = opts.get("state") or "open"
     if state not in SHELF_STATES:
         sys.exit("brief: --state 는 " + "|".join(SHELF_STATES) + " 가운데 하나입니다")
-    old = shelf_of(s)
+    # The same --slug rewrites its card on any later day, even from another session, instead of adding a new dated card.
+    slug = slugify(opts["slug"], "") if opts.get("slug") else ""
+    old = (shelf_of_slug(slug) if slug else None) or shelf_of(s)
     meta = (old or {}).get("meta", {})
     now = time.time()
     at = meta.get("at") or int(now)

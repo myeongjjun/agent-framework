@@ -1,23 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { bars, change, parseDecision } from './register'
-
-function harness(on: any, calls: string[][], answer = { exitCode: 0, stdout: '이동: 세션\n', stderr: '' }) {
-  const registered: string[] = []
-  on('command.register', (_: unknown, e: any) => {
-    registered.push(e.name ?? e.command?.name)
-    return { value: { command: e.name ?? e.command?.name } }
-  })
-  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  on('ui.open', () => ({ value: { isPlaced: false } }))
-  on('clock.every', () => ({ value: undefined }))
-  on('process.run', (_: unknown, e: any) => {
-    // 데스크 문서를 다시 읽는 호출은 세지 않는다. brief 호출만 센다.
-    if ((e.argv ?? [])[3] === 'brief') calls.push([...(e.argv ?? [])])
-    return { value: answer }
-  })
-  return registered
-}
+import { band, BOARD, DOC, harness, pane, series } from '../tests/desk-doc'
 
 test('/go 2 runs `brief go 2` and shows its output', async ($, on) => {
   const calls: string[][] = []
@@ -71,55 +55,6 @@ test('/done 2 keep maps to --keep and a session name passes through', async ($, 
   expect(bare.text).toContain('/done')
 })
 
-const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 12 }
-const band = ($: any, bodyColumns: number) =>
-  $.ui.mount({ plugin: 'brief-nav', component: 'AbovePrompt', surface: 'terminal', props: { ...BAND, bodyColumns } } as any)
-const pane = ($: any) =>
-  $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk', props: { id: 'desk', title: 'Desk', placement: 'dock' } } as any)
-
-// 7일 기록: 어제 8 → 오늘 9 (하루 넘게 멈춤은 늘면 나빠짐), 결정 대기는 29 → 16, 첫날은 기록 없음.
-const series = (key: string, label: string, values: (number | null)[]) => ({
-  key, label, worse: 'up', values,
-  days: ['2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
-})
-const BOARD = [
-  { k: '세션', text: '19개 · 일하는 중 0 · 하루 넘게 멈춤 9 · 7일 ▃████▁▁', warn: false, series: series('stale', '하루 넘게 멈춤', [null, 16, 16, 16, 16, 8, 9]) },
-  { k: '오늘 완료', text: '21건 (검토 거침 3 · 검토 없이 18) · 검토 중 0 · TODO 20/20', warn: true, series: series('unverified', '검토 없이 완료', [2, 0, 0, 0, 0, 36, 18]) },
-  { k: '결정 대기', text: '16건', warn: false, series: series('decisions', '결정 대기', [24, 24, 24, 24, 24, 29, 16]) },
-  { k: '닫기 검사', text: '데스크가 닫음 4 · 일이 남은 채 닫음 2', warn: true, series: series('wrong_close', '일 남은 채 닫음', [1, 0, 0, 0, 0, 2, 2]) },
-  { k: '개선: 차단 훅', text: 'w48 · 확인함', warn: false },
-]
-const EVALS = {
-  members: 14,
-  overdue: [{ name: 'desk', due: '12-01', status: '계약' }, { name: 'helper-agent', due: '12-01', status: '수습' }],
-  soon: [{ name: 'judge', due: '12-07', status: '계약' }],
-  gauges: [{ name: 'desk', label: '일 남은 채 닫음', metric: 'wrong_close', days: 7, keep: 1, revise: [2, 4], replace: 5 }],
-}
-
-const DOC = (board: unknown = BOARD, answered: unknown = [], evals: unknown = EVALS) => [
-  'Desk/261202.md',
-  '# Desk 12-02  ·  갱신 12:52',
-  '**지금**: 1번이 배포할지 묻습니다.',
-  '## 결정 필요',
-  '- **5차 판을 배포할지** — `협업`(1번) · 12:10 선택 창 · 선택: ① 뒤집고 배포(점검 재개) ② 배포 보류 ③ 6차 개정 · 권고(세션): ① · 미루면: 점검이 꺼진 채 남습니다',
-  '- **답글 두 줄을 정정할지** — 맡은 세션 없음 · 선택: 기존 답글 수정 / 정정 답글 / 그대로 둠',
-  '- **남은 선택 6가지에 답하기** — `문서`(5번) · 09:45 보고: 남은 선택: ① 자동 실행 ② 옛 사본 정리 · 미루면: 변화 없음',
-  '## 진행 중',
-  '- `desk-view-merge-build`(21번, agent-framework) — 구현 중 · 다음 확인: 턴이 끝나면',
-  '- `Generic desk slots`(collab 일꾼) — 읽고 넘어가실 때까지 · 다음 확인: 사용자가 됐다고 하면 닫기',
-  '## 예약',
-  '- 12-08 → 위원회',
-  '## 오늘 끝난 것',
-  '- `Cmux desk 시인성 재설계` — 시안 4판 · 산출물: 링크 [확인 12:50]',
-  '## 선반',
-  '없음',
-  '## 타임라인 (최신이 위)',
-  '- 12:52 19번이 ready 로 보고: 사용자가 합침안을 고름 → 선반 카드 확인 뒤 닫음 [사실: 보고, 카드 파일]',
-  '- 12:13 순찰 8건: 1번이 선택 창을 띄움 → 결정 필요 [사실: brief patrol]',
-  '\u001e',
-  JSON.stringify({ items: [{ title: 'A', do: 'x', done: true }, { title: 'B', do: 'y', done: false }] }),
-  '\u001e', JSON.stringify(board), '\u001e', JSON.stringify(answered), '\u001e', JSON.stringify(evals),
-].join('\n')
 
 test('parseDecision reads the head, TODO number, options after 선택: and the 미루면 clause from today\'s prose', () => {
   const d = parseDecision('**5차 판을 배포할지** — `협업`(1번) · 선택: ① 뒤집고 배포(점검 재개) ② 배포 보류 · 미루면: 꺼진 채'.replace(/\*\*/g, ''))
@@ -159,6 +94,9 @@ test('the band: now, the worst metric, and the next decision with a/b keys; chip
   expect((await ui.find({ type: 'Text', text: /^ 끝남/ }))?.text).toBe(' 끝남 21 ')
   expect((await ui.find({ type: 'Text', text: /^▲/ }))?.text).toBe('▲ 하루 넘게 멈춤 9 어제 8')
   expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 5차 판을 배포할지')
+  // The letter keys fire only while the band holds the focus (ctrl+x tab or a click), never from
+  // the prompt, so the band says how to press them; /go N works from the prompt.
+  expect((await ui.find({ type: 'Text', text: /^키:/ }))?.text).toBe('키: ctrl+x tab 뒤 a·b·c·g·n (Esc 로 프롬프트) · 프롬프트에서는 /go 1')
 
   await ui.press({ key: 'band-opt-1' } as any)
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', '1번 5차 판을 배포할지 → b. 배포 보류'])
@@ -246,8 +184,12 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   expect((await ui.find({ type: 'Text', text: /판정 줄 없음/ }))?.text).toBe('  판정일 지남, 판정 줄 없음: 12-01 desk, helper-agent')
 
   // TODO lists only sessions not already shown above; number keys still reach each session once.
-  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1 · 숫자 키로 그 세션에')
+  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1')
+  // Number keys fire only while the pane holds the focus (a click or ctrl+x tab), never from the
+  // prompt, so the pane says how to press them; /go N works from the prompt.
+  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1·2·5 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
   expect(await ui.find({ key: 'todo-go-1' } as any)).toBeFalsy()
+  expect((await ui.findAll({ type: 'Button' } as any)).filter((x: any) => x.props.hotkey === '5')).toHaveLength(1)
   expect((await ui.find({ key: 'dec-go-0' } as any))?.props.hotkey).toBe('1')
   expect((await ui.find({ key: 'todo-go-2' } as any))?.props.hotkey).toBe('2')
   // 예약 sits with the running work, above the finished list.

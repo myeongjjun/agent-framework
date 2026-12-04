@@ -74,6 +74,27 @@ Read the proposal first." "$@"
   grep -q '^- 상태: parked' "$SHELF"/*.md
 }
 
+@test "shelve: the same --slug on a later day rewrites that card, not a new dated one" {
+  mkdir -p "$SHELF"
+  printf '<!-- shelf: {"session": "sid-old", "at": 1699963200, "first": "keep the old first words"} -->\n# Idea talk\n- 상태: open · 올린 날: 11-14\n- 열린 질문:\n  - 없음\n- 새로 시작용 브리프:\n  Old brief.\n' > "$SHELF/231114-idea-talk.md"
+  run shelve --slug idea-talk
+  [ "$status" -eq 0 ]
+  [ "$output" = "고쳐 씀: $SHELF/231114-idea-talk.md" ]
+  [ "$(ls "$SHELF" | wc -l | tr -d ' ')" = 1 ]
+  grep -q '^# Idea shelf for design talks$' "$SHELF/231114-idea-talk.md"
+  grep -q '^- 상태: open · 올린 날: 11-14$' "$SHELF/231114-idea-talk.md"
+  grep -q '^- 시작한 말 (사용자): "keep the old first words"$' "$SHELF/231114-idea-talk.md"
+}
+
+@test "shelve: a card whose name only starts with the slug is not that slug's card" {
+  mkdir -p "$SHELF"
+  printf '<!-- shelf: {"session": "sid-old", "at": 1700000000} -->\n# Other\n- 상태: open · 올린 날: 11-14\n' > "$SHELF/231114-idea-talk-more.md"
+  run shelve --slug idea-talk
+  [[ "$output" == "선반에 올림: $SHELF/"*"-idea-talk.md"* ]] || false
+  [ "$(ls "$SHELF" | wc -l | tr -d ' ')" = 2 ]
+  grep -q '^# Other$' "$SHELF/231114-idea-talk-more.md"
+}
+
 @test "shelf: lists open and parked cards with numbers; set hides adopted, --all keeps the numbers" {
   shelve
   mkdir -p "$SHELF"

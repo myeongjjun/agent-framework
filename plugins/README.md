@@ -1,14 +1,7 @@
 # Plugins
 
-Plugin directory for extending agent-framework functionality.
+Reserved directory; it currently contains only this README.
 
-## Structure
-
-- **mcp-servers/**: Model Context Protocol servers for Claude integration
-- **claude-plugins/**: Custom Claude plugins and extensions
-
-## Usage
-
-Place MCP servers and Claude plugins in their respective subdirectories.
-
-TODO: Add detailed plugin development and installation guide.
+The desk plugin lives in [`cmux/brief-mod/`](../cmux/brief-mod/), and
+[`scripts/install.sh`](../scripts/install.sh) links it into the cmux configuration.
+There are no MCP servers or plugin installation steps under this directory.

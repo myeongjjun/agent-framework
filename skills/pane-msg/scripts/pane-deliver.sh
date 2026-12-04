@@ -278,6 +278,7 @@ fi
 #     1234 chars]" codex) and what follows it up to the box's bottom rule is
 #     the message's end, or empty (11-23: '…i[Pasted text #1].' — the last
 #     chunk '.' was typed after the folded one, and spawns exited 5).
+#   - codex (no rule under its box): see codex_paste_in.
 # codex also queues input while MCP servers load: wait until its 'tab to
 # queue message' notice is gone, but submit anyway when the text is in and
 # only the notice stays up (the submit check decides then).
@@ -300,6 +301,30 @@ after_paste() {
   [[ "${rest}" == *$'\x01'* ]] || return 1
   printf '%s' "${rest%%$'\x01'*}"
 }
+# The message's length as codex counts it (characters, not bytes): count the
+# UTF-8 lead bytes, so the locale does not matter.
+msg_chars="$(printf '%s' "${msg_flat}" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')"
+# Characters the new codex placeholders ($1, paste_ids lines) hold.
+paste_chars() { local id n=0; while IFS= read -r id; do [[ "${id}" =~ dContent([0-9]+)chars ]] && n=$((n + BASH_REMATCH[1])); done <<<"$1"; echo "${n}"; }
+# codex draws no rule under its box, so after_paste never ends there (else
+# 'sib spawn --codex' exits 5 on '› [Pasted Content N chars]' although the paste
+# is whole and one Enter submits it). Its placeholder names how many characters
+# it holds instead. The paste is in when the text after the last placeholder
+# on its line is the message's end (a cut send loses the tail), or, with
+# nothing after it, when the placeholders and the message head typed before
+# them on that line hold every character of the message.
+codex_paste_in() {
+  local line pre post pre_chars need
+  line="$(grep -F '[Pasted Content' <<<"$1" | tail -1)"
+  post="${line##*chars]}"; post="${post//[[:space:]]/}"
+  if [[ -n "${post}" ]]; then [[ "${msg_ns}" == *"${post}" ]]; return; fi
+  pre="${line%%\[Pasted Content*}"
+  pre="$(sed -E 's/^[[:space:]]*(›|❯)?[[:space:]]*//; s/[[:space:]]+$//' <<<"${pre}")"
+  [[ "${msg_ns}" == "$(tr -d ' ' <<<"${pre}")"* ]] || return 1
+  pre_chars="$(printf '%s' "${pre}" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')"
+  need=$((msg_chars - pre_chars)); (( pre_chars > 0 )) && need=$((need - 1))
+  (( $(paste_chars "$2") >= need ))
+}
 landed=0 text_in=0 head_ok=0 tail_ok=0 tail_new=0 new_paste="" queue_up=0
 # PANE_DELIVER_POLLS / _SUBMIT_POLLS: tests lower them (a stubbed screen
 # changes only on sends and keys, never between two reads).
@@ -319,6 +344,8 @@ for i in $(seq 1 "${PANE_DELIVER_POLLS:-60}"); do
   if [[ -n "${new_paste}" ]] && rest="$(after_paste "${scr_ns}")" \
      && [[ "${msg_ns: -${#rest}}" == "${rest}" || -z "${rest}" ]]; then
     text_in=1
+  elif [[ "${new_paste}" == *dContent* ]] && codex_paste_in "${scr}" "${new_paste}"; then
+    text_in=1
   fi
   [[ "${scr}" == *'tab to queue message'* ]] && queue_up=1
   if (( text_in && ! queue_up )); then landed=1; break; fi
@@ -330,7 +357,11 @@ if (( ! landed )); then
   seen="head $( ((head_ok)) && echo seen || echo missing), tail $( ((tail_ok)) && echo seen || echo missing)"
   (( tail_ok && ! tail_new )) && seen="${seen} (already on screen before the send)"
   box_scrolled <<<"${scr_ns}" && seen="${seen}, box folded (↑ N more)"
-  [[ -n "${new_paste}" ]] && seen="${seen}, new paste placeholder"
+  if [[ "${new_paste}" == *dContent* ]]; then
+    seen="${seen}, new paste placeholder holding $(paste_chars "${new_paste}") of ${msg_chars} characters"
+  elif [[ -n "${new_paste}" ]]; then
+    seen="${seen}, new paste placeholder"
+  fi
   rule="$(grep -E '^[[:space:]]*(─)+[[:space:]]*$' <<<"${scr}" | tail -1 | tr -d ' ' | sed 's/─/x/g' || true)"
   [[ -n "${rule}" ]] && (( ${#rule} < 10 )) && seen="${seen}, pane ${#rule} columns wide"
   # Clear what was typed so it cannot be submitted later by accident. Only a

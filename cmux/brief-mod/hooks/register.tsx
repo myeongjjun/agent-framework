@@ -52,6 +52,21 @@ export function parseDecision(text: string): Decision {
   return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
 }
 
+// 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
+// 그래서 띠는 누르는 법을 함께 보인다. pane 이동은 프롬프트에서 /go N 으로도 된다.
+export function keysHint(dec: Decision, open: number): string {
+  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(dec.n > 0 ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
+  if (keys.length === 0) return ''
+  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
+}
+
+// 패널의 숫자 키도 같다: 패널에 포커스가 있을 때만 눌린다(클릭이나 ctrl+x tab). 프롬프트에서는 /go N.
+export function paneKeysHint(nums: number[]): string {
+  const keys = [...new Set(nums.filter(n => n >= 1 && n <= 9))].sort((a, b) => a - b)
+  if (keys.length === 0) return ''
+  return `키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 ${keys.join('·')} (Esc 로 프롬프트) · 프롬프트에서는 /go N`
+}
+
 // 선택지 이름: 괄호 앞까지.
 export const optionName = (o: string): string => (o.split(/[(（]/)[0] ?? o).trim()
 
@@ -412,6 +427,7 @@ export const register: Register = on => {
             {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
           </Box>
         )}
+        {dec && keysHint(dec, open.length) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length)}</Text>}
       </Box>
     )
   })
@@ -468,6 +484,7 @@ export const register: Register = on => {
       const owner = decNos.has(n) ? 'dec' : runNos.has(n) ? 'run' : 'todo'
       return owner === where ? String(n) : undefined
     }
+    const paneHint = paneKeysHint([...decNos, ...runNos, ...rest.map(it => it.n)])
     const answered = view.decisions.map((text, i) => ({ text, i })).filter(d => view.answered[d.i])
     const worse = worsening(view.board)
     const closed = closedToday(view.board)
@@ -656,8 +673,9 @@ export const register: Register = on => {
         <Box flexDirection="column" marginTop={1}>
           <Text>
             <Text bold>{`그 밖 TODO ${rest.length}`}</Text>
-            <Text dimColor>{`  전체 ${view.todo.filter(it => !it.done).length}/${view.todo.length} · 위 칸에 나온 ${covered.size} · 숫자 키로 그 세션에`}</Text>
+            <Text dimColor>{`  전체 ${view.todo.filter(it => !it.done).length}/${view.todo.length} · 위 칸에 나온 ${covered.size}`}</Text>
           </Text>
+          {paneHint && <Text wrap="wrap" dimColor>{paneHint}</Text>}
           {rest.map(it => (
             <Box flexDirection="column">
               <Button key={`todo-go-${it.n}`} plain hotkey={keyOf(it.n, 'todo')} onPress={go(it.n)}>

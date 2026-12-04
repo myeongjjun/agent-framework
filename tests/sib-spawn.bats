@@ -590,7 +590,7 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   grep -q "exec claude --model sonnet" "$CMUX_STUB_LOG"
   run "$SIB" spawn m-codex --codex --model gpt-x --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
-  grep -q "exec codex --approve-for-me -m gpt-x" "$CMUX_STUB_LOG"
+  grep -q "exec codex --approve-for-me -c check_for_update_on_startup=false -m gpt-x" "$CMUX_STUB_LOG"
   run "$SIB" spawn m-bad --model 'x;rm' --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
 }
@@ -598,7 +598,7 @@ BOOT_SCREEN=$'❯ \n───────────────────�
 @test "--effort sets the reasoning effort for claude and codex; without it the command is unchanged" {
   run "$SIB" spawn e-codex --codex --effort xhigh --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
-  grep -q "exec codex --approve-for-me -c model_reasoning_effort=xhigh" "$CMUX_STUB_LOG"
+  grep -q "exec codex --approve-for-me -c check_for_update_on_startup=false -c model_reasoning_effort=xhigh" "$CMUX_STUB_LOG"
   run "$SIB" spawn e-claude --effort high --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
   grep -q "exec claude --effort high" "$CMUX_STUB_LOG"
@@ -1019,6 +1019,39 @@ keys_after_launch() { grep -E "^cmux (send|send-key) " "$CMUX_STUB_LOG" | grep -
   [ -z "$(keys_after_launch)" ]
   ! grep -q "cmux close-" "$CMUX_STUB_LOG" || false
   [ -f "$STATE/upd.env" ]
+}
+
+@test "spawn --codex starts Codex without its update check (the update screen can follow the input box)" {
+  run "$SIB" spawn noupd --codex --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec codex --approve-for-me -c check_for_update_on_startup=false" "$CMUX_STUB_LOG"
+  run "$SIB" spawn noupd-yolo --codex --yolo --workdir "$WORKDIR" --no-report
+  grep -q "exec codex --dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false" "$CMUX_STUB_LOG"
+}
+
+# A Codex update screen drawn after the input box, the cursor on option 3.
+CODEX_UPDATE_SCREEN_1202='  Update available · 0.172.0 → 0.173.0
+  Release notes: https://github.com/openai/codex/releases/latest
+  1. Update now (runs `brew upgrade --cask codex`)
+  2. Skip
+› 3. Skip until next version
+  enter continue · esc skip'
+
+@test "an update screen drawn after the input box is named (exit 6), not reported as a missing prompt (exit 5)" {
+  export CMUX_STUB_SCREEN="› "
+  export CMUX_STUB_SCREEN_AFTER_SENDS=2 CMUX_STUB_SCREEN2="$CODEX_UPDATE_SCREEN_1202"
+  run "$SIB" spawn late --codex --workdir "$WORKDIR" -- "do the thing"
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"Codex's update screen"*"drawn after the input box"* ]] || false
+  [ -f "$STATE/late.env" ]
+}
+
+@test "an update screen (cursor on option 3) is a start screen at boot" {
+  export CMUX_STUB_SCREEN="$CODEX_UPDATE_SCREEN_1202"
+  run "$SIB" spawn upd2 --codex --workdir "$WORKDIR" -- "do the thing"
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"Codex's update screen"* ]] || false
+  [ -z "$(keys_after_launch)" ]
 }
 
 @test "spawn --codex at the hooks-review screen sends no key and names the screen" {

@@ -968,6 +968,9 @@ EOF
 - 11-21 10:00 | answer | by:lead | keep it as a skill | ref:y | reversed_by:the user chose a skill
 - 11-22 10:00 | answer | by:lead | commit it locally | ref:z
 - 11-22 11:00 | place | by:desk | placed w | ref:w | asked
+- 11-22 12:00 | rules | by:user | search all projects. 영역 담당은 "내 이슈만"을 권고했고 사용자가 다르게 고름 | ref:v | asked
+- 11-22 12:30 | rules | by:user | archive the drafts. 영역 담당 권고 A 를 사용자가 고름 | ref:u | asked
+- 11-22 13:00 | rules | by:user | not asked. 권고와 다르게 정함 | ref:t
 ### Lessons
 ## B. other
 ### Decision log
@@ -976,11 +979,54 @@ EOF
   run "$AS" measure lead
   [ "$status" -eq 0 ]
   [[ "$output" == *"11-20 09:00 ← by:desk 11-20 09:05"* && "$output" == *"11-21 10:00 ← reversed_by:the user chose a skill"* ]] || false
-  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 1 (하루 0.1) | 1단계로 되돌림"*"| by:user"* ]] || false
+  [[ "$output" == *"| lead:A | verdict | 창 11-17..11-23 · by:lead 3 · 뒤집힘 2 (67%) · reversed(영역) 2 · asked 3 (하루 0.4) · 권고와 다른 선택 1 | 1단계로 되돌림"*"| by:user"* ]] || false
+  [[ "$output" == *"11-22 12:00 search all projects."* && "$output" != *"11-22 12:30 archive"* ]] || false
   run "$AS" measure lead:A --since 2037-11-22
   [[ "$output" == *"by:lead 1 · 뒤집힘 0 (0%)"*"| 다음 단계 조건 충족 | by:user"* ]] || false
   run "$AS" measure lead --write
   [ "$status" -eq 3 ]
+}
+
+@test "measure lead: a later line that names a stamp counts as a reversal only with past-tense undo wording" {
+  cat >"$AGENT_SCOUT_AREAS" <<'EOF'
+## A. tools
+### Trial
+- Stage: 2
+### Decision log
+- 12-02 11:35 | rules | by:user | keep stage 2 and restart the window | ref:d
+- 12-02 15:51 | rules | by:lead | compute it from the restart line (예: 12-02 11:35); 되돌릴 수 있는 쪽이고 뒤집지 마세요 | ref:d
+- 12-02 16:00 | answer | by:lead | commit it locally | ref:z
+- 12-02 17:00 | answer | by:user | 12-02 16:00 결정을 되돌렸다 | ref:z
+EOF
+  AGENT_SCOUT_TODAY=2037-12-03 run "$AS" measure lead:A
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"12-02 16:00 ← by:user 12-02 17:00"* ]] || false
+  [[ "$output" != *"11:35 ←"* ]] || false
+  [[ "$output" == *"뒤집힘 1 (50%) · reversed(영역) 1 "* ]] || false
+}
+
+@test "measure lead: an earlier line that names a later stamp does not reverse it" {
+  cat >"$AGENT_SCOUT_AREAS" <<'EOF'
+## A. tools
+### Trial
+- Stage: 2
+### Decision log
+- 12-02 16:20 | rules | by:user | keep job registration in L1 | ref:j
+- 12-02 15:37 | answer | by:lead | go ahead — the user decided at 12-02 16:20; earlier plan 되돌렸다 | ref:j
+- 12-31 23:00 | answer | by:lead | commit it locally | ref:z
+- 01-01 09:00 | answer | by:user | 12-31 23:00 결정을 되돌렸다 | ref:z
+EOF
+  AGENT_SCOUT_TODAY=2038-01-02 run "$AS" measure lead:A --since 2037-12-01
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"16:20 ←"* ]] || false
+  [[ "$output" == *"12-31 23:00 ← by:user 01-01 09:00"* ]] || false
+  [[ "$output" == *"뒤집힘 1 (50%) · reversed(영역) 1 "* ]] || false
+}
+
+@test "agent-scout and brief-lead share one undo rule" {
+  bl="$BATS_TEST_DIRNAME/../cmux/brief-lead"
+  grep -q '^UNDO = ' "$bl" || skip "brief-lead has no UNDO rule on this branch yet"
+  [ "$(grep '^UNDO = ' "$AS")" = "$(grep '^UNDO = ' "$bl")" ]
 }
 
 @test "measure judge: lifted holds are its only record, and the missing accuracy measure is stated" {

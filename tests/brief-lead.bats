@@ -82,7 +82,7 @@ lead_lines() { grep -c '| by:lead |' "$BRIEF_AREAS" || true; }
   [ "$(lead_lines)" = 1 ]
   # The line sits right after the area's last log line, before ### Lessons, in the log format.
   run awk '/^### Decision log/{d=1;next} /^#/{d=0} d && /by:lead/' "$BRIEF_AREAS"
-  [ "$output" = "- 11-24 10:00 | answer | by:lead | 기존 결정대로 영어 description 을 유지한다 — by:user 기록이 있다 | ref:스킬 정리 세션" ]
+  [ "$output" = "- 11-24 10:00 | answer | by:lead | 기존 결정대로 영어 description 을 유지한다 — by:user 기록이 있다 | ref:스킬 정리 세션 | via:lead" ]
   run awk '/^## A\./{a=1} /^## B\./{a=0} a && /by:lead/{print NR}' "$BRIEF_AREAS"
   [ -n "$output" ]
 }
@@ -296,7 +296,7 @@ Q_PUSH="에이전트 발굴 도구 세션이 묻습니다: L2 저장소 ~/person
   run "$LEAD" A "질문"
   [ "$status" -eq 0 ]
   run awk '/by:lead/' "$BRIEF_AREAS"
-  [ "$output" = "- 11-24 10:00 | answer | by:lead | a / b — c d | ref:-" ]
+  [ "$output" = "- 11-24 10:00 | answer | by:lead | a / b — c d | ref:- | via:lead" ]
 }
 
 @test "dry-run shows the prompt and never calls the model" {
@@ -317,4 +317,98 @@ Q_PUSH="에이전트 발굴 도구 세션이 묻습니다: L2 저장소 ~/person
   grep -q '"--tools", ""' "$LEAD"
   grep -q '"--no-session-persistence"' "$LEAD"
   grep -q 'not k.startswith("CMUX_")' "$LEAD"
+}
+
+# ---------- trial stop condition: the tool counts it from the Decision log ----------
+
+# log_add <line>: append one Decision log line to area A (before ### Lessons).
+log_add() {
+  python3 - "$BRIEF_AREAS" "$1" <<'PY'
+import sys
+p, line = sys.argv[1], sys.argv[2]
+s = open(p).read()
+i = s.index("### Lessons")
+open(p, "w").write(s[:i].rstrip("\n") + "\n" + line + "\n\n" + s[i:])
+PY
+}
+
+@test "trial stop: two by:lead decisions undone refuses with exit 2 and the reason, without the model" {
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x | reversed_by:사용자"
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:사용자가 다른 안을 고름"
+  run "$LEAD" A "질문" --json
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'"verdict": "stopped"'* ]] || false
+  [[ "$output" == *"by:lead 결정 2건이 뒤집힘"* ]] || false
+  [[ "$output" == *'"actual": 1'* ]] || false
+  [ ! -e "$CALLED" ]
+  [ "$(lead_lines)" = 2 ]
+}
+
+@test "trial stop: a later line that names the time and says it was undone counts too" {
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x"
+  log_add "- 11-23 21:03 | answer | by:desk | 영역 담당의 11-23 20:51 결정을 전달하지 않음, 되돌려진 것으로 셈 | ref:x"
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"거절(시험 멈춤)"* ]] || false
+}
+
+@test "trial stop: a line that only says a choice can be undone is not an undo" {
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x | reversed_by:사용자"
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 — 11-23 20:51 처럼 되돌릴 수 있는 작은 변경 | ref:y"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+  [ -e "$CALLED" ]
+}
+
+@test "trial stop: an earlier line that names a later stamp does not reverse it" {
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
+  log_add "- 11-23 20:40 | answer | by:desk | 11-23 20:51 결정 전에 쓴 줄, 이전 안은 되돌렸다 | ref:x"
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+  [ -e "$CALLED" ]
+}
+
+@test "trial stop: a by:user line that keeps the stage restarts the count from its time" {
+  log_add "- 11-23 20:51 | answer | by:lead | 셸 종료 | ref:x | reversed_by:사용자"
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
+  log_add "- 12-02 11:35 | rules | by:user | 영역 담당 시험은 2단계를 유지하고 판정 창을 12-02 부터 다시 잡는다 | ref:desk"
+  run "$LEAD" A "질문" --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"since": "12-02"'* ]] || false
+  [[ "$output" == *'"actual": 2'* ]] || false
+  [ -e "$CALLED" ]
+}
+
+@test "trial stop: area reversed 3 within 7 days stops; the same 3 spread wider does not" {
+  log_add "- 11-10 10:00 | place | by:desk | a | ref:a | reversed_by:u"
+  log_add "- 11-16 10:00 | place | by:desk | b | ref:b | reversed_by:u"
+  log_add "- 11-20 10:00 | place | by:desk | c | ref:c | reversed_by:u"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+  log_add "- 11-21 10:00 | close | by:desk | d | ref:d | reversed_by:u"
+  rm -f "$CALLED"
+  run "$LEAD" A "질문" --json
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"영역 reversed 가 7일 합계 3건"* ]] || false
+  [[ "$output" == *'"stopped": "11-21"'* ]] || false
+  [ ! -e "$CALLED" ]
+}
+
+@test "trial stop: numbers written in Stop when replace the defaults" {
+  sed -i.bak 's/^- Stage: 2$/- Stage: 2\n- Stop when: lead_reversed >= 1/' "$BRIEF_AREAS"
+  grep -q '^- Stop when: lead_reversed >= 1' "$BRIEF_AREAS"
+  log_add "- 11-24 11:01 | answer | by:lead | 초안 유지 | ref:y | reversed_by:z"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 2 ]
+  # The Korean wording the profile uses reads the same way.
+  sed -i.bak 's/^- Stop when: .*/- Stop when: reversed(A) 가 7일 합계 3 이상 → 멈춤. 사용자가 by:lead 결정을 2건 이상 뒤집으면 → 1단계로./' "$BRIEF_AREAS"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+}
+
+@test "trial: no Stage line means no trial check" {
+  run "$LEAD" B "질문" --kind place
+  [[ "$output" != *"시험 멈춤"* ]] || false
 }

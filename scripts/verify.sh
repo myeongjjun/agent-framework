@@ -15,6 +15,7 @@
 #   1  source vs snapshot drift (install.sh needed)
 #   2  deployed vs source drift (one or more copies differ)
 #   3  framework root or snapshot missing
+#   4  a per-user launchd job runs as an interpreter (launchd-job check)
 
 set -uo pipefail
 
@@ -184,6 +185,17 @@ done
 if (( fail == 1 )); then
   say "[verify] deployment drift — re-run install.sh"
   exit 2
+fi
+
+# 3) Per-user launchd jobs: each must run its own named launcher, not an
+#    interpreter, or macOS lists it as "bash"/"sh"/... (constraint
+#    architecture-launchd-job-named). Only on macOS, where launchd exists.
+if [[ "$(uname -s)" == Darwin ]]; then
+  if ! launchd_out="$(python3 -I "${FRAMEWORK_ROOT}/bin/launchd-job" check)"; then
+    say "${launchd_out}"
+    say "[verify] launchd jobs run as an interpreter — register them with launchd-job install"
+    exit 4
+  fi
 fi
 
 say "[verify] in sync"

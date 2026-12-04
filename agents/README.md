@@ -7,10 +7,14 @@ These are NOT slash-command-invokable skills. They are agents in the
 Claude Code sense — separate identities with their own system prompt,
 restricted tools, and (optionally) a specific model. They can be:
 
-1. **Spawned as a main session identity** via `claude --agent <name>`,
-   in which case the agent's `initialPrompt` runs as the first user turn
+1. **Spawned as a main session identity** through `sib spawn <slug> --agent <name> -- "<brief>"`,
+   which launches `claude --agent <name>` and delivers the brief separately
 2. **Invoked as a subagent** via the `Agent` tool with
    `subagent_type=<name>` from another claude session
+
+`orch` is a dedicated main-session identity, not a subagent. Committee members
+run on sib panes; Codex members receive the definition in their brief because
+Codex has no `--agent` option. Runner and model assignments come from the committee config.
 
 Source format follows the official spec:
 <https://code.claude.com/docs/en/sub-agents>
@@ -41,7 +45,7 @@ Each file MUST sit at the top level of `agents/`, not in a subdirectory.
 
 | Agent | Purpose |
 |---|---|
-| `orch` | cmux session desk (`claude --agent orch`), launched by `cmux/morning-brief.sh`. |
+| `orch` | cmux session desk, launched through `sib spawn --agent orch` by `cmux/morning-brief.sh`. |
 | `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. These three also sit in `evaluate`. |
 | `scout-replay`, `scout-safety`, `scout-craft` | Committee members that sit only in `agent-scout evaluate` and review drafts the user made: replay (walk past sessions turn by turn), safety (grounded red team: findings cited in the draft or packs only), craft (reader test: read the definition literally). |
 
@@ -54,9 +58,12 @@ The members, their models and rounds are set in `~/.config/cmux/agent-committee.
 
 Agents that `agent-scout` makes from local history are not here. They start as drafts in
 `~/.local/share/cmux/hr/agents/` (local, may hold company context; pre-install drafts only).
-`agent-scout install` copies a draft to its role card's `home` (the layer repo's `agents/`) and to
+After user approval, `agent-scout install <role> --user-approved` copies a draft to its role card's `home` (the layer repo's `agents/`) and to
 `~/.claude/agents/`; from then on that layer repo owns the agent, and install moves the draft to
 `~/.local/share/cmux/hr/agents/archive/`.
+An existing home copy that differs is not overwritten. `agent-scout trial <role|path>
+--task "<task>"` runs a draft or installed role on a sib pane, saves its answer and
+closes the pane after the answer is written; a timed-out pane stays open.
 
 ## Deploy
 
