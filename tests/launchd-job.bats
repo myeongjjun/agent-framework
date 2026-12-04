@@ -87,6 +87,15 @@ EOF
   [[ "$output" == *"runs as 'python3.12'"* ]]
 }
 
+@test "architecture-launchd-job-named.R5 check skips a job whose Label matches the launchd-name-lint ignore file" {
+  cp "$T/src/job.plist" "$T/agents/com.example.raw.plist"
+  printf '# other software rewrites these\ncom.example.*\n' > "$T/ignore"
+  LAUNCHD_NAME_LINT_IGNORE="$T/ignore" run python3 -I "$TOOL" check
+  [ "$status" -eq 0 ]
+  LAUNCHD_NAME_LINT_IGNORE="$T/none" run python3 -I "$TOOL" check
+  [ "$status" -eq 1 ]
+}
+
 @test "uninstall removes the plist and the launcher" {
   python3 -I "$TOOL" install "$T/src/job.plist" --no-load
   PATH="$T/stub:$PATH"; mkdir -p "$T/stub"; printf '#!/bin/sh\nexit 0\n' > "$T/stub/launchctl"; chmod +x "$T/stub/launchctl"

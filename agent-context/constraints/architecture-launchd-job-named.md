@@ -5,7 +5,7 @@
 - **Status**: Active
 - **Scope**: every persona and layer that installs a per-user launchd job (LaunchAgent)
 - **Created**: 2026-12-02
-- **Last Verified**: 2026-12-02
+- **Last Verified**: 2026-12-04
 
 ## Description
 
@@ -20,11 +20,12 @@ the job at it, so the list shows that name.
 - **R4** An installer MUST NOT write a plist into `~/Library/LaunchAgents` or call `launchctl bootstrap` itself.
 - **R2** A registered job MUST NOT use an interpreter, such as bash or python, as its executable file.
 - **R3** `scripts/verify.sh` MUST run `launchd-job check` on macOS and exit non-zero when the check reports a job.
+- **R5** `launchd-job check` MUST skip a job whose Label matches a glob in the launchd-name-lint ignore file.
 
 ## Scope
 
 - **Applies to**: installer scripts in every layer that create a per-user launchd job, and the jobs in `~/Library/LaunchAgents`
-- **Excludes**: jobs that other vendors install; `launchd-job check` reports them, and the user decides.
+- **Excludes**: jobs that other software writes and rewrites itself. The user records each such Label glob in the launchd-name-lint ignore file (`~/.config/launchd-name-lint/ignore`), and `launchd-job check` skips it. A vendor job not listed there is still reported.
 
 ## Rationale
 
@@ -51,6 +52,7 @@ grep -rn "launchctl bootstrap\|Library/LaunchAgents" <repo>   # R1: only launchd
 | R2 | `tests/launchd-job.bats` |
 | R3 | manual: `scripts/verify.sh` section 3 |
 | R4 | manual: `grep` installers for direct plist writes or `launchctl bootstrap` calls |
+| R5 | `tests/launchd-job.bats` |
 
 ## Exceptions
 

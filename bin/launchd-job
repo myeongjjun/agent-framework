@@ -21,12 +21,17 @@ job its own launcher file named after the job, so the list shows that name.
       Report every job (default: all <agents>/*.plist) whose executable file
       name is an interpreter (bash, sh, zsh, python3, node, env, ...). Such a
       job is shown as that interpreter's name. Exit 1 when one is found.
+      A job whose Label matches a glob in the launchd-name-lint ignore file
+      (${XDG_CONFIG_HOME:-~/.config}/launchd-name-lint/ignore, or
+      $LAUNCHD_NAME_LINT_IGNORE) is skipped: other software writes and
+      rewrites that job itself, and the user recorded it there.
 
 Paths: <agents> = $LAUNCHD_JOB_AGENTS or ~/Library/LaunchAgents,
        <launchers> = $LAUNCHD_JOB_LAUNCHERS or ~/.local/libexec/launchd-jobs.
 Exit 0 ok, 1 check found jobs / launchctl failed, 2 usage or bad plist.
 """
 import os
+import fnmatch
 import plistlib
 import re
 import shlex
@@ -172,15 +177,31 @@ def cmd_uninstall(argv):
     return 0
 
 
+def ignore_globs():
+    path = os.environ.get("LAUNCHD_NAME_LINT_IGNORE") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "launchd-name-lint", "ignore")
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return []
+    return [g for g in (l.split("#", 1)[0].strip() for l in lines) if g]
+
+
 def cmd_check(argv):
     paths = [Path(a) for a in argv] or sorted(agents_dir().glob("*.plist"))
+    globs = ignore_globs()
     bad = 0
     for p in paths:
         try:
             job = plistlib.loads(p.read_bytes())
         except Exception:
             continue  # not ours to judge; launchd ignores it too
-        exe = executable(job) if isinstance(job, dict) else ""
+        if not isinstance(job, dict):
+            continue
+        if any(fnmatch.fnmatchcase(str(job.get("Label", "")), g) for g in globs):
+            continue  # another program owns and rewrites this job (ignore file)
+        exe = executable(job)
         if exe and is_interpreter(exe):
             bad += 1
             print(f"{p}: runs as '{os.path.basename(exe)}', so macOS shows it under that name"
