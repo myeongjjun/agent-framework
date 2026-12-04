@@ -227,8 +227,22 @@ python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace
 bin/l1-leak-check                    # outgoing commits, default origin/main..HEAD
 bin/l1-leak-check --tree             # current contents of tracked files
+uv run --with pytest pytest -q tests/test_l1_leak_check.py
 claude plugin test cmux/brief-mod    # mod tests, including rendered band/Desk view checks
 ```
+
+The leak checker derives repository names from `orch-local.md`, the adjacent
+`orch-areas.md`, and immediate siblings of the main checkout. It also reads live
+cmux workspace and pane titles across all windows. Titles stay whole; plain-word
+titles require a quoted name or title assignment. Format placeholders and invented
+fixture titles do not become banned words. Use `--words` to inspect provenance.
+Plain-word sibling repository names also require name syntax, unless a profile
+explicitly references that repository. Existing public desk vocabulary is excluded.
+`L1_LEAK_PROFILE` and `L1_LEAK_AREAS` select local profile files;
+`L1_LEAK_L2` replaces repository discovery with colon-separated paths.
+Unavailable desktop data produces a warning while other checks continue; closed
+or renamed titles are not discoverable from the live desktop. The checker uses
+only Python's standard library, so it needs no additional dependencies.
 
 The Bats suite stubs cmux and uses temporary homes. Live smoke checks in
 `tests/live-smoke.sh` need a desktop and authenticated CLIs and are not run by CI.
