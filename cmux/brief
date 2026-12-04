@@ -29,7 +29,7 @@
   brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
                             --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
-  brief decisions [--json|--check|--import-doc]
+  brief decisions [--json|--check|--import-doc] [--all|--panel ID]
                             열린 pane 또는 오늘까지 기한이 도래한 질문. --check 는 끊긴 문서 연결이 있으면 실패한다.
                             --import-doc 은 기존 문서 질문을 한 번만 가져온다. 조회는 기록을 바꾸지 않는다.
   brief backlog [list|add|promote <ID>|drop <ID>]
@@ -1230,6 +1230,8 @@ def decision_line(r: dict) -> str:
     marker = f" <!-- brief-decision:{r['id']} panel:{r['panel']} -->"
     if r["id"].startswith("legacy:"):
         marker = ""
+    if r.get("count", 1) > 1:
+        marker = (f" · 외 {r['count'] - 1}건 · 전체: `brief decisions --panel {r['panel']}`" + marker)
     if r.get("source_text"):
         text = r["source_text"]
         if r["panel"]:
@@ -1242,6 +1244,34 @@ def decision_line(r: dict) -> str:
     if r.get("due"):
         fields.append("기한: " + r["due"])
     return " · ".join(fields) + marker
+
+
+def decision_rows(records: list[dict]) -> list[dict]:
+    """Collapse panes above three records, retaining identities in the source list."""
+    groups: dict[str, list[dict]] = {}
+    for record in records:
+        if record["panel"]:
+            groups.setdefault(record["panel"], []).append(record)
+    collapsed = {}
+    for panel, group in groups.items():
+        # Legacy prose has no stored copy yet; keep every row until explicit import.
+        if len(group) <= 3 or any(r["id"].startswith("legacy:") for r in group):
+            continue
+        representative = min(group, key=lambda r: (
+            bool(r.get("answered_at")), r.get("due") or "9999-12-31",
+        ))
+        row = dict(representative, count=len(group))
+        row["text"] = decision_line(row)
+        collapsed[panel] = row
+    rows, seen = [], set()
+    for record in records:
+        panel = record["panel"]
+        if panel not in collapsed:
+            rows.append(record)
+        elif panel not in seen:
+            rows.append(collapsed[panel])
+            seen.add(panel)
+    return rows
 
 
 def decision_view(data: dict | None = None) -> dict:
@@ -1297,7 +1327,8 @@ def decision_view(data: dict | None = None) -> dict:
             reason = "closed_row"
         if reason:
             issues.append({"reason": reason, "id": ident, "panel": panel, "text": text})
-    return {"managed": True, "decisions": active, "backlog": len(backlog), "deferred": backlog, "issues": issues}
+    return {"managed": True, "decisions": active, "rows": decision_rows(active),
+            "backlog": len(backlog), "deferred": backlog, "issues": issues}
 
 
 def decisions_cmd(argv: list[str]) -> None:
@@ -1307,7 +1338,14 @@ def decisions_cmd(argv: list[str]) -> None:
     mode.add_argument("--json", action="store_true")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--import-doc", action="store_true")
+    display = p.add_mutually_exclusive_group()
+    display.add_argument("--all", action="store_true", help="expand every active record")
+    display.add_argument("--panel", help="expand active records for one panel ID")
     a = p.parse_args(argv)
+    if (a.all or a.panel is not None) and (a.check or a.import_doc):
+        p.error("--all/--panel 은 목록 조회에만 쓸 수 있습니다")
+    if a.panel is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", a.panel):
+        p.error("panel id 형식이 잘못되었습니다")
     if a.import_doc:
         print(f"문서 가져오기 {import_decision_doc()}건")
         return
@@ -1316,11 +1354,15 @@ def decisions_cmd(argv: list[str]) -> None:
         for r in view["issues"]:
             print(f"{r['reason']}: {r['id'] or r['panel']} {r['text']}")
         sys.exit(bool(view["issues"]))
+    if a.panel is not None:
+        view["decisions"] = [r for r in view["decisions"] if r["panel"] == a.panel.lower()]
+    if a.all or a.panel is not None:
+        view["rows"] = view["decisions"]
     if a.json:
         print(json.dumps(view, ensure_ascii=False))
     else:
         print("## 결정 필요")
-        print("\n".join(r["text"] for r in view["decisions"]) or "없음")
+        print("\n".join(r["text"] for r in view["rows"]) or "없음")
         print(f"\n보관 {view['backlog']}건")
 
 

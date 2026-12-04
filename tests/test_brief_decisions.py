@@ -422,3 +422,128 @@ def test_duplicate_stable_key_is_ambiguous(brief):
     path.write_text(json.dumps(state))
     with pytest.raises(SystemExit, match="invalid stable decision key"):
         brief.load_decisions()
+
+
+@pytest.mark.parametrize("size", [0, 1, 3, 4, 37, 64])
+def test_pane_summary_keeps_individual_records(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture, size: int,
+) -> None:
+    """Only large pane groups collapse; JSON identities remain available to callers."""
+    monkeypatch.setattr(brief, "cmux_current", lambda: {"items": [
+        {"label": "Batch", "projections": [{"panel_id": "pane-a"}]},
+        {"label": "Other", "projections": [{"panel_id": "pane-b"}]},
+    ]})
+    for n in range(size):
+        add(brief, f"Proposal {n}?", "--key", f"batch:row:{n}")
+    add(brief, "Other?", "--panel", "pane-b")
+    before = Path(brief.DECISIONS).read_bytes()
+    capsys.readouterr()
+    brief.decisions_cmd([])
+    section = capsys.readouterr().out
+    rows = [line for line in section.splitlines() if line.startswith("- ")]
+    assert len(rows) == (1 if size > 3 else size) + 1
+    if size > 3:
+        assert f"외 {size - 1}건" in rows[0]
+        assert "brief decisions --panel pane-a" in rows[0]
+    document(brief, section.removeprefix("## 결정 필요\n"))
+    with pytest.raises(SystemExit) as checked:
+        brief.decisions_cmd(["--check"])
+    assert checked.value.code == 0
+    assert Path(brief.DECISIONS).read_bytes() == before
+    assert brief.import_decision_doc() == 0
+    # Import changes its one-shot flag only; rendered summary rows add no records.
+    assert len(brief.load_decisions()["items"]) == size + 1
+    capsys.readouterr()
+    brief.decisions_cmd(["--json"])
+    view = json.loads(capsys.readouterr().out)
+    assert len(view["decisions"]) == size + 1
+    assert len(view["rows"]) == len(rows)
+    assert [r.get("key") for r in view["decisions"][:size]] == [f"batch:row:{n}" for n in range(size)]
+    for flags, expected in [(["--all"], size + 1), (["--panel", "PANE-A"], size), (["--panel", "unknown"], 0)]:
+        brief.decisions_cmd(flags)
+        lines = capsys.readouterr().out.splitlines()
+        assert len([line for line in lines if line.startswith("- ")]) == expected
+        brief.decisions_cmd(["--json", *flags])
+        expanded = json.loads(capsys.readouterr().out)
+        assert len(expanded["rows"]) == len(expanded["decisions"]) == expected
+        assert all(r.get("count", 1) == 1 for r in expanded["rows"])
+    if size:
+        # A keyed consumer can still resolve one hidden record to its original ID.
+        target = next(r for r in view["decisions"] if r.get("key") == f"batch:row:{size - 1}")
+        brief.ask_cmd(["--clear", target["id"]])
+        assert len(brief.load_decisions()["items"]) == size
+    assert all("count" not in r for r in brief.load_decisions()["items"])
+
+
+@pytest.mark.parametrize("args", [
+    ["--panel", ""], ["--panel", "bad panel"], ["--panel", "pane-a", "--all"],
+    ["--panel", "pane-a", "--check"], ["--all", "--import-doc"],
+])
+def test_summary_invalid_modes_do_not_write(brief: types.ModuleType, args: list[str]) -> None:
+    before = brief.load_decisions()
+    with pytest.raises(SystemExit) as error:
+        brief.decisions_cmd(args)
+    assert error.value.code == 2
+    assert brief.load_decisions() == before
+
+
+def test_summary_import_clear_and_hidden_record_validation(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Import keeps every legacy question; clearing a summary ID resolves only one."""
+    monkeypatch.setattr(brief, "cmux_current", lambda: {"items": [
+        {"label": "Batch", "projections": [{"panel_id": "pane-a"}]},
+    ]})
+    Path(brief.PLAN).write_text(json.dumps({"items": [{"panel": "pane-a"}]}))
+    doc = document(brief, "\n".join(f"- Question {n}? — Batch(1번)" for n in range(4)))
+    assert len(brief.decision_view()["rows"]) == 4
+    assert brief.import_decision_doc() == 4
+    view = brief.decision_view()
+    assert len(view["rows"]) == 1
+    doc.write_text("## 결정 필요\n" + view["rows"][0]["text"])
+    assert brief.import_decision_doc() == 0
+    assert brief.decision_view()["issues"] == []
+    brief.ask_cmd(["--clear", view["rows"][0]["id"]])
+    view = brief.decision_view()
+    assert len(view["rows"]) == 3
+    assert all(r.get("count", 1) == 1 for r in view["rows"])
+    assert [r["reason"] for r in view["issues"]] == ["stale_row"]
+    doc.write_text("## 결정 필요\n" + "\n".join(r["text"] for r in view["rows"]))
+    add(brief, "New question?")
+    view = brief.decision_view()
+    assert len(view["rows"]) == 1
+    hidden_id = view["decisions"][-1]["id"]
+    brief.ask_cmd(["--clear", hidden_id])
+    assert len(brief.decision_view()["decisions"]) == 3
+    monkeypatch.setattr(brief, "cmux_current", lambda: {"items": []})
+    closed = [r for r in brief.decision_view()["issues"] if r["reason"] == "closed_record"]
+    assert len(closed) == 3
+
+
+def test_summary_urgency_and_independent_ownerless_records(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unanswered questions win, then earliest due date, with stable ties."""
+    monkeypatch.setattr(brief, "cmux_current", lambda: {"items": [
+        {"label": "Batch", "projections": [{"panel_id": "pane-a"}]},
+    ]})
+    for question, due in [("First?", ""), ("Later?", "2999-01-01"),
+                          ("Urgent?", "2000-01-01"), ("Tied?", "2000-01-01")]:
+        add(brief, question, *(["--due", due] if due else []))
+    for n in range(4):
+        add(brief, f"Ownerless {n}?", "--no-session", "--due", "2000-01-01")
+    before = Path(brief.DECISIONS).read_bytes()
+    view = brief.decision_view()
+    assert len(view["rows"]) == 5
+    assert view["rows"][0]["question"] == "Urgent?"
+    assert view["rows"][0]["count"] == 4
+    assert brief.decision_binding(view["rows"][0]["text"], []) == ("a3", "pane-a", True)
+    records = view["decisions"]
+    records[2]["answered_at"] = "12:00"
+    assert brief.decision_rows(records)[0]["question"] == "Tied?"
+    for record in records:
+        record["due"] = ""
+        record["answered_at"] = ""
+    assert brief.decision_rows(records)[0]["question"] == "First?"
+    assert Path(brief.DECISIONS).read_bytes() == before

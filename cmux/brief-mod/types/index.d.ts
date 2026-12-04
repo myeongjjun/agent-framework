@@ -2,7 +2,7 @@ export type TodoItem = { n: number; panel: string; title: string; do: string; do
 
 export type AskRow = {
   id: string; panel: string; question: string; options: string[]; recommendation: string
-  due: string; n: number; answered_at: string
+  due: string; n: number; answered_at: string; count?: number
 }
 
 // `brief board --json` 한 줄의 7일 값: 오늘까지 달력 날짜 순, 기록이 없는 날은 null.
