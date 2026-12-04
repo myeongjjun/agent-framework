@@ -62,6 +62,36 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
   [[ "$output" == *"in sync"* ]]
 }
 
+@test "desk edit paths name regular local files after install and reinstall" {
+  "$INSTALL" >/dev/null
+  for pass in fresh reinstall; do
+    python3 - "$HOME/.claude/agents/orch.md" "$pass" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+definition = Path(sys.argv[1]).read_text()
+for name in ("orch-lessons.md", "orch-writing.md", "orch-areas.md"):
+    paths = set(re.findall(r"`(~/[^`\n]+/" + re.escape(name) + r")`", definition))
+    assert len(paths) == 1, (name, paths)
+    path = Path(paths.pop()).expanduser()
+    assert path.is_file() and not path.is_symlink(), path
+    alias = Path.home() / ".config/cmux" / name
+    assert alias.samefile(path), (alias, path)
+    marker = "<!-- local edit survives reinstall -->\n"
+    if sys.argv[2] == "fresh":
+        with path.open("a") as stream:
+            stream.write(marker)
+    else:
+        assert path.read_text().endswith(marker), path
+PY
+    [ "$?" -eq 0 ]
+    if [ "$pass" = fresh ]; then
+      "$INSTALL" >/dev/null
+    fi
+  done
+}
+
 @test "re-running install changes nothing" {
   "$INSTALL" >/dev/null
   before="$(cd "$HOME" && find .claude .codex .local/bin -print0 | sort -z | xargs -0 ls -ld | awk '{print $1, $NF}'; cat .claude/.framework-owned)"

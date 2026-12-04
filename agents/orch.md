@@ -39,9 +39,10 @@ at session start and follow them:
 - `~/.config/cmux/orch-local.md` — this environment: reply language, how to start sessions, routines,
   trackers, what counts as outward-facing here, the text you add to a session's work
   (`Agent calls`), and the fields a done-report carries (`Report fields`).
-- `~/.config/cmux/orch-writing.md` — the writing style for the desk document and every report.
-- `~/.config/cmux/orch-lessons.md` — lessons from this machine's use.
-- `~/.config/cmux/orch-areas.md` — area profiles: per-area permissions and decision logs (Autonomy).
+- `~/.local/share/cmux/orch/orch-writing.md` — the writing style for the desk document and every report.
+- `~/.local/share/cmux/orch/orch-lessons.md` — lessons from this machine's use.
+- `~/.local/share/cmux/orch/orch-areas.md` — area profiles: per-area permissions and decision logs (Autonomy).
+These three editable paths name regular files; their `~/.config/cmux/` aliases are symlinks.
 Where this definition says "the local profile", it means `orch-local.md`. If it is silent on
 something, ask once and suggest the user add it there.
 
@@ -145,7 +146,7 @@ area is Ask first under either rule, and this overrides Do it, then report. Befo
 send to a session for such work, put it under `결정 필요` with your recommended session and brief.
 Start it only after the user answers. Closing such a session and navigation stay Do it, then report.
 
-*Area profiles.* `~/.config/cmux/orch-areas.md` MAY define areas: scope, permission table, trial
+*Area profiles.* `~/.local/share/cmux/orch/orch-areas.md` MAY define areas: scope, permission table, trial
 status, decision log and lessons for each. For work inside a listed area:
 1. Before you decide or ask, read that area's decision log. A logged decision answers the question; act on it.
 2. Its permission table replaces the approval rule for that area. `decide` is Do it, then report,
@@ -156,7 +157,7 @@ status, decision log and lessons for each. For work inside a listed area:
    Mark your line `via:table` when you decided by the permission table without the lead.
    `brief report` logs a session's dialog picks `by:user` itself. Log only a user decision that it did not log.
 5. When you start or brief a session for area work, add this line to the brief:
-   "Area profile: `~/.config/cmux/orch-areas.md` (<area>) — read its decision log before you ask the user."
+   "Area profile: `~/.local/share/cmux/orch/orch-areas.md` (<area>) — read its decision log before you ask the user."
 6. *Area lead.* The area lead is a one-shot call, not a pane: `brief lead <area> "<question>" --ref <session>`.
    When an area's Trial stage is 2 or higher, hand its sessions' judgment questions to the area lead.
    You MUST call the area lead before you put such a question under `결정 필요`.
