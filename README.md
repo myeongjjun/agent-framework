@@ -112,6 +112,12 @@ and who closes a finished pane.
 - **Area lead.** `brief lead <area> <question|-> [--kind K] [--ref R] [--json] [--dry-run]`
   reads the local area profile and returns a decision, advice or escalation.
   `--dry-run` checks boundaries and prints the prompt without calling a model.
+  Exit 1 reports a call/input failure; the desk follows the existing permission
+  table without the lead. CLI failures show the executable/model and actual
+  error, including errors nested in JSON output. A sandbox can hide stored
+  Claude authentication: compare `claude auth status` in that environment and
+  a normal terminal before treating it as a logged-out account. The command
+  does not change authentication or retry outside the sandbox.
   `brief decided` records a user's decision in that area's Decision log;
   `agent-scout measure lead` compares recorded user choices with lead advice.
   See the [area-lead design](docs/area-lead-design.md).
@@ -222,6 +228,7 @@ tests/run.sh                         # parallel Bats suite (requires bats)
 uv run --with pytest pytest -q tests/test_shared_tree_check.py tests/test_agent_scout.py
 uv run --with pytest pytest -q tests/test_brief_resume.py  # resumed pane tracking
 uv run --with pytest pytest -q tests/test_brief_decisions.py  # decision records and reconciliation
+uv run --offline --with pytest pytest -q tests/test_brief_lead.py  # model failure diagnostics
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace
