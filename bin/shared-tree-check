@@ -58,6 +58,10 @@ Codex evidence, from the rollouts under ${CODEX_HOME:-~/.codex}/sessions
 (override with $SHARED_TREE_CODEX_TRANSCRIPTS): FileChange items (apply_patch),
 which name each changed file by absolute path (and move_path for a rename);
 the session is the item's thread_id. A failed or declined patch does not count.
+Consecutive completed updates by one session on one path cancel when their
+unified hunks are exact inverses, including line positions and context. Both
+updates must fall inside the file's commit window. Renames, unsupported diffs,
+and other evidence remain ownership hits.
 Codex shell commands (sed -i, python, ...) record no file list, so edits made
 that way are not seen.
 
@@ -340,6 +344,41 @@ def epoch(ts):
         return None
 
 
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: .*)?\n?")
+DiffSide = tuple[tuple[int, tuple[str, ...]], ...]
+
+
+def diff_sides(diff: object) -> tuple[DiffSide, DiffSide] | None:
+    """Read complete unified hunks; unknown or malformed diffs cannot cancel."""
+    if not isinstance(diff, str) or not diff:
+        return None
+    lines = diff.splitlines(keepends=True)
+    before, after = [], []
+    index = 0
+    while index < len(lines):
+        header = HUNK.fullmatch(lines[index])
+        if not header:
+            return None
+        old_start, old_count, new_start, new_count = header.groups()
+        old, new = [], []
+        index += 1
+        while index < len(lines) and not lines[index].startswith("@@ "):
+            line = lines[index]
+            # Unsupported metadata (including no-newline markers) stays evidence.
+            if line[:1] not in (" ", "-", "+"):
+                return None
+            if line[0] in " -":
+                old.append(line[1:])
+            if line[0] in " +":
+                new.append(line[1:])
+            index += 1
+        if len(old) != int(old_count or 1) or len(new) != int(new_count or 1):
+            return None
+        before.append((int(old_start), tuple(old)))
+        after.append((int(new_start), tuple(new)))
+    return tuple(before), tuple(after)
+
+
 def main():
     if os.environ.get("SHARED_TREE_OK") == "1":
         return 0
@@ -434,6 +473,7 @@ def main():
 
     cdir = os.environ.get("SHARED_TREE_CODEX_TRANSCRIPTS") or os.path.join(
         os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
+    codex = {}  # (session, path) -> chronological changes within the commit window
     for tf in glob.glob(os.path.join(cdir, "**", "*.jsonl"), recursive=True):
         try:
             if os.path.getmtime(tf) <= oldest:
@@ -460,9 +500,27 @@ def main():
                 continue
             changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}
             for path, ch in changes.items():
-                hit(sid, when, path, tf)
+                if sid not in me and path in since and since[path] < when <= until:
+                    sides = None
+                    if (item.get("status") == "completed" and isinstance(ch, dict)
+                            and ch.get("type") == "update" and not ch.get("move_path")):
+                        sides = diff_sides(ch.get("unified_diff"))
+                    codex.setdefault((sid, path), []).append((when, tf, sides))
                 if isinstance(ch, dict) and ch.get("move_path"):
                     hit(sid, when, ch["move_path"], tf)
+
+    for (sid, path), edits in codex.items():
+        pending = []
+        for edit in sorted(edits, key=lambda entry: entry[0]):
+            sides = edit[2]
+            # Cancel only adjacent exact inverses for this session and path.
+            # Unknown changes remain barriers, and other evidence is never erased.
+            if sides is not None and pending and pending[-1][2] == sides[::-1]:
+                pending.pop()
+            else:
+                pending.append(edit)
+        for when, tf, _ in pending:
+            hit(sid, when, path, tf)
 
     if not hits:
         return 0

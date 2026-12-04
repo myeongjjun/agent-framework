@@ -172,6 +172,7 @@ need cmux and the corresponding Claude/Codex CLI; launchd operations require mac
 
 ```bash
 tests/run.sh                         # parallel Bats suite (requires bats)
+uv run --with pytest pytest -q tests/test_shared_tree_check.py  # ownership regressions
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace
