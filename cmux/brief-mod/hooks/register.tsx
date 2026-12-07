@@ -52,13 +52,15 @@ export function parseDecision(text: string): Decision {
   return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
 }
 
-type QueueRow = Decision & { key: string; panel: string; answered: string; verb: string; legacy: boolean }
+type QueueRow = Decision & { key: string; panel: string; answered: string; verb: string; legacy: boolean; count?: number }
+
+const rowLabel = (r: QueueRow): string => r.head + ((r.count ?? 1) > 1 ? ` · 외 ${(r.count ?? 1) - 1}건` : '')
 
 // Structured fields are never round-tripped through the Markdown display format.
 export function queue(view: DeskView): QueueRow[] {
   if (view.asks !== null) return view.asks.map(r => ({
     key: r.id, panel: r.panel, head: r.question, n: r.n, options: r.options, late: '',
-    answered: r.answered_at, verb: r.panel ? '답' : '고름', legacy: false,
+    answered: r.answered_at, verb: r.panel ? '답' : '고름', legacy: false, count: r.count,
   }))
   const today = new Date().toLocaleDateString('sv-SE')
   return view.decisions.flatMap((text, i) => {
@@ -78,7 +80,8 @@ export function parseAsks(value: unknown): AskRow[] | null {
   if (new Set(value.map(r => r.id)).size !== value.length) return null
   return value.map(r => ({ id: r.id, panel: r.panel, question: r.question, options: r.options,
     recommendation: r.recommendation, due: r.due, n: Number.isInteger(r.n) ? r.n : 0,
-    answered_at: typeof r.answered_at === 'string' ? r.answered_at : '' }))
+    answered_at: typeof r.answered_at === 'string' ? r.answered_at : '',
+    count: Number.isInteger(r.count) && r.count > 0 ? r.count : 1 }))
 }
 
 // 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
@@ -276,7 +279,7 @@ export function parseDesk(raw: string): DeskView {
   view.evals = parseEvals(evalsPart)
   try {
     const state = JSON.parse(decisionsPart)
-    const asks = parseAsks(state.decisions)
+    const asks = parseAsks(state.rows ?? state.decisions)
     if (state.managed === true && asks !== null && Number.isInteger(state.backlog) && state.backlog >= 0) {
       view.asks = asks
       view.backlog = state.backlog
@@ -462,7 +465,7 @@ export const register: Register = on => {
         {dec && (
           <Text wrap="truncate-end">
             <Text color="warning" bold>{`▶ ${at + 1}/${open.length} `}</Text>
-            <Text bold>{`${dec.n > 0 ? `${dec.n}번 ` : ''}${dec.head}`}</Text>
+            <Text bold>{`${dec.n > 0 ? `${dec.n}번 ` : ''}${rowLabel(dec)}`}</Text>
           </Text>
         )}
         {dec && (
@@ -629,7 +632,7 @@ export const register: Register = on => {
                       <Text color="warning" bold>{k === at ? '▶' : ' '}</Text>
                       <Text bold>{String(k + 1).padStart(3)} </Text>
                       <Text color="warning">{pad(verb, 5)}</Text>
-                      {`${d.n > 0 ? `${d.n}번 ` : ''}${d.head}`}
+                      {`${d.n > 0 ? `${d.n}번 ` : ''}${rowLabel(d)}`}
                       {tail ? <Text dimColor>{`  ${tail}`}</Text> : null}
                     </Text>
                   </Button>
@@ -639,8 +642,9 @@ export const register: Register = on => {
             )
           })}
           {answered.map(d => (
-            <Text key={`dec-${d.key}`} wrap="wrap" dimColor>{`  ✓ ${d.n ? `${d.n}번 ` : ''}${d.head} · ${ANSWERED} (${d.answered.slice(-5)} 입력)`}</Text>
+            <Text key={`dec-${d.key}`} wrap="wrap" dimColor>{`  ✓ ${d.n ? `${d.n}번 ` : ''}${rowLabel(d)} · ${ANSWERED} (${d.answered.slice(-5)} 입력)`}</Text>
           ))}
+          {rows.some(d => (d.count ?? 1) > 1) && <Text dimColor>전체 목록: brief decisions --all</Text>}
           <Text dimColor>{`보관 ${view.backlog}건`}</Text>
         </Box>
 

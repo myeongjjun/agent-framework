@@ -358,3 +358,64 @@ codex_box() { printf '› %s\n\n  ? for shortcuts                               
   [ "$status" -eq 0 ]
   [[ "$output" == *DELIVERED* ]] || false
 }
+
+@test "codex: a visible first character before a wrapped paste completes the count" {
+  MSG="Reply: $(printf '가나다 sample text %.0s' $(seq 1 200))end."
+  local n; n="$(printf '%s' "$MSG" | python3 -c 'import sys; print(len(sys.stdin.read()))')"
+  export PANE_DELIVER_INLINE_MAX=100000 CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box $'R\n  [Pasted Content '"$((n - 1)) chars]")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  LC_ALL=C deliver
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'send-key .* enter' "$CMUX_STUB_LOG")" -eq 1 ]
+}
+
+@test "codex: a wrapped placeholder label and final character are submitted" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box $'[Pasted Content\n  '"$(( ${#MSG} - 1 ))"$' chars]\n  t')" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  deliver
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'send-key .* enter' "$CMUX_STUB_LOG")" -eq 1 ]
+}
+
+@test "codex: one genuinely missing character is still refused" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "[Pasted Content $(( ${#MSG} - 1 )) chars]")"
+  deliver
+  [ "$status" -eq 5 ]
+  ! grep -q 'send-key .* enter' "$CMUX_STUB_LOG"
+}
+
+@test "codex: a visible prefix does not grant an extra missing character" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "d[Pasted Content $(( ${#MSG} - 2 )) chars]")"
+  deliver
+  [ "$status" -eq 5 ]
+  ! grep -q 'send-key .* enter' "$CMUX_STUB_LOG"
+}
+
+@test "codex: spaces in the visible prefix count toward a complete paste" {
+  local pre="done-request: "
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box "${pre}[Pasted Content $(( ${#MSG} - ${#pre} )) chars]")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  deliver
+  [ "$status" -eq 0 ]
+}
+
+@test "codex: a wrapped prefix that differs from the message is not proof" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box $'X\n  [Pasted Content '"$(( ${#MSG} - 1 )) chars]")"
+  deliver
+  [ "$status" -eq 5 ]
+  ! grep -q 'send-key .* enter' "$CMUX_STUB_LOG"
+}
+
+@test "codex: a placeholder label can wrap between Pasted and Content" {
+  export CMUX_STUB_SCREEN="$CODEX_IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2="$(codex_box $'[Pasted\n  Content '"${#MSG} chars]")" \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3="$CODEX_WORKING"
+  deliver
+  [ "$status" -eq 0 ]
+}

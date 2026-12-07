@@ -618,7 +618,16 @@ def check_pane_root(rule):
             f"to sib's trusted-dirs (scripts/install.sh adds it for the default root). No meeting was held.", 6)
 
 
-def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
+def write_call_state(work: str, state: str, error: str | None = None) -> None:
+    """Atomically publish the caller's state, independently of member-written answers."""
+    path = os.path.join(work, "call.json")
+    with open(path + ".tmp", "w") as out:
+        json.dump({"state": state, "error": error, "at": time.time()}, out)
+    os.replace(path + ".tmp", path)
+
+
+def run_pane(who: str, runner: str, agent: str | None, model: str | None,
+             rnd: str, prompt: str, key: str, schema: dict) -> list:
     """start the member on a pane in the committee's own cmux workspace (the first pane of a meeting creates
     it, so member panes do not squeeze the caller's workspace). The pane works in a folder under `root`
     (sib pre-trusts it: see check_pane_root), reads task.md and writes answer.json; a copy stays in the HR record."""
@@ -627,6 +636,17 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
     name = f"{today().isoformat()}-{who}-{rnd}-{os.getpid()}"
     work = os.path.join(pane_root(PANES["rule"]), name)
     os.makedirs(work, exist_ok=True)
+    write_call_state(work, "starting")
+    try:
+        return run_pane_call(work, who, runner, agent, model, rnd, prompt, key, schema)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        write_call_state(work, "failed", str(exc))
+        raise
+
+
+def run_pane_call(work: str, who: str, runner: str, agent: str | None,
+                  model: str | None, rnd: str, prompt: str, key: str, schema: dict) -> list:
+    """Spawn a member and archive its answer only after the caller accepts it."""
     task, out = os.path.join(work, "task.md"), os.path.join(work, "answer.json")
     body = agent_body(agent) if agent else ""
     open(task, "w").write(f"{body}\n\n---\n\n{prompt}\n\n---\nAnswer format (JSON Schema):\n{json.dumps(schema)}\n")
@@ -664,6 +684,7 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
     if p.returncode != 0:
         raise RuntimeError(f"{who}: sib spawn failed (exit {p.returncode}, pane `{slug_}` may be open): "
                            f"{(p.stderr or p.stdout).strip()[-300:] or '(no output)'}")
+    write_call_state(work, "running")
     deadline = time.time() + float(E("AGENT_SCOUT_TIMEOUT", "900"))
     while time.time() < deadline:
         if os.path.exists(out):
@@ -673,7 +694,8 @@ def run_pane(who, runner, agent, model, rnd, prompt, key, schema):
             except (RuntimeError, ValueError):
                 nap(5)
                 continue
-            keep = os.path.join(HR, "run", name)
+            keep = os.path.join(HR, "run", os.path.basename(work))
+            write_call_state(work, "answered")
             shutil.copytree(work, keep, dirs_exist_ok=True)
             shutil.rmtree(work, ignore_errors=True)
             with PANES["lock"]:
@@ -2679,7 +2701,7 @@ def open_panes():
 
 
 def member_calls(pid, root):
-    """{(who, round): {dir, task, answer}} for one meeting, from the work folders (`root`, while the member
+    """{(who, round): {dir, task, answer, call}} for one meeting, from work folders (`root`, while the member
     works) and their copies in the HR record (after the answer)."""
     calls = {}
     for base in (os.path.join(HR, "run"), os.path.expanduser(root)):
@@ -2687,7 +2709,18 @@ def member_calls(pid, root):
             m = RUN_DIR.match(os.path.basename(d))
             if not m or int(m.group(4)) != pid:
                 continue
-            calls[(m.group(2), m.group(3))] = {"dir": d, "task": os.path.join(d, "task.md"), "answer": os.path.join(d, "answer.json")}
+            try:
+                with open(os.path.join(d, "call.json")) as source:
+                    state = json.load(source)
+                if not isinstance(state, dict):
+                    state = {}
+            except FileNotFoundError:
+                # Legacy archives were copied only after acceptance; work folders prove no acceptance.
+                state = {"state": "answered"} if base == os.path.join(HR, "run") else {}
+            except (OSError, ValueError):
+                state = {}
+            calls[(m.group(2), m.group(3))] = {"dir": d, "task": os.path.join(d, "task.md"),
+                                             "answer": os.path.join(d, "answer.json"), "call": state}
     return calls
 
 
@@ -2748,13 +2781,19 @@ def board_meeting(mt, members, rule, panes, now):
             state, pane, took, said = "대기", "-", "-", ("위원 답을 기다리는 중" if who == "judge" else "아직 안 불림")
         else:
             t0, t1 = mtime(c["task"]), mtime(c["answer"])
-            said = answer_line(rnd, c["answer"]) if t1 else None
+            call = c["call"]
+            said = answer_line(rnd, c["answer"]) if t1 and call.get("state") == "answered" else None
             state = "답함" if said else "작업 중"
             done += who != "judge" and bool(said)
             took = ago((t1 if said else now) - t0)
             name = f"scout-{who}-{rnd}-{mt['pid'] % 10000}"
             pane = "?" if panes is None else ("열림" if name in panes else "닫힘")
             said = said or "-"
+            if call.get("state") == "failed":
+                state, said = "실패", " ".join(str(call.get("error") or "호출 실패").split())
+                took = ago(call.get("at", now) - t0)
+            elif t1 and call.get("state") not in ("starting", "running", "answered"):
+                state, said = "확인 필요", "답변 파일 있음 · 호출 수락 여부 미확인"
         out.append(f"  {pad(label, 10)} {pad(model, 20)} {pad(ROUND_KO[rnd], 5)}{pad(state, 8)} 창 {pad(pane, 5)}"
                    f"{took:>9}  {said}")
     out.insert(3 if mt["roles"] else 2, f"  위원 {done}/{len(on)} 답함")

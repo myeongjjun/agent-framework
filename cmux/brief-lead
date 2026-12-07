@@ -19,6 +19,7 @@
 
 <영역> 은 절 제목의 앞 글자("A")나 제목 일부("에이전트 도구"). 질문이 `-` 면 표준 입력에서 읽는다.
 --dry-run 은 모델을 부르지 않고 경계 판정과 모델에 넘길 글만 보여 준다.
+종료 코드: 0 결정·권고·dry-run, 1 호출/입력 오류(담당 없이 권한표 적용), 2 권한·시험 거절, 3 사용자에게 넘김.
 시험용 재정의: BRIEF_AREAS, BRIEF_LOCAL(먼저 묻는 영역), BRIEF_LEAD_CMD(모델 대신 실행할 명령:
 표준 입력으로 글을 받고 JSON 을 낸다), BRIEF_LEAD_MODEL(기본 opus), BRIEF_LEAD_NOW(기록 시각 MM-DD HH:MM).
 """
@@ -326,7 +327,40 @@ def prompt_for(title, section, kind, level, question, ref, soft=()):
             f"Question the session asked the user:\n{question.strip()}\n{note}")
 
 
-def run_model(prompt):
+def model_error_text(raw: str) -> str:
+    """Extract CLI error fields before truncating usage-heavy JSON envelopes."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return raw.strip()
+    if not isinstance(data, dict):
+        return raw.strip()
+    parts = []
+    for key in ("result", "errors", "error", "message"):
+        value = data.get(key)
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            if isinstance(item, dict):
+                item = item.get("message")
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+    return "; ".join(parts) or str(data.get("subtype") or "오류 설명 없는 JSON 응답")
+
+
+def model_failure(stdout: str, stderr: str, code: int, label: str) -> RuntimeError:
+    """Describe a failed model call without mistaking sandbox auth for logout."""
+    detail = model_error_text(stdout) or model_error_text(stderr) or "오류 출력 없음"
+    hint = ""
+    if "not logged in" in detail.lower():
+        hint = " 현재 실행 환경에서 Claude 인증을 사용할 수 없습니다."
+        if os.environ.get("CODEX_SANDBOX"):
+            hint += " Codex 샌드박스에서는 저장된 인증에 접근하지 못할 수 있습니다."
+        hint += " 일반 터미널의 `claude auth status`와 비교하세요."
+    return RuntimeError(f"{label} 호출 실패(CLI exit {code}): {one_line(detail, 700)}{hint}")
+
+
+def run_model(prompt: str) -> dict:
+    """Call the configured CLI and surface its actual failure reason."""
     cmd = os.environ.get("BRIEF_LEAD_CMD")
     env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}  # pane 의 에이전트로 잡히지 않게
     if cmd:
@@ -335,10 +369,22 @@ def run_model(prompt):
         argv = ["claude", "-p", "--model", os.environ.get("BRIEF_LEAD_MODEL", "opus"), "--tools", "",
                 "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
                 "--system-prompt", SYSTEM]
-    p = subprocess.run(argv, input=prompt, capture_output=True, text=True, env=env, cwd=tempfile.gettempdir(),
-                       timeout=float(os.environ.get("BRIEF_LEAD_TIMEOUT", "300")))
-    if p.returncode != 0:
-        raise RuntimeError(f"모델 호출 실패(exit {p.returncode}): {(p.stderr or p.stdout).strip()[:300]}")
+    label = (os.path.basename(argv[0]) if cmd else
+             f"claude (model={os.environ.get('BRIEF_LEAD_MODEL', 'opus')})")
+    try:
+        p = subprocess.run(argv, input=prompt, capture_output=True, text=True, env=env, cwd=tempfile.gettempdir(),
+                           timeout=float(os.environ.get("BRIEF_LEAD_TIMEOUT", "300")))
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"{label}: 실행 파일을 PATH에서 찾지 못했습니다") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"{label}: 모델 호출 제한 시간({exc.timeout:g}초)을 넘었습니다") from exc
+    try:
+        envelope = json.loads(p.stdout)
+    except ValueError:
+        envelope = None
+    reported_error = isinstance(envelope, dict) and envelope.get("is_error") is True
+    if p.returncode != 0 or reported_error:
+        raise model_failure(p.stdout, p.stderr, p.returncode, label)
     return parse_reply(p.stdout)
 
 
@@ -494,6 +540,7 @@ def main(argv):
         r = run_model(prompt)
     except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError) as e:
         print(f"영역 담당 호출 실패: {e}", file=sys.stderr)
+        print("종료 코드 1: 영역 담당 없이 기존 권한표를 적용하세요.", file=sys.stderr)
         return 1
     res.update(decision=one_line(r["decision"]), reason=one_line(r.get("reason", "")),
                based_on=[one_line(b, 160) for b in (r.get("based_on") or [])][:5])

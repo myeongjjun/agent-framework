@@ -19,7 +19,8 @@ list at run time from this machine's local profile and never stores it:
 
 Exit 0 clean, 1 hits found, 2 usage or git error.
 Env: L1_LEAK_PROFILE (default ~/.config/cmux/orch-local.md), L1_LEAK_L2 (colon-separated repo
-dirs; replaces repository discovery), L1_LEAK_AREAS (default orch-areas.md beside the profile).
+dirs; replaces repository discovery), L1_LEAK_AREAS (default orch-areas.md beside the profile),
+L1_LEAK_CMUX_TIMEOUT (seconds per cmux call, default 2; the whole lookup gets four times that).
 Unavailable cmux data emits a warning; profile and repository checks still run.
 """
 import json
@@ -32,6 +33,12 @@ import time
 HOME = os.path.expanduser("~")
 PROFILE = os.environ.get("L1_LEAK_PROFILE") or os.path.join(HOME, ".config/cmux/orch-local.md")
 AREAS = os.environ.get("L1_LEAK_AREAS") or os.path.join(os.path.dirname(PROFILE), "orch-areas.md")
+try:
+    CMUX_TIMEOUT = float(os.environ.get("L1_LEAK_CMUX_TIMEOUT") or 2)
+except ValueError:
+    CMUX_TIMEOUT = 2.0
+if not CMUX_TIMEOUT > 0:
+    CMUX_TIMEOUT = 2.0
 
 
 def git(*args, check=True):
@@ -139,7 +146,7 @@ def l2_repos(text: str) -> list[tuple[str, bool]]:
 def cmux_titles() -> list[tuple[str, str]]:
     """Read titles across every window within a bounded desktop lookup budget."""
     titles = []
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 4 * CMUX_TIMEOUT
 
     def call(*args: str) -> str:
         remaining = deadline - time.monotonic()
@@ -147,7 +154,7 @@ def cmux_titles() -> list[tuple[str, str]]:
             raise TimeoutError("desktop lookup budget exceeded")
         result = subprocess.run(
             ["cmux", *args], capture_output=True, text=True, errors="replace",
-            timeout=min(2, remaining), check=True,
+            timeout=min(CMUX_TIMEOUT, remaining), check=True,
         )
         return result.stdout
 

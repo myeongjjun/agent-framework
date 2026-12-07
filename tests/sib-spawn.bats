@@ -63,6 +63,19 @@ SH
 
 # --- --workdir / --cwd ------------------------------------------------------
 
+@test "codex spawn submits a long paste whose first character wraps above its placeholder" {
+  local prompt n
+  prompt="Reply: $(printf '가나다 sample text %.0s' $(seq 1 200))end."
+  n="$(printf '%s' "$prompt" | python3 -c 'import sys; print(len(sys.stdin.read()))')"
+  export CMUX_STUB_SCREEN=$'› \n\n  ? for shortcuts' CMUX_STUB_SCREEN_AFTER_SENDS=2 \
+    CMUX_STUB_SCREEN2=$'› R\n  [Pasted Content '"$((n - 1))"$' chars]\n\n  ? for shortcuts' \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3=$'• Working (esc to interrupt)\n\n› '
+  run env LC_ALL=C "$SIB" spawn wrapped-codex --codex --no-report --workdir "$WORKDIR" -- "$prompt"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'[booted]'* ]] || false
+  [ "$(grep -c 'send-key .* enter' "$CMUX_STUB_LOG")" -eq 2 ]
+}
+
 @test "--workdir starts the sibling in the given path and records it" {
   run "$SIB" spawn wd-test --workdir "$WORKDIR"
   [ "$status" -eq 0 ]

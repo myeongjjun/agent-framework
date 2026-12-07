@@ -136,6 +136,60 @@ deploy_copy() {
   ok "${label} → ${dst}"
 }
 
+# Deploy a tracked file as it is in HEAD, not as it is in the working tree:
+# an edit reaches <dst> only after it is committed and install.sh runs again.
+# The new content is written next to <dst> and moved over it in one rename,
+# so a running reader sees the old file or the new one, never half of it.
+# Ownership follows deploy_copy; a symlink (the pre-copy install) is replaced.
+deploy_committed() {
+  local rel="$1" dst="$2" mode="$3" label="$4" tmp sum dst_sum="" prev
+  if (( DRY_RUN == 1 )); then tmp="$(mktemp)"
+  else
+    mkdir -p "$(dirname "${dst}")"
+    tmp="$(mktemp "$(dirname "${dst}")/.$(basename "${dst}").XXXXXX")"
+  fi
+  if ! git -C "${FRAMEWORK_ROOT}" show "HEAD:${rel}" > "${tmp}" 2>/dev/null; then
+    rm -f "${tmp}"
+    err "${label}: ${rel} is not in a commit of ${FRAMEWORK_ROOT} — commit it, then re-run install.sh"
+    REFUSED=1
+    return 0
+  fi
+  git -C "${FRAMEWORK_ROOT}" diff --quiet HEAD -- "${rel}" \
+    || warn "${label}: ${rel} has uncommitted edits — they reach ${dst} after a commit and install.sh"
+  sum="$(sha "${tmp}")"
+  if [[ -f "${dst}" && ! -L "${dst}" ]]; then
+    dst_sum="$(sha "${dst}")"
+    if [[ "${dst_sum}" == "${sum}" ]]; then
+      rm -f "${tmp}"
+      printf '%s  %s\n' "${sum}" "${dst}" >> "${OWNED_NEW}"
+      ok "${label} (already current)"
+      return 0
+    fi
+    prev="$(owned_sum "${dst}" "${rel}")"
+    if [[ "${dst_sum}" != "${prev}" ]] && (( FORCE == 0 )); then
+      rm -f "${tmp}"
+      err "${label}: ${dst} was not written by this installer. Re-run with --force to overwrite."
+      REFUSED=1
+      return 0
+    fi
+  elif [[ -e "${dst}" && ! -L "${dst}" ]] && (( FORCE == 0 )); then
+    rm -f "${tmp}"
+    err "${label}: ${dst} is not a file. Re-run with --force to overwrite."
+    REFUSED=1
+    return 0
+  fi
+  if (( DRY_RUN == 1 )); then
+    rm -f "${tmp}"
+    printf '  [dry-run] git show HEAD:%s > %s\n' "${rel}" "${dst}"
+  else
+    chmod "${mode}" "${tmp}"
+    [[ -d "${dst}" && ! -L "${dst}" ]] && rm -rf "${dst}"
+    mv -f "${tmp}" "${dst}"
+  fi
+  printf '%s  %s\n' "${sum}" "${dst}" >> "${OWNED_NEW}"
+  ok "${label} → ${dst} (HEAD:${rel})"
+}
+
 # ---------------------------------------------------------------------------
 # 1) Skills — symlink each skill dir into ~/.claude/skills and ~/.codex/skills
 # ---------------------------------------------------------------------------
@@ -215,7 +269,9 @@ done
 # ---------------------------------------------------------------------------
 # 3b) Agents + cmux session desk (ADR-003).
 #     agents/*.md        → ~/.claude/agents/   (copy; claude --agent <name>)
-#     cmux/ desk files   → ~/.config/cmux/, ~/.local/bin/brief (symlink)
+#     cmux/ desk files   → ~/.config/cmux/ (symlinks)
+#     cmux/brief         → ~/.local/bin/brief (copy of the COMMITTED file, see
+#                          deploy_committed: a half-saved edit never runs live)
 #     cmux/seeds/*       → ~/.local/share/cmux/orch/ (copied once; local-only
 #                          git, no remote — orch edits them with user data)
 #     cmux/automations.json → merged by rule id into ~/.cmuxterm/automations.json
@@ -254,7 +310,7 @@ if [[ -d "${CMUX_SRC}" ]]; then
   for f in morning-brief.sh morning-brief.md brief-mod sessions-toggle.sh; do
     link_file "${CMUX_SRC}/${f}" "${HOME}/.config/cmux/${f}" "cmux ${f}"
   done
-  link_file "${CMUX_SRC}/brief" "${HOME}/.local/bin/brief" "bin brief"
+  deploy_committed cmux/brief "${HOME}/.local/bin/brief" 755 "bin brief"
 
   ORCH_DATA="${HOME}/.local/share/cmux/orch"
   mkdir -p "${ORCH_DATA}"
@@ -306,7 +362,7 @@ if [[ -d "${CMUX_SRC}" ]]; then
   else
     "${FRAMEWORK_ROOT}/bin/cmux-automations-merge" "${CMUX_SRC}/automations.json" \
       && ok "cmux automations merged" || { err "cmux automations merge failed"; REFUSED=1; }
-    "${CMUX_SRC}/brief" render >/dev/null 2>&1 || warn "brief render failed (cmux not running?)"
+    "${HOME}/.local/bin/brief" render >/dev/null 2>&1 || warn "brief render failed (cmux not running?)"
   fi
 fi
 

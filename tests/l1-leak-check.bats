@@ -12,6 +12,8 @@ setup() {
   # Never query the developer's desktop from a fixture home.
   mkdir -p "$T/bin"
   export PATH="$T/bin:$PATH"
+  # The stub is instant; a loaded parallel run can still delay its start past the 2s default.
+  export L1_LEAK_CMUX_TIMEOUT=30
   cat >"$T/bin/cmux" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -246,6 +248,16 @@ EOF
   run "$LC" --tree
   [ "$status" -eq 1 ]
   [[ "$output" == *"cmux titles unavailable"* ]] || false
+  [[ "$output" == *"[persona-ws]"* ]]
+}
+
+@test "a cmux call past L1_LEAK_CMUX_TIMEOUT warns and still checks profile names" {
+  printf '#!/bin/sh\nsleep 3\n' >"$T/bin/cmux"
+  export L1_LEAK_CMUX_TIMEOUT=0.3
+  commit a.md 'persona-ws'
+  run "$LC" --tree
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cmux titles unavailable or incomplete (TimeoutExpired)"* ]] || false
   [[ "$output" == *"[persona-ws]"* ]]
 }
 

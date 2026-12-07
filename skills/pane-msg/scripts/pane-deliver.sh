@@ -310,19 +310,30 @@ paste_chars() { local id n=0; while IFS= read -r id; do [[ "${id}" =~ dContent([
 # 'sib spawn --codex' exits 5 on '› [Pasted Content N chars]' although the paste
 # is whole and one Enter submits it). Its placeholder names how many characters
 # it holds instead. The paste is in when the text after the last placeholder
-# on its line is the message's end (a cut send loses the tail), or, with
+# in its input is the message's end (a cut send loses the tail), or, with
 # nothing after it, when the placeholders and the message head typed before
-# them on that line hold every character of the message.
+# them hold every character of the message. Codex can leave the first key
+# outside a paste burst, so an N-1 placeholder is complete only with that key.
+# Read the whole input block: the prefix, label and suffix can wrap separately.
 codex_paste_in() {
   local line pre post pre_chars need
-  line="$(grep -F '[Pasted Content' <<<"$1" | tail -1)"
+  line="$(awk '
+    /^[[:space:]]*(›|❯)/ { text = $0; on = 1; next }
+    on && /^[[:space:]]*$/ { on = 0 }
+    on { sub(/^  /, ""); text = text $0 }
+    END { printf "%s", text }
+  ' <<<"$1")"
+  # A soft wrap can consume the space between the label's words.
+  line="${line//\[PastedContent/\[Pasted Content}"
+  [[ "${line}" == *'[Pasted Content'* && "${line}" == *'chars]'* ]] || return 1
   post="${line##*chars]}"; post="${post//[[:space:]]/}"
   if [[ -n "${post}" ]]; then [[ "${msg_ns}" == *"${post}" ]]; return; fi
   pre="${line%%\[Pasted Content*}"
-  pre="$(sed -E 's/^[[:space:]]*(›|❯)?[[:space:]]*//; s/[[:space:]]+$//' <<<"${pre}")"
-  [[ "${msg_ns}" == "$(tr -d ' ' <<<"${pre}")"* ]] || return 1
+  # Remove only the prompt decoration; spaces in the visible prefix count.
+  pre="$(sed -E 's/^[[:space:]]*(›|❯) ?//' <<<"${pre}")"
+  [[ "${msg_flat}" == "${pre}"* ]] || return 1
   pre_chars="$(printf '%s' "${pre}" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')"
-  need=$((msg_chars - pre_chars)); (( pre_chars > 0 )) && need=$((need - 1))
+  need=$((msg_chars - pre_chars))
   (( $(paste_chars "$2") >= need ))
 }
 landed=0 text_in=0 head_ok=0 tail_ok=0 tail_new=0 new_paste="" queue_up=0

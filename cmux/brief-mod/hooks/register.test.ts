@@ -375,3 +375,36 @@ test('legacy undated and future rows count only as backlog; malformed typed rows
   expect(v.backlog).toBe(2)
   expect(parseAsks([{ id: 'a1', panel: '', options: ['A'] }])).toBe(null)
 })
+
+test('pane summaries draw once on Desk and band while answers keep the representative question', async ($, on) => {
+  const parts = RECORD_DOC().split('\u001e')
+  const state = JSON.parse(parts[5] ?? '{}')
+  const first = state.decisions[0]
+  state.decisions = [
+    ...Array.from({ length: 37 }, (_, i) => ({ ...first, id: `a${i + 10}`, question: `Proposal ${i}?` })),
+    state.decisions[1],
+  ]
+  state.rows = [{ ...state.decisions[0], count: 37 }, state.decisions[37]]
+  parts[5] = JSON.stringify(state)
+  const raw = parts.join('\u001e')
+  expect(queue(parseDesk(raw))).toHaveLength(2)
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: raw, stderr: '' })
+  on('prompt.fill', (_: unknown, e: any) => { calls.push(['fill', e.text]); return { isFilled: true } })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const p = await pane($)
+  expect((await p.find({ key: 'dec-pick-a10' } as any))?.text).toContain('Proposal 0? · 외 36건')
+  expect(await p.find({ key: 'dec-pick-a11' } as any)).toBeFalsy()
+  expect((await p.find({ key: 'dec-pick-a2' } as any))?.text).toContain('세션 없는 질문')
+  await p.press({ key: 'dec-go-a10' } as any)
+  expect(calls.some(c => c.slice(-2).join(' ') === 'go pane-stable')).toBe(true)
+  await p.unmount()
+  const b = await band($, 120)
+  expect(await b.find({ type: 'Text', text: /Proposal 0\? · 외 36건/ })).toBeTruthy()
+  await b.press({ key: 'band-opt-0' } as any)
+  expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', `Proposal 0? → a. ${first.options[0]}`])
+  await b.press({ key: 'band-next' } as any)
+  expect(await b.find({ type: 'Text', text: /세션 없는 질문/ })).toBeTruthy()
+  await b.unmount()
+})

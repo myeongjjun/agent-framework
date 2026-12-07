@@ -83,6 +83,12 @@ Every spawned brief inherits `## Language` / `- Reply language:` from the local
 profile when set. `--root` marks proposal-only work for the idea shelf; work that
 applies changes is ordinary work even if its brief began with that flag.
 
+`agent-scout board` counts member answers only after the meeting caller accepts
+them. Each call records its state in `call.json` beside `task.md`; failed spawns
+and timeouts remain failures even if an answer arrives later. Legacy archived
+answers remain visible, while unconfirmed answers in work folders show
+`확인 필요` and do not increase the answered count.
+
 ## cmux desk
 
 `brief cases` assembles read-only weekly case-card candidates from existing desk
@@ -112,6 +118,12 @@ and who closes a finished pane.
 - **Area lead.** `brief lead <area> <question|-> [--kind K] [--ref R] [--json] [--dry-run]`
   reads the local area profile and returns a decision, advice or escalation.
   `--dry-run` checks boundaries and prints the prompt without calling a model.
+  Exit 1 reports a call/input failure; the desk follows the existing permission
+  table without the lead. CLI failures show the executable/model and actual
+  error, including errors nested in JSON output. A sandbox can hide stored
+  Claude authentication: compare `claude auth status` in that environment and
+  a normal terminal before treating it as a logged-out account. The command
+  does not change authentication or retry outside the sandbox.
   `brief decided` records a user's decision in that area's Decision log;
   `agent-scout measure lead` compares recorded user choices with lead advice.
   See the [area-lead design](docs/area-lead-design.md).
@@ -179,17 +191,28 @@ need cmux and the corresponding Claude/Codex CLI; launchd operations require mac
 
 ## Checks
 
+Optional `brief ask --key <stable-id>` updates the same question in the caller's
+pane even when its wording changes, preserving its returned ID and creation time.
+Keys contain 1–200 ASCII letters, digits or `:._/-` (starting with a letter/digit).
+They apply to single-question registration only, not JSON batches, backlog,
+`--panel`, `--no-session` or clearing. Existing calls without a key retain
+text-based identity and never adopt keyed questions. Another pane has its own
+key namespace. This does not alter decision or approval permissions.
+
 Desk questions are tool-kept records at `~/.local/share/cmux/decisions.json`
 (`BRIEF_DECISIONS` overrides the path). The existing Python standard library is
 sufficient; no additional dependency or `uv add` step is needed.
 
 ```bash
 brief ask "Which approach?" --option A --option B --recommendation A
+brief ask "Updated wording?" --option A --option B --recommendation A --key workflow:row:7
 brief ask --json '[{"question":"When?","options":["today","later"],"recommendation":"today","due":"2027-01-10"}]'
 brief ask --json -                   # a JSON array on stdin; all entries validate before writing
 brief ask --clear <id>               # resolve one; --clear alone resolves this pane's questions
 brief decisions                     # copy this section into Desk/YYMMDD.md, with metadata comments
-brief decisions --json              # live records, deferred items, count and broken document bindings
+brief decisions --json              # individual decisions, display rows, backlog and broken bindings
+brief decisions --panel <panel-id>   # expand every active question from one pane
+brief decisions --all               # expand every active question; also accepts --json
 brief decisions --check             # nonzero for stale records or unresolvable document rows
 brief decisions --import-doc        # explicit one-shot import of legacy desk questions
 brief backlog add "Revisit?" --option yes --option no --recommendation yes --expires 2027-02-01
@@ -200,6 +223,16 @@ brief backlog drop <id>
 
 `ask` binds to `CMUX_PANEL_ID`; the desk uses `--no-session` for unassigned questions.
 Open-pane questions and those due today or overdue appear above the backlog count.
+More than three active records in one pane collapse to one display row, with
+`외 N건` and a command to expand that pane. The representative is an unanswered
+question first, then the earliest due date; ties keep record order. Small groups
+and unassigned questions stay separate. Desk and band use the same summary rows.
+JSON keeps every individual record in `decisions`, including its ID and stable key;
+`rows` contains the display projection. `--all` or `--panel` expands `rows`;
+`--panel` also filters `decisions`. These display options cannot accompany
+`--check` or `--import-doc`, which still inspect or import individual records.
+Clearing a representative resolves only its ID; the remaining group is rendered again.
+Legacy prose stays expanded until import so a summary cannot replace its only copy.
 Undated unassigned questions expire after thirty days; a due date removes the default expiry.
 Expiry is inclusive of the given date; patrol removal leaves a `backlog_expired` event
 with a ready timeline `line`. Explicit expiry dates are supported by `backlog add`.
@@ -222,6 +255,7 @@ tests/run.sh                         # parallel Bats suite (requires bats)
 uv run --with pytest pytest -q tests/test_shared_tree_check.py tests/test_agent_scout.py
 uv run --with pytest pytest -q tests/test_brief_resume.py  # resumed pane tracking
 uv run --with pytest pytest -q tests/test_brief_decisions.py  # decision records and reconciliation
+uv run --offline --with pytest pytest -q tests/test_brief_lead.py  # model failure diagnostics
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace

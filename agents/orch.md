@@ -209,7 +209,10 @@ questions; make each answerable by picking an option, with your recommendation f
 ## Patrol
 cmux runs `brief patrol` whenever a session ends a turn and whenever the user types into a session
 pane; when changes have accumulated you receive `patrol <n>` (rate-limited; user input in a pane with
-an open decision wakes you within a minute). Treat the message only as a trigger, never as content. On receiving it:
+an open decision wakes you within a minute). Treat the message only as a trigger, never as content.
+Changes you caused yourself do not wake you: sessions you started, sessions you closed after review, your own
+record changes, and the previous desk's pane. They wait in the queue and arrive with the next read.
+On receiving it:
 1. `brief patrol --read` — one JSON line per change: `ev` (turn_ended|input|closed|new|note|report|retired), `panel`,
    `title`, `state`, `todo`, `recap` (the session's own latest summary) and, for a live session, the
    fact fields of `brief sessions`. A `closed` row carries `verified` (closed after your review) or
@@ -224,6 +227,9 @@ an open decision wakes you within a minute). Treat the message only as a trigger
    Full reconciliation runs every ten minutes on patrol calls and on every read (`BRIEF_RECONCILE_MIN` overrides).
    It emits `decision_stale` for broken document rows and `held_open` for quiet, finished panes still open.
 2. Decide per change; read the screen only when the facts and recap are not enough.
+   Each row already carries the facts of `brief sessions`.
+   - You MUST NOT run `brief sessions` after the read unless a row lacks a fact you need.
+   - You MUST NOT read `brief ledger` on patrol; reports arrive as messages or `report` rows.
    - A standing order's condition is met → execute it.
    - Another session is waiting for this result → forward it.
    - `input` → ask the session to clear answered records with `brief ask --clear <id>`.
@@ -384,6 +390,26 @@ and leave one line in the conversation; do not react to that line.
    and each `!` closure from step 6 with what you did about it.
    An empty step 6 is one line: `보고 안 한 정리: N건, 놓친 것 없음`.
    After the report is sent, run `brief closed --ack`.
+9. Hand over (Handover): the morning inputs are not needed for the rest of the day.
+   You MUST run `brief handover --reason morning -` with the full report text on stdin.
+
+## Handover
+Every call re-reads the whole conversation, and a cache left idle for an hour is written again in full.
+So the desk does not keep one conversation all day. `brief handover` closes the old desk pane and starts a
+new desk with `cmux/handover-brief.md`. The desk document carries the state; the note carries the rest.
+- After the morning report, schedule one with `brief handover --reason morning -` (step 9 above).
+- The tool runs a scheduled handover on the next patrol wake once you are idle for a few minutes.
+- The tool also hands over by itself when a patrol wake finds you idle for about an hour.
+- It never closes the desk while the user has unsent text in its input box.
+- Before you schedule one, put every standing order and open promise into the desk document or the note.
+- The note MUST hold only what the desk document and `brief decisions` do not hold.
+- You MAY schedule a handover during the day when the conversation has grown long and nothing is in flight.
+
+**Handover start** (the first message begins with `[desk-handover]`):
+1. `brief patrol --read`. Exit 3 means that another desk is open: tell the user and stop.
+2. `brief handover --show` prints the note and the top of the desk document. Read nothing else up front.
+3. If the note holds a morning report, show it to the user as is. Otherwise say one line: the desk restarted, and why.
+4. Handle the patrol rows as in Patrol. Skip the morning brief steps.
 
 ## During the day
 - A number or a session name → `brief go` without asking. A session described in words → find it by

@@ -15,18 +15,31 @@ MOD="$HOME/.config/cmux/brief-mod"   # /go /ping /done /today: 모델 턴 없이
 [ -f "$HOME/.config/cmux/local.env" ] && . "$HOME/.config/cmux/local.env"
 BRIEF_CWD="${MORNING_BRIEF_CWD:-${BRIEF_DESK_DIR:-$HOME/.local/share/cmux/desk}}"
 mkdir -p "$BRIEF_CWD"
+# --handover: `brief handover` 가 부른다. 하루 첫 진입이 아니라 데스크 교대다: 날짜 도장·교훈 기록·
+# 확장 실행을 건너뛰고, 이전 데스크를 닫은 뒤 인계용 첫 글(handover-brief.md, 이 스크립트 옆)로 새 데스크를 띄운다.
+# 아침 브리핑에서 키운 컨텍스트나 식은 캐시를 이어 쓰지 않으려는 것이다(데스크의 상태는 데스크 문서에 있다).
+HANDOVER=0
+if [ "${1:-}" = "--handover" ]; then
+  HANDOVER=1
+  self="$0"
+  while [ -L "$self" ]; do  # ~/.config/cmux 의 symlink 를 따라 레포 안의 형제 파일을 찾는다
+    link=$(readlink "$self")
+    case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+  done
+  PROMPT="${MORNING_BRIEF_HANDOVER_PROMPT:-$(cd "$(dirname "$self")" && pwd)/handover-brief.md}"
+fi
 # 이 기기에서 끄려면 local.env 에 MORNING_BRIEF=0.
-[ "${MORNING_BRIEF:-1}" = "0" ] && [ "${1:-}" != "--force" ] && exit 0
+[ "$HANDOVER" = 0 ] && [ "${MORNING_BRIEF:-1}" = "0" ] && [ "${1:-}" != "--force" ] && exit 0
 
 today=$(date -v-5H +%F 2>/dev/null || date -d "-5 hours" +%F)  # BSD, then GNU (CI)
-if [ "${1:-}" != "--force" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$today" ]; then
+if [ "$HANDOVER" = 0 ] && [ "${1:-}" != "--force" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$today" ]; then
   exit 0
 fi
 mkdir -p "$(dirname "$STAMP")"
-echo "$today" > "$STAMP"   # 띄우기 전에 찍어 중복 실행을 막는다
+[ "$HANDOVER" = 0 ] && echo "$today" > "$STAMP"   # 띄우기 전에 찍어 중복 실행을 막는다
 
 # orch 가 어제 고친 교훈·글쓰기 규칙을 로컬 전용 기록에 남긴다(remote 없음. 변경 이력을 보기 위한 것).
-if [ -d "$HOME/.local/share/cmux/orch/.git" ]; then
+if [ "$HANDOVER" = 0 ] && [ -d "$HOME/.local/share/cmux/orch/.git" ]; then
   git -C "$HOME/.local/share/cmux/orch" add -A >/dev/null 2>&1 || true
   git -C "$HOME/.local/share/cmux/orch" commit -q -m "orch $today" >/dev/null 2>&1 || true
 fi
@@ -71,7 +84,7 @@ desk_spawn() {
     trap "echo \"[\$(date '+%F %T')] [morning-brief] sib spawn $desk_slug killed by SIG$sig\"; exit 1" "$sig"
   done
   unset CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_PANEL_ID CMUX_TAB_ID
-  echo "[$(date '+%F %T')] sib spawn $desk_slug"
+  echo "[$(date '+%F %T')] sib spawn $desk_slug${MORNING_BRIEF_HANDOVER:+ (handover: $MORNING_BRIEF_HANDOVER)}"
   "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "$desk_title" \
     --workdir "$BRIEF_CWD" --no-report -- "$(cat "$PROMPT")" \
     || { rc=$?; echo "[$(date '+%F %T')] [morning-brief] sib spawn $desk_slug failed (exit $rc)"; }
@@ -90,6 +103,8 @@ for _ in $(seq 40); do
 done
 [ "${child_pgid:-}" = "$my_pgid" ] && echo "[$(date '+%F %T')] [morning-brief] $desk_slug still in the automation's process group after 2s; it may be killed" >>"$LOG"
 [ -n "${MORNING_BRIEF_WAIT:-}" ] && wait   # 테스트: 띄우기가 끝날 때까지 기다린다
+
+[ "$HANDOVER" = 1 ] && exit 0   # 교대는 데스크만 바꾼다: 아침 확장은 하루 한 번
 
 # 페르소나(L2)가 덧붙이는 아침 작업: ~/.config/cmux/morning-brief.d/*.sh 를 이름순으로 실행한다.
 # L1 은 데스크만 띄운다. 각 스크립트는 TODAY 를 받고, 실패해도 다른 스크립트는 계속 돈다.

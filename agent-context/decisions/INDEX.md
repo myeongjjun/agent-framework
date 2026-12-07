@@ -1,6 +1,6 @@
 # Decisions Index
 
-> Last updated: 2026-12-01
+> Last updated: 2026-12-07
 
 ## By Status
 
@@ -19,6 +19,7 @@
 | [009](2026-11-25-sib-pretrust-codex-and-committee-panes.md) | 2026-11-25 | sib pre-trust covers Codex siblings, and install lists the unattended pane roots (amends 006) |
 | [010](2026-11-25-idea-shelf-new-root-tasks.md) | 2026-11-25 | New-root tasks leave a card on the idea shelf when they close |
 | [011](2026-11-25-new-root-changes-nothing.md) | 2026-11-25 | A new-root task changes nothing; applied work never goes to the shelf |
+| [012](2026-12-07-desk-handover-quiet-patrol.md) | 2026-12-07 | The desk hands over during the day, and patrol does not wake it for its own changes (amends 003) |
 
 ### Proposed
 

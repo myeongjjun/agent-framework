@@ -26,10 +26,10 @@
                             사용자가 이 pane 에서 직접 써서 정한 것을 그 영역의 Decision log 에 by:user 로 남긴다.
                             선택 창에서 고른 것은 `brief report` 가 대화 기록에서 꺼내 같은 곳에 남긴다(직접 쓴 답은
                             결정이 아닐 수 있어 남기지 않는다). 자세한 것은 `brief decided --help`.
-  brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD]
+  brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
                             --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
-  brief decisions [--json|--check|--import-doc]
+  brief decisions [--json|--check|--import-doc] [--all|--panel ID]
                             열린 pane 또는 오늘까지 기한이 도래한 질문. --check 는 끊긴 문서 연결이 있으면 실패한다.
                             --import-doc 은 기존 문서 질문을 한 번만 가져온다. 조회는 기록을 바꾸지 않는다.
   brief backlog [list|add|promote <ID>|drop <ID>]
@@ -131,10 +131,26 @@
                             cmux 자동화가 세션의 턴이 끝날 때와 pane 이 닫힐 때마다 부른다. 데스크 검토 없이
                             닫힌 pane 은 그 자리에서 대조해(cwd 의 미커밋·미push, 마지막 답의 미응답 질문)
                             `brief closed` 에 검토 없이 닫힌 것으로 남긴다.
+  brief handover [--reason R] [-]
+                            데스크 인계를 예약한다. - 이면 표준 입력의 글(아침 보고 전문, 대화로만 받은 지시)을
+                            인계 노트로 남긴다. 데스크가 조용해지면 다음 순찰 깨움 때 도구가 이전 데스크를 닫고
+                            `morning-brief.sh --handover` 로 새 데스크를 띄운다(입력 칸에 쓰던 글이 있으면 미룬다).
+                            --now 바로 인계(부른 데스크도 닫힌다) · --show 인계 노트와 데스크 문서 위쪽 · --status
+                            상태(JSON) · --cancel 예약 취소.
+  brief desk-usage [--day YYYY-MM-DD | --days N] [--json]
+                            데스크(orch) 대화 기록의 토큰 사용: 호출 수, cache read·write·output, 정가 추정 금액,
+                            트리거 종류별(아침·인계·순찰·메시지·사용자), 최대 컨텍스트, 식은 캐시 재작성, 인계 수.
+                            개선 전후 비교용. 가격은 BRIEF_PRICES(JSON)로 바꾼다.
   brief patrol --input      사용자가 어느 pane 에 입력했다는 신호(cmux 자동화가 UserPromptSubmit 마다 부른다. pane 은
                             이벤트의 surface_id). 몇 초 뒤 그 세션의 대화 기록을 보고 데스크·sib 가 넣은 글이 아니라
                             사용자 입력일 때만 `input` 변화로 쌓는다. 그 pane 에 `결정 필요`가 걸려 있으면 10분 간격을
                             기다리지 않고(1분에 한 번까지) 데스크를 깨운다.
+                            데스크가 스스로 만든 변화(데스크가 띄운 세션의 new, 검토 후 닫은 closed, 데스크가 쓴
+                            결정의 decision_*, decision_closed·backlog_expired, 지난 데스크 pane 의 closed)는 조용한
+                            줄이다: 그것만 쌓였으면 깨우지 않고, 다음 깨움이나 --read 때 함께 나간다.
+                            깨울 때 데스크가 오래 쉬었으면(BRIEF_HANDOVER_IDLE_MIN, 기본 50분: 캐시가 식음) 또는
+                            인계가 예약돼 있고 데스크가 조용하면(BRIEF_HANDOVER_SETTLE_MIN, 기본 3분) 메시지 대신
+                            새 데스크로 인계한다(brief handover).
   brief patrol --read       모아 둔 변화를 한 줄에 한 건(JSONL)으로 내보내고 비운다(데스크가 읽는다). 한 번이라도 읽은
                             데스크만 순찰 신호를 받는다. 새 데스크의 첫 --read 는 이전 데스크가 보내고 아직
                             안 읽힌 cmux 메시지를 읽음 처리하고 `retired` 줄로 알린다(닫힌 데스크로 답하지 않게).
@@ -194,6 +210,20 @@ from collections.abc import Iterator
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
 HOME = os.path.expanduser("~")
+
+
+def _src_dir() -> str:
+    """brief 와 함께 쓰는 파일(brief-lead, sidebars/, office/, ../bin 등)이 있는 레포의 cmux 폴더.
+    설치된 brief(~/.local/bin/brief)는 커밋된 내용의 복사본이라 그 옆에는 짝 파일이 없다.
+    그때는 install.sh 가 거는 ~/.config/cmux/morning-brief.sh 링크가 가리키는 폴더를 쓴다."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    if os.path.exists(os.path.join(here, "brief-lead")):
+        return here
+    via = os.path.realpath(os.path.join(HOME, ".config/cmux/morning-brief.sh"))
+    return os.path.dirname(via) if os.path.exists(via) else here
+
+
+SRC_DIR = _src_dir()
 PLAN = os.path.join(HOME, ".cache/cmux/brief-plan.json")
 CLOSED = os.path.join(HOME, ".cache/cmux/brief-closed.jsonl")
 CLOSED_MARK = os.path.join(HOME, ".cache/cmux/brief-closed-reported.json")  # 어디까지 사용자에게 보고했는지
@@ -226,7 +256,7 @@ INPUT_WAIT = float(os.environ.get("BRIEF_INPUT_WAIT", "3"))  # 입력 신호 뒤
 INPUT_NOTIFY = 60  # 결정이 걸린 pane 의 입력은 이 간격까지 바로 데스크를 깨운다
 NO_MAX = os.path.join(HOME, ".cache/cmux/no-maximize")
 PATROL_MIN = float(os.environ.get("BRIEF_PATROL_MIN", "10")) * 60
-TEMPLATE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "sidebars/sessions.js")
+TEMPLATE = os.path.join(SRC_DIR, "sidebars/sessions.js")
 OUT = os.path.join(HOME, ".config/cmux/sidebars/sessions.js")
 MARK = "const PLAN = { at: 0, items: [] }; // @plan"
 TEAMS_MARK = "const TEAMS = []; // @teams"
@@ -954,6 +984,7 @@ def load_decisions() -> dict:
                 isinstance(state.get(k), list) for k in ("items", "events")):
             raise ValueError("unsupported decision store")
         ids = set()
+        keys = set()
         for r in state["items"]:
             if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in
                     ("id", "panel", "question", "recommendation", "due", "expires")):
@@ -961,6 +992,13 @@ def load_decisions() -> dict:
             if not r["id"] or r["id"] in ids or not isinstance(r.get("options"), list) or not all(
                     isinstance(o, str) for o in r["options"]):
                 raise ValueError("invalid decision identity/options")
+            if "key" in r:
+                identity = (r["panel"], r["key"])
+                if (not r["panel"] or not isinstance(r["key"], str)
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", r["key"])
+                        or identity in keys):
+                    raise ValueError("invalid stable decision key")
+                keys.add(identity)
             for key in ("due", "expires"):
                 if r[key]:
                     decision_date(r[key])
@@ -1004,6 +1042,8 @@ def decision_event(state: dict, kind: str, item: dict) -> None:
     """Keep a change until patrol has durably queued or delivered it."""
     state["events"].append({"event_id": uuid.uuid4().hex, "what": kind, "at": int(time.time()),
                             "panel": item["panel"], "title": item["question"], "id": item["id"]})
+    if caller_is_desk():  # 데스크가 쓴 변화: 데스크를 다시 깨우지 않는다(순찰의 조용한 줄)
+        state["events"][-1]["by_desk"] = True
     if kind == "backlog_expired":
         state["events"][-1]["line"] = f"보관 만료: {item['id']} {item['question']} (만료일 {item['expires']})"
 
@@ -1074,6 +1114,7 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     p.add_argument("--recommendation")
     p.add_argument("--due")
     p.add_argument("--json", metavar="ARRAY_OR_DASH")
+    p.add_argument("--key", help="stable question identity within the caller pane")
     target = p.add_mutually_exclusive_group()
     target.add_argument("--panel")
     target.add_argument("--no-session", action="store_true")
@@ -1088,7 +1129,7 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         p.error("panel id 형식이 잘못되었습니다")
     clear = getattr(a, "clear", None)
     if clear is not None:
-        if a.question or a.json or a.option or a.recommendation or a.due:
+        if a.question or a.json or a.option or a.recommendation or a.due or a.key is not None:
             p.error("--clear 는 질문 추가와 함께 쓰지 않습니다")
         if not clear and not panel:
             p.error("--clear 는 ID 또는 pane 이 필요합니다")
@@ -1107,8 +1148,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     if backlog and a.panel:
         p.error("보관 항목은 pane 없이 추가합니다")
     try:
+        if a.key is not None and (not panel or a.panel is not None or backlog
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", a.key)):
+            raise ValueError("--key 는 현재 pane의 질문에만 쓸 수 있는 고정 식별자입니다")
         if a.json:
-            if a.question or a.option or a.recommendation or a.due:
+            if a.question or a.option or a.recommendation or a.due or a.key is not None:
                 p.error("--json 은 질문 인자와 함께 쓰지 않습니다")
             raw = json.loads(sys.stdin.read() if a.json == "-" else a.json)
         else:
@@ -1118,6 +1162,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         expiry = getattr(a, "expires", None) or ""
         records = [decision_input(r, panel, expiry) for r in raw]
         for r in records:
+            if a.key is not None:
+                r["key"] = a.key
             r["expiry_kind"] = "explicit" if expiry else ""
             if not panel and not r["expires"]:
                 r["expires"] = decision_expiry(r["due"])
@@ -1128,7 +1174,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     with decision_store() as state:
         expire_decisions(state)
         for r in records:
-            old = next((x for x in state["items"] if (x["panel"], x["question"]) == (panel, r["question"])), None)
+            if a.key is not None:
+                old = next((x for x in state["items"] if (x["panel"], x.get("key")) == (panel, a.key)), None)
+            else:
+                old = next((x for x in state["items"] if not x.get("key")
+                            and (x["panel"], x["question"]) == (panel, r["question"])), None)
             if old is None:
                 old = {"id": decision_id(state), "created": time.time()}
                 state["items"].append(old)
@@ -1216,6 +1266,8 @@ def decision_line(r: dict) -> str:
     marker = f" <!-- brief-decision:{r['id']} panel:{r['panel']} -->"
     if r["id"].startswith("legacy:"):
         marker = ""
+    if r.get("count", 1) > 1:
+        marker = (f" · 외 {r['count'] - 1}건 · 전체: `brief decisions --panel {r['panel']}`" + marker)
     if r.get("source_text"):
         text = r["source_text"]
         if r["panel"]:
@@ -1228,6 +1280,34 @@ def decision_line(r: dict) -> str:
     if r.get("due"):
         fields.append("기한: " + r["due"])
     return " · ".join(fields) + marker
+
+
+def decision_rows(records: list[dict]) -> list[dict]:
+    """Collapse panes above three records, retaining identities in the source list."""
+    groups: dict[str, list[dict]] = {}
+    for record in records:
+        if record["panel"]:
+            groups.setdefault(record["panel"], []).append(record)
+    collapsed = {}
+    for panel, group in groups.items():
+        # Legacy prose has no stored copy yet; keep every row until explicit import.
+        if len(group) <= 3 or any(r["id"].startswith("legacy:") for r in group):
+            continue
+        representative = min(group, key=lambda r: (
+            bool(r.get("answered_at")), r.get("due") or "9999-12-31",
+        ))
+        row = dict(representative, count=len(group))
+        row["text"] = decision_line(row)
+        collapsed[panel] = row
+    rows, seen = [], set()
+    for record in records:
+        panel = record["panel"]
+        if panel not in collapsed:
+            rows.append(record)
+        elif panel not in seen:
+            rows.append(collapsed[panel])
+            seen.add(panel)
+    return rows
 
 
 def decision_view(data: dict | None = None) -> dict:
@@ -1283,7 +1363,8 @@ def decision_view(data: dict | None = None) -> dict:
             reason = "closed_row"
         if reason:
             issues.append({"reason": reason, "id": ident, "panel": panel, "text": text})
-    return {"managed": True, "decisions": active, "backlog": len(backlog), "deferred": backlog, "issues": issues}
+    return {"managed": True, "decisions": active, "rows": decision_rows(active),
+            "backlog": len(backlog), "deferred": backlog, "issues": issues}
 
 
 def decisions_cmd(argv: list[str]) -> None:
@@ -1293,7 +1374,14 @@ def decisions_cmd(argv: list[str]) -> None:
     mode.add_argument("--json", action="store_true")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--import-doc", action="store_true")
+    display = p.add_mutually_exclusive_group()
+    display.add_argument("--all", action="store_true", help="expand every active record")
+    display.add_argument("--panel", help="expand active records for one panel ID")
     a = p.parse_args(argv)
+    if (a.all or a.panel is not None) and (a.check or a.import_doc):
+        p.error("--all/--panel 은 목록 조회에만 쓸 수 있습니다")
+    if a.panel is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", a.panel):
+        p.error("panel id 형식이 잘못되었습니다")
     if a.import_doc:
         print(f"문서 가져오기 {import_decision_doc()}건")
         return
@@ -1302,11 +1390,15 @@ def decisions_cmd(argv: list[str]) -> None:
         for r in view["issues"]:
             print(f"{r['reason']}: {r['id'] or r['panel']} {r['text']}")
         sys.exit(bool(view["issues"]))
+    if a.panel is not None:
+        view["decisions"] = [r for r in view["decisions"] if r["panel"] == a.panel.lower()]
+    if a.all or a.panel is not None:
+        view["rows"] = view["decisions"]
     if a.json:
         print(json.dumps(view, ensure_ascii=False))
     else:
         print("## 결정 필요")
-        print("\n".join(r["text"] for r in view["decisions"]) or "없음")
+        print("\n".join(r["text"] for r in view["rows"]) or "없음")
         print(f"\n보관 {view['backlog']}건")
 
 
@@ -2013,14 +2105,14 @@ def ledger_report(raw, worker=None):
         print(f"brief: 원장에 못 적음({e!r}). 보고는 그대로 보냅니다", file=sys.stderr)
 
 
-DECIDED = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-decided")
+DECIDED = os.path.join(SRC_DIR, "brief-decided")
 
 
 def lead_module():
     """brief-lead 를 모듈로(영역 시험의 실제 단계 계산을 한 곳에 둔다)."""
     import types
     from importlib.machinery import SourceFileLoader
-    ld = SourceFileLoader("brief_lead", os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead"))
+    ld = SourceFileLoader("brief_lead", os.path.join(SRC_DIR, "brief-lead"))
     mod = types.ModuleType("brief_lead")
     mod.__file__ = ld.path
     ld.exec_module(mod)
@@ -2174,6 +2266,8 @@ def _patrol(read, inp=None):
                     rec = log_closed(old, None, True, check=close_check(old))
                 ev["check"] = rec.get("check") if not rec.get("verified") else None
                 ev["verified"] = rec.get("verified")
+                if is_desk_session(old):  # 지난 데스크 pane(아침 교대·인계): 데스크 문서가 이어 준다
+                    ev["desk_session"] = True
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
     decision_events = reconcile_decisions(st, data, ss, now, read)
@@ -2246,9 +2340,14 @@ def _patrol(read, inp=None):
         if reports:
             with open(REPORTS, "w") as f:
                 f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in keep)
-    elif (st["pending"] or notes or unsent) and desk and st.get("desk") == desk:
+    elif (st["pending"] or notes or unsent) and desk and st.get("desk") == desk \
+            and (notes or unsent or loud_events(st["pending"], ss, desk)):
         wait = st["notified"] + (min(PATROL_MIN, INPUT_NOTIFY) if urgent else PATROL_MIN) - now
-        if wait <= 0:
+        why = handover_due(ss, desk, now) if wait <= 0 else None
+        if why:  # 메시지로 깨우는 대신 새 데스크로 인계한다: 새 데스크가 첫 --read 에서 이 줄들을 읽는다
+            start_handover(why, desk, now)
+            st["notified"] = now
+        elif wait <= 0:
             r = cmux("agent", "message", desk, "--from", "orch-patrol", "--",
                      f"patrol {len(st['pending']) + len(notes) + len(unsent)}")
             if r.returncode == 0:
@@ -2265,6 +2364,277 @@ def _patrol(read, inp=None):
     if decision_events:
         with decision_store() as state:
             state["events"] = [e for e in state["events"] if e["event_id"] not in decision_events]
+
+
+HANDOVER_IDLE = float(os.environ.get("BRIEF_HANDOVER_IDLE_MIN", "50")) * 60  # 0 이면 쉰 뒤 인계를 끈다
+HANDOVER_SETTLE = float(os.environ.get("BRIEF_HANDOVER_SETTLE_MIN", "3")) * 60
+HANDOVER = os.path.join(HOME, ".cache/cmux/brief-handover.json")  # 인계 예약·진행 상태
+HANDOVER_NOTE = os.path.join(HOME, ".local/share/cmux/handover.md")  # 이전 데스크가 남긴 인계 노트
+HANDOVER_MARK = "[desk-handover]"  # handover-brief.md 의 첫 줄: desk-usage 가 인계로 뜬 데스크를 가린다
+QUIET_ALWAYS = ("decision_closed", "backlog_expired")  # 기록만 할 줄(데스크가 다음에 읽으면 된다)
+
+
+def caller_is_desk():
+    """이 명령을 부른 pane 이 순찰을 읽는 데스크인지(cmux 를 부르지 않는다: 순찰 기록의 desk)."""
+    me = os.environ.get("CMUX_PANEL_ID", "").lower()
+    if not me:
+        return False
+    try:
+        return json.load(open(PATROL)).get("desk") == me
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def is_desk_session(x):
+    """데스크 폴더(DESK_DIR)에서 뜬 Claude 세션인지: 지난 데스크 pane."""
+    return x.get("agent") == "claude" and (x.get("cwd") or "") == DESK_DIR.replace(HOME, "~")
+
+
+def desk_spawned(ss, desk):
+    """지금 데스크가 sib 로 띄운 세션의 panel(소문자) 집합."""
+    try:
+        links = sib_links(ss)
+    except Exception:
+        return set()
+    return {w.lower() for w, ln in links.items() if (ln.get("spawner") or "").lower() == desk}
+
+
+def quiet_event(ev, spawned):
+    """데스크가 스스로 만들었거나 기록만 할 변화. 이것만 쌓였으면 데스크를 깨우지 않는다(버리지는 않는다)."""
+    what = ev.get("what", "")
+    if what in QUIET_ALWAYS or ev.get("by_desk") or ev.get("desk_session"):
+        return True
+    if what == "closed":
+        return bool(ev.get("verified"))  # 데스크가 완료 검토를 거쳐 닫았다
+    if what == "new":
+        return ev["panel"].lower() in spawned
+    return False
+
+
+def loud_events(pending, ss, desk):
+    """깨울 이유가 되는 변화 목록."""
+    evs = list(pending.values())
+    spawned = desk_spawned(ss, desk) if any(e.get("what") == "new" for e in evs) else set()
+    return [e for e in evs if not quiet_event(e, spawned)]
+
+
+def load_handover():
+    try:
+        return json.load(open(HANDOVER))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_handover(hs):
+    os.makedirs(os.path.dirname(HANDOVER), exist_ok=True)
+    tmp = HANDOVER + ".tmp"
+    json.dump(hs, open(tmp, "w"), ensure_ascii=False)
+    os.replace(tmp, HANDOVER)
+
+
+def handover_due(ss, desk, now):
+    """지금 인계할 이유("idle", 예약 사유) 또는 None. 데스크가 일하는 중이거나 입력 칸에 쓰던 글이 있으면 None."""
+    hs = load_handover()
+    if hs.get("started") and now - hs["started"] < 600:  # 방금 시작한 인계가 아직 새 데스크를 띄우는 중
+        return None
+    if not hs.get("pending") and HANDOVER_IDLE <= 0:
+        return None
+    x = next((y for y in ss if y["panel"].lower() == desk), None)
+    path = transcript(x) if x else None
+    if not path or x.get("state") == "working":
+        return None
+    idle = now - os.path.getmtime(path)  # 마지막 대화 기록 이후: 캐시가 얼마나 식었는지
+    why = (hs.get("reason") or "requested") if hs.get("pending") and idle >= HANDOVER_SETTLE else \
+        ("idle" if HANDOVER_IDLE > 0 and idle >= HANDOVER_IDLE else None)
+    if why:
+        try:
+            draft = input_box(x)[0]
+        except Exception:
+            draft = None
+        if draft:  # 사용자가 데스크에 쓰는 중: 닫지 않는다
+            return None
+    return why
+
+
+def start_handover(why, desk, now):
+    """이전 데스크를 닫고 새 데스크를 띄운다(뒤에서: 부른 pane 이 닫혀도 계속된다)."""
+    hs = load_handover()
+    hs.update(pending=False, started=now, reason=why, old_desk=desk, count=hs.get("count", 0) + 1)
+    save_handover(hs)
+    log_event("handover", desk, "데스크 인계", reason=why)
+    script = os.environ.get("BRIEF_MORNING") or os.path.join(SRC_DIR,
+                                                              "morning-brief.sh")
+    subprocess.Popen([script, "--handover"], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     env=dict(os.environ, MORNING_BRIEF_HANDOVER=why))
+
+
+def desk_doc_top():
+    """가장 최근 데스크 문서의 위쪽(타임라인 앞까지)."""
+    d = os.path.join(DESK_DIR, "Desk")
+    docs = sorted(f for f in os.listdir(d) if re.fullmatch(r"\d+\.md", f)) if os.path.isdir(d) else []
+    if not docs:
+        return None, ""
+    text = open(os.path.join(d, docs[-1]), errors="ignore").read()
+    return os.path.join(d, docs[-1]), text.split("\n## 타임라인", 1)[0].rstrip()
+
+
+def handover_cmd(args):
+    hs = load_handover()
+    if "--status" in args:
+        print(json.dumps(hs, ensure_ascii=False))
+        return
+    if "--cancel" in args:
+        hs["pending"] = False
+        save_handover(hs)
+        print("인계 예약 취소")
+        return
+    if "--show" in args:  # 새 데스크의 첫 읽기
+        if os.path.exists(HANDOVER_NOTE) and os.path.getmtime(HANDOVER_NOTE) >= hs.get("noted", 0) - 1:
+            print(open(HANDOVER_NOTE, errors="ignore").read().rstrip())
+        else:
+            print("(인계 노트 없음)")
+        path, top = desk_doc_top()
+        print(f"\n--- 데스크 문서 위쪽: {path or '(없음)'}")
+        print(top)
+        hs["shown"] = int(time.time())
+        save_handover(hs)
+        return
+    reason = args[args.index("--reason") + 1] if "--reason" in args and args.index("--reason") + 1 < len(args) \
+        else "requested"
+    now = int(time.time())
+    if "-" in args:
+        note = sys.stdin.read().strip()
+        os.makedirs(os.path.dirname(HANDOVER_NOTE), exist_ok=True)
+        with open(HANDOVER_NOTE, "w") as f:
+            f.write(f"# 인계 노트 · {time.strftime('%m-%d %H:%M')} · 사유: {reason}\n\n{note}\n")
+        hs["noted"] = now
+    if "--now" in args:
+        save_handover(hs)
+        desk = (desk_panel() or "").lower()
+        start_handover(reason, desk, now)
+        print("인계 시작: 이전 데스크를 닫고 새 데스크를 띄웁니다")
+        return
+    hs.update(pending=True, reason=reason, requested=now)
+    save_handover(hs)
+    print(f"인계 예약({reason}): 데스크가 {HANDOVER_SETTLE / 60:g}분 조용하면 다음 순찰 때 새 데스크로 바뀝니다")
+
+
+PRICES = {  # 1M 토큰당 정가(입력, 출력, cache read). write 는 입력의 1.25배(5분)·2배(1시간)
+    "fable": (8.0, 40.0, 0.20), "mythos": (8.0, 40.0, 0.20), "opus": (4.0, 20.0, 0.20),
+    "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01)}
+
+
+def price_of(model):
+    table = dict(PRICES)
+    try:
+        table.update({k: tuple(v) for k, v in json.loads(os.environ.get("BRIEF_PRICES") or "{}").items()})
+    except (ValueError, TypeError):
+        pass
+    return next((v for k, v in table.items() if k in (model or "")), None)
+
+
+def usage_kind(text, first):
+    """한 턴을 깨운 것: morning, handover, patrol, message, user."""
+    if first:
+        return "handover" if HANDOVER_MARK in text else "morning"
+    if re.search(r"from orch-patrol|---\s*patrol \d+\s*---", text):
+        return "patrol"
+    if "[cmux agent message]" in text or "delivered by cmux from another agent" in text:
+        return "message"
+    return "user"
+
+
+def desk_usage(day):
+    """하루(05시 기준) 데스크 대화 기록들의 토큰 사용."""
+    import glob, collections
+    proj = os.path.join(HOME, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", DESK_DIR))
+    t0 = time.mktime(time.strptime(day, "%Y-%m-%d")) + 5 * 3600
+    t1 = t0 + 86400
+    tot = collections.Counter()
+    kinds = collections.defaultdict(collections.Counter)
+    out = {"day": day, "desks": 0, "calls": 0, "max_ctx": 0, "cold_rewrites": 0, "handovers": 0, "cost": 0.0}
+    for path in glob.glob(proj + "/*.jsonl"):
+        if os.path.getmtime(path) < t0:
+            continue
+        rows = []
+        for line in open(path, errors="ignore"):
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+        if not any(r.get("type") == "agent-setting" and r.get("agentSetting") == "orch" for r in rows):
+            continue
+        seen, kind, firsts, used, first_kind = set(), "user", 0, False, None
+        for r in rows:
+            ts = epoch(r.get("timestamp")) if r.get("timestamp") else 0
+            if r.get("type") == "user":
+                c = r.get("message", {}).get("content")
+                if isinstance(c, list) and any(b.get("type") == "tool_result" for b in c if isinstance(b, dict)):
+                    continue
+                text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+                if text.startswith("Base directory for this skill"):
+                    continue
+                kind = usage_kind(text, firsts == 0)
+                first_kind = first_kind or kind
+                firsts += 1
+            elif r.get("type") == "assistant" and t0 <= ts < t1:
+                m = r.get("message", {})
+                if m.get("id") in seen or not m.get("usage"):
+                    continue
+                seen.add(m.get("id"))
+                u = m["usage"]
+                cc = u.get("cache_creation") or {}
+                w1h = cc.get("ephemeral_1h_input_tokens", 0)
+                w5m = u.get("cache_creation_input_tokens", 0) - w1h
+                vals = {"input": u.get("input_tokens", 0), "read": u.get("cache_read_input_tokens", 0),
+                        "write": u.get("cache_creation_input_tokens", 0), "output": u.get("output_tokens", 0)}
+                p = price_of(m.get("model"))
+                cost = (vals["input"] * p[0] + vals["read"] * p[2] + w5m * p[0] * 1.25 + w1h * p[0] * 2
+                        + vals["output"] * p[1]) / 1e6 if p else 0.0
+                ctx = vals["input"] + vals["read"] + vals["write"]
+                if used and vals["write"] > 100_000:
+                    out["cold_rewrites"] += 1
+                used = True
+                out["max_ctx"] = max(out["max_ctx"], ctx)
+                out["calls"] += 1
+                out["cost"] += cost
+                tot.update(vals)
+                kinds[kind].update(dict(vals, calls=1))
+                kinds[kind]["cost_milli"] += int(cost * 1000)
+        if used:
+            out["desks"] += 1
+            out["handovers"] += first_kind == "handover"
+    out.update({k: tot[k] for k in ("input", "read", "write", "output")})
+    out["tokens"] = sum(tot.values())
+    out["cost"] = round(out["cost"], 2)
+    out["kinds"] = {k: dict(v, cost=round(v.pop("cost_milli", 0) / 1000, 2)) for k, v in kinds.items()}
+    return out
+
+
+def desk_usage_cmd(args):
+    if "--days" in args:
+        n = int(args[args.index("--days") + 1])
+        days = [board_day(time.time() - i * 86400) for i in range(n - 1, -1, -1)]
+    else:
+        days = [args[args.index("--day") + 1] if "--day" in args else board_day()]
+    res = [desk_usage(d) for d in days]
+    if "--json" in args:
+        print(json.dumps(res if len(res) > 1 else res[0], ensure_ascii=False))
+        return
+    print(f"{'날짜':<11}{'데스크':>5}{'호출':>6}{'토큰':>9}{'read':>9}{'write':>8}{'out':>7}{'추정$':>8}"
+          f"{'최대ctx':>8}{'재작성':>6}{'인계':>5}  순찰(호출/토큰)")
+    for r in res:
+        pt = r["kinds"].get("patrol", {})
+        print(f"{r['day']:<11}{r['desks']:>5}{r['calls']:>6}{r['tokens'] / 1e6:>8.1f}M{r.get('read', 0) / 1e6:>8.1f}M"
+              f"{r.get('write', 0) / 1e3:>7.0f}K{r.get('output', 0) / 1e3:>6.0f}K{r['cost']:>8.2f}"
+              f"{r['max_ctx'] / 1e3:>7.0f}K{r['cold_rewrites']:>6}{r['handovers']:>5}"
+              f"  {pt.get('calls', 0)}/{pt.get('read', 0) / 1e6:.1f}M")
+    if len(res) == 1:
+        for k, v in sorted(res[0]["kinds"].items(), key=lambda kv: -kv[1].get("calls", 0)):
+            print(f"  {k:<9} 호출 {v.get('calls', 0):>3} · read {v.get('read', 0) / 1e6:.2f}M · write "
+                  f"{v.get('write', 0) / 1e3:.0f}K · out {v.get('output', 0) / 1e3:.0f}K · ${v['cost']:.2f}")
+
 
 
 def review(days):
@@ -2887,7 +3257,7 @@ def second_desk():
 
 
 DELIVER = os.environ.get("BRIEF_DELIVER") or next((p for p in (  # BRIEF_DELIVER: 시험용 재정의
-    os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "skills", "pane-msg", "scripts", "pane-deliver.sh"),
+    os.path.join(SRC_DIR, "..", "skills", "pane-msg", "scripts", "pane-deliver.sh"),
     os.path.join(HOME, ".claude/skills/pane-msg/scripts/pane-deliver.sh")) if os.access(p, os.X_OK)), None)
 
 
@@ -3215,7 +3585,7 @@ def remember_desk_ref(desk):
 def agent_roles():
     """에이전트 정의(역할) 이름 → description. ~/.claude/agents 와 이 레포의 agents/."""
     out = {}
-    for d in (os.path.join(HOME, ".claude/agents"), os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "agents")):
+    for d in (os.path.join(HOME, ".claude/agents"), os.path.join(SRC_DIR, "..", "agents")):
         try:
             names = os.listdir(d)
         except OSError:
@@ -3677,7 +4047,7 @@ def event_lines(events, now, color=True, n=12, width=120):
 
 TREE_POPUP = os.path.join(HOME, ".cache/cmux/brief-tree-popup.json")  # `brief tree --popup` 이 연 창
 
-OFFICE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "office")  # 사무실 화면(index.html)
+OFFICE = os.path.join(SRC_DIR, "office")  # 사무실 화면(index.html)
 HR = os.path.dirname(HR_RUN)  # 위원회 회의 기록(quorum-*, eval-*, pilot-panel-*, failed-convene*-*)
 ROSTER_MD = os.path.join(HOME, ".config/cmux/orch-roster.md")
 RESULT_KO = {"pass": "통과", "hold": "보류", "watch": "관찰", "fail": "탈락", "approve": "승인", "revise": "수정",
@@ -3874,7 +4244,7 @@ def roster_records(hr, rtext, fates, meeting_at):
 
 
 COMMITTEE_CFG = os.path.join(HOME, ".config/cmux/agent-committee.md")
-REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+REPO = os.path.dirname(SRC_DIR)
 
 
 def committee_members(hr=None, roster=None, cfg=None, measure=None):
@@ -5190,7 +5560,7 @@ def shelf_open(c):
         how = f"대화를 이어서 엶 ({ws.group(0)})"
     else:
         sib = os.environ.get("BRIEF_SIB") or next((p for p in (  # BRIEF_SIB: 시험용 재정의
-                                os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "sib"),
+                                os.path.join(SRC_DIR, "..", "bin", "sib"),
                                 os.path.join(HOME, ".local/bin/sib")) if os.access(p, os.X_OK)), "sib")
         task = (f"선반 카드에서 다시 시작하는 일이다. 먼저 카드를 읽어라: {c['path']}\n{c['brief']}\n"
                 f"끝나거나 사용자가 미루면 `brief shelve` 로 같은 카드를 고쳐 쓰고 보고한다.")
@@ -5417,14 +5787,14 @@ def main(argv):
     cmd = argv[1] if len(argv) > 1 else "show"
     if cmd == "cases":
         sys.dont_write_bytecode = True
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "cases", "src"))
+        sys.path.insert(0, os.path.join(SRC_DIR, "cases", "src"))
         from cases.cli import main as cases_main
         sys.exit(cases_main(argv[2:]))
     if cmd in ("ask", "decisions", "backlog"):
         {"ask": ask_cmd, "decisions": decisions_cmd, "backlog": backlog_cmd}[cmd](argv[2:])
         return
     if cmd == "lead":  # 영역 담당 호출(따로 둔 스크립트, 도움말도 그쪽)
-        lead = os.path.join(os.path.dirname(os.path.realpath(__file__)), "brief-lead")
+        lead = os.path.join(SRC_DIR, "brief-lead")
         os.execv(sys.executable, [sys.executable, lead, *argv[2:]])
     if cmd == "decided":  # 사용자가 pane 에서 정한 것을 영역 Decision log 에 by:user 로(따로 둔 스크립트, 도움말도 그쪽)
         s = last_seen(os.environ.get("CMUX_PANEL_ID", ""))
@@ -5470,6 +5840,10 @@ def main(argv):
             if e.filename != CMUX:
                 raise
             raise CmuxUnavailable(f"cmux 실행 파일이 없습니다({CMUX})") from e
+    elif cmd == "handover":  # 데스크 인계: 예약·바로·보기
+        handover_cmd(argv[2:])
+    elif cmd == "desk-usage":  # 데스크 토큰 사용(개선 전후 비교)
+        desk_usage_cmd(argv[2:])
     elif cmd == "ledger":  # 보고 원장: 구독자마다 커서 뒤의 보고를 읽는다(데스크의 보고 흐름과 따로)
         ledger_cmd(argv[2:])
     elif cmd == "send" and len(argv) > 3:  # 데스크가 세션에 일·결정을 넘긴다
