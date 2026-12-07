@@ -11,6 +11,10 @@ setup() {
   FW="$BATS_TEST_TMPDIR/fw"
   mkdir -p "$FW"
   git -C "$REPO_ROOT" ls-files -z | (cd "$REPO_ROOT" && tar --null -T - -cf -) | tar -xf - -C "$FW"
+  # install.sh deploys brief from HEAD, so the copy is a repo with one commit.
+  git -C "$FW" init -q
+  git -C "$FW" add -A
+  git -C "$FW" -c user.name=t -c user.email=t@t commit -qm base
 
   export HOME="$BATS_TEST_TMPDIR/home"
   mkdir -p "$HOME"
@@ -45,7 +49,8 @@ first_hook() { basename "$(ls "$FW"/hooks/general/*.sh | head -1)"; }
     [ -f "$b" ] || continue
     [ "$(readlink "$HOME/.local/bin/$(basename "$b")")" = "$b" ]
   done
-  [ "$(readlink "$HOME/.local/bin/brief")" = "$FW/cmux/brief" ]
+  [ -f "$HOME/.local/bin/brief" ] && [ ! -L "$HOME/.local/bin/brief" ] && [ -x "$HOME/.local/bin/brief" ]
+  git -C "$FW" show HEAD:cmux/brief | cmp -s - "$HOME/.local/bin/brief"
   cmp -s "$FW/AGENTS.md" "$HOME/.claude/AGENTS.md.framework-base"
   [ -f "$HOME/.claude/agents/orch.md" ]
   [ -x "$HOME/.claude/statusline.sh" ]
@@ -316,4 +321,59 @@ PY
   [[ "$output" == *"leftover draft: $hr/orch.md"*"$hr/archive/"* ]] || false
   [[ "$output" != *"not-installed"* ]] || false
   [ -f "$hr/orch.md" ]
+}
+
+commit_fw() { git -C "$FW" -c user.name=t -c user.email=t@t commit -qam "$1"; }
+
+@test "brief: an uncommitted edit never reaches the installed copy; a commit and install bring it" {
+  "$INSTALL" >/dev/null
+  echo "# half-saved edit" >> "$FW/cmux/brief"
+  run "$INSTALL"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"cmux/brief has uncommitted edits"* ]] || false
+  git -C "$FW" show HEAD:cmux/brief | cmp -s - "$HOME/.local/bin/brief"
+  ! grep -q "half-saved" "$HOME/.local/bin/brief" || false
+  run "$VERIFY"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uncommitted edits: cmux/brief"* ]] || false
+
+  commit_fw "edit brief"
+  run "$VERIFY"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"stale copy (HEAD:cmux/brief changed): $HOME/.local/bin/brief"* ]] || false
+  "$INSTALL" >/dev/null
+  grep -q "half-saved" "$HOME/.local/bin/brief"
+  run "$VERIFY"
+  [ "$status" -eq 0 ]
+}
+
+@test "brief: the symlink of an older install is replaced by a copy; verify flags the symlink" {
+  "$INSTALL" >/dev/null
+  ln -sf "$FW/cmux/brief" "$HOME/.local/bin/brief"
+  run "$VERIFY"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"symlink, expected a copy of HEAD:cmux/brief"* ]] || false
+  "$INSTALL" >/dev/null
+  [ -f "$HOME/.local/bin/brief" ] && [ ! -L "$HOME/.local/bin/brief" ]
+  git -C "$FW" show HEAD:cmux/brief | cmp -s - "$HOME/.local/bin/brief"
+}
+
+@test "brief: a file another layer put at ~/.local/bin/brief is refused until --force" {
+  mkdir -p "$HOME/.local/bin"
+  echo "user brief" > "$HOME/.local/bin/brief"
+  run "$INSTALL"
+  [ "$status" -eq 3 ]
+  [ "$(cat "$HOME/.local/bin/brief")" = "user brief" ]
+  run "$INSTALL" --force
+  [ "$status" -eq 0 ]
+  git -C "$FW" show HEAD:cmux/brief | cmp -s - "$HOME/.local/bin/brief"
+}
+
+@test "brief: the installed copy finds its companion files in the source folder" {
+  "$INSTALL" >/dev/null
+  run "$HOME/.local/bin/brief" lead --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"brief lead"* ]] || false
+  run python3 -c 'import runpy, sys; print(runpy.run_path(sys.argv[1], run_name="x")["SRC_DIR"])' "$HOME/.local/bin/brief"
+  [ "$output" = "$(cd "$FW/cmux" && pwd -P)" ]
 }

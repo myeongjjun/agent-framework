@@ -73,7 +73,7 @@ override what an upper layer installs.
 | `~/.claude/rules/<name>.md`, one marked block each in `~/.codex/AGENTS.md` | global rules from `rules/*.md`, e.g. LaunchAgents run a named executable (`launchd-named-programs.md`) |
 | `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
 | `~/.claude/agents/{orch,scout-craft,scout-jobs,scout-portfolio,scout-pstack,scout-replay,scout-safety}.md` | agent definitions (copied): the desk and the agent-scout committee members |
-| `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); symlinks |
+| `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); `~/.config/cmux/` files are symlinks, `brief` is a copy of the committed `cmux/brief` (an edit reaches the desk after commit + install) |
 | `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |
 | `~/.config/sib/trusted-dirs` | appended patterns for unattended agent-scout and office-art pane folders |
 | `~/.cmuxterm/automations.json` | L1 rules, merged by id |

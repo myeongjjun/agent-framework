@@ -101,6 +101,40 @@ check_copy() {
   fi
 }
 
+# A target install.sh deploys from HEAD (deploy_committed): it must equal the
+# committed file. A working-tree edit not yet committed is named, not failed:
+# it reaches the target after a commit and install.sh.
+check_committed() {
+  local dst="$1" rel="$2" want prev
+  if ! git -C "${FRAMEWORK_ROOT}" cat-file -e "HEAD:${rel}" 2>/dev/null; then
+    say "[verify] not committed: ${rel}"
+    fail=1
+    return
+  fi
+  want="$(git -C "${FRAMEWORK_ROOT}" show "HEAD:${rel}" | shasum -a 256 | awk '{print $1}')"
+  git -C "${FRAMEWORK_ROOT}" diff --quiet HEAD -- "${rel}" \
+    || say "[verify] uncommitted edits: ${rel} (they reach ${dst} after a commit and install.sh)"
+  if [[ -L "${dst}" ]]; then
+    say "[verify] symlink, expected a copy of HEAD:${rel}: ${dst}"
+    fail=1
+    return
+  fi
+  if [[ ! -f "${dst}" ]]; then
+    say "[verify] missing: ${dst}"
+    fail=1
+    return
+  fi
+  local have; have="$(shasum -a 256 "${dst}" | awk '{print $1}')"
+  [[ "${have}" == "${want}" ]] && return
+  [[ -f "${OWNED_FILE}" ]] && prev="$(awk -v p="${dst}" '{h=$1; sub(/^[^ ]+  /,""); if ($0==p) print h}' "${OWNED_FILE}" | tail -1)"
+  if [[ -n "${prev:-}" && "${have}" == "${prev}" ]]; then
+    say "[verify] stale copy (HEAD:${rel} changed): ${dst}"
+    fail=1
+  else
+    say "[verify] other layer: ${dst}"
+  fi
+}
+
 check_skill() {
   local dst="$1" src="$2"
   if [[ -e "${dst}" && ! -L "${dst}" ]]; then
@@ -146,7 +180,7 @@ for draft in "${HR_AGENTS}"/*.md; do
   say "[verify] leftover draft: ${draft} — the agent is installed; move the draft to ${HR_AGENTS}/archive/"
 done
 if [[ -d "${FRAMEWORK_ROOT}/cmux" ]]; then
-  check_symlink "${HOME}/.local/bin/brief" "${FRAMEWORK_ROOT}/cmux/brief"
+  check_committed "${HOME}/.local/bin/brief" cmux/brief
   check_symlink "${HOME}/.config/cmux/morning-brief.sh" "${FRAMEWORK_ROOT}/cmux/morning-brief.sh"
 fi
 
