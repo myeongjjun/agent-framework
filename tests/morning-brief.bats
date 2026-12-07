@@ -83,3 +83,19 @@ STUB
   [ "$status" -eq 0 ]
   grep -q "sib spawn desk-.* killed by SIGTERM" "$HOME/.cache/cmux/morning-brief.log"
 }
+
+@test "--handover: closes the old desk, spawns with the handover prompt found next to the real script, keeps the day stamp" {
+  cp "$REPO_ROOT/cmux/handover-brief.md" "$BATS_TEST_TMPDIR/handover-brief.md"
+  ln -s "$BATS_TEST_TMPDIR/mb.sh" "$HOME/.config/cmux/linked-mb.sh"   # deployed copies are symlinks
+  mkdir -p "$HOME/.cache/cmux" "$HOME/.config/cmux/morning-brief.d"
+  echo "1999-01-01" >"$HOME/.cache/cmux/morning-brief.date"
+  printf 'echo "ext ran" >>"%s"\n' "$LOG" >"$HOME/.config/cmux/morning-brief.d/a.sh"
+  MORNING_BRIEF_HANDOVER=idle run bash "$HOME/.config/cmux/linked-mb.sh" --handover
+  [ "$status" -eq 0 ]
+  grep -q "1999-01-01" "$HOME/.cache/cmux/morning-brief.date"   # not a new day: the stamp stays
+  grep -q "^sib-arg \[desk-handover\]" "$LOG"
+  grep -qx "sib-arg --agent" "$LOG" && grep -qx "sib-arg orch" "$LOG"
+  grep -q "cmux rpc workspace.list" "$LOG"                        # the old desk is looked up to close it
+  ! grep -q "ext ran" "$LOG" || false                             # persona morning extensions run once a day
+  grep -q "handover: idle" "$HOME/.cache/cmux/morning-brief.log"
+}

@@ -131,10 +131,26 @@
                             cmux 자동화가 세션의 턴이 끝날 때와 pane 이 닫힐 때마다 부른다. 데스크 검토 없이
                             닫힌 pane 은 그 자리에서 대조해(cwd 의 미커밋·미push, 마지막 답의 미응답 질문)
                             `brief closed` 에 검토 없이 닫힌 것으로 남긴다.
+  brief handover [--reason R] [-]
+                            데스크 인계를 예약한다. - 이면 표준 입력의 글(아침 보고 전문, 대화로만 받은 지시)을
+                            인계 노트로 남긴다. 데스크가 조용해지면 다음 순찰 깨움 때 도구가 이전 데스크를 닫고
+                            `morning-brief.sh --handover` 로 새 데스크를 띄운다(입력 칸에 쓰던 글이 있으면 미룬다).
+                            --now 바로 인계(부른 데스크도 닫힌다) · --show 인계 노트와 데스크 문서 위쪽 · --status
+                            상태(JSON) · --cancel 예약 취소.
+  brief desk-usage [--day YYYY-MM-DD | --days N] [--json]
+                            데스크(orch) 대화 기록의 토큰 사용: 호출 수, cache read·write·output, 정가 추정 금액,
+                            트리거 종류별(아침·인계·순찰·메시지·사용자), 최대 컨텍스트, 식은 캐시 재작성, 인계 수.
+                            개선 전후 비교용. 가격은 BRIEF_PRICES(JSON)로 바꾼다.
   brief patrol --input      사용자가 어느 pane 에 입력했다는 신호(cmux 자동화가 UserPromptSubmit 마다 부른다. pane 은
                             이벤트의 surface_id). 몇 초 뒤 그 세션의 대화 기록을 보고 데스크·sib 가 넣은 글이 아니라
                             사용자 입력일 때만 `input` 변화로 쌓는다. 그 pane 에 `결정 필요`가 걸려 있으면 10분 간격을
                             기다리지 않고(1분에 한 번까지) 데스크를 깨운다.
+                            데스크가 스스로 만든 변화(데스크가 띄운 세션의 new, 검토 후 닫은 closed, 데스크가 쓴
+                            결정의 decision_*, decision_closed·backlog_expired, 지난 데스크 pane 의 closed)는 조용한
+                            줄이다: 그것만 쌓였으면 깨우지 않고, 다음 깨움이나 --read 때 함께 나간다.
+                            깨울 때 데스크가 오래 쉬었으면(BRIEF_HANDOVER_IDLE_MIN, 기본 50분: 캐시가 식음) 또는
+                            인계가 예약돼 있고 데스크가 조용하면(BRIEF_HANDOVER_SETTLE_MIN, 기본 3분) 메시지 대신
+                            새 데스크로 인계한다(brief handover).
   brief patrol --read       모아 둔 변화를 한 줄에 한 건(JSONL)으로 내보내고 비운다(데스크가 읽는다). 한 번이라도 읽은
                             데스크만 순찰 신호를 받는다. 새 데스크의 첫 --read 는 이전 데스크가 보내고 아직
                             안 읽힌 cmux 메시지를 읽음 처리하고 `retired` 줄로 알린다(닫힌 데스크로 답하지 않게).
@@ -1012,6 +1028,8 @@ def decision_event(state: dict, kind: str, item: dict) -> None:
     """Keep a change until patrol has durably queued or delivered it."""
     state["events"].append({"event_id": uuid.uuid4().hex, "what": kind, "at": int(time.time()),
                             "panel": item["panel"], "title": item["question"], "id": item["id"]})
+    if caller_is_desk():  # 데스크가 쓴 변화: 데스크를 다시 깨우지 않는다(순찰의 조용한 줄)
+        state["events"][-1]["by_desk"] = True
     if kind == "backlog_expired":
         state["events"][-1]["line"] = f"보관 만료: {item['id']} {item['question']} (만료일 {item['expires']})"
 
@@ -2234,6 +2252,8 @@ def _patrol(read, inp=None):
                     rec = log_closed(old, None, True, check=close_check(old))
                 ev["check"] = rec.get("check") if not rec.get("verified") else None
                 ev["verified"] = rec.get("verified")
+                if is_desk_session(old):  # 지난 데스크 pane(아침 교대·인계): 데스크 문서가 이어 준다
+                    ev["desk_session"] = True
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
     decision_events = reconcile_decisions(st, data, ss, now, read)
@@ -2306,9 +2326,14 @@ def _patrol(read, inp=None):
         if reports:
             with open(REPORTS, "w") as f:
                 f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in keep)
-    elif (st["pending"] or notes or unsent) and desk and st.get("desk") == desk:
+    elif (st["pending"] or notes or unsent) and desk and st.get("desk") == desk \
+            and (notes or unsent or loud_events(st["pending"], ss, desk)):
         wait = st["notified"] + (min(PATROL_MIN, INPUT_NOTIFY) if urgent else PATROL_MIN) - now
-        if wait <= 0:
+        why = handover_due(ss, desk, now) if wait <= 0 else None
+        if why:  # 메시지로 깨우는 대신 새 데스크로 인계한다: 새 데스크가 첫 --read 에서 이 줄들을 읽는다
+            start_handover(why, desk, now)
+            st["notified"] = now
+        elif wait <= 0:
             r = cmux("agent", "message", desk, "--from", "orch-patrol", "--",
                      f"patrol {len(st['pending']) + len(notes) + len(unsent)}")
             if r.returncode == 0:
@@ -2325,6 +2350,277 @@ def _patrol(read, inp=None):
     if decision_events:
         with decision_store() as state:
             state["events"] = [e for e in state["events"] if e["event_id"] not in decision_events]
+
+
+HANDOVER_IDLE = float(os.environ.get("BRIEF_HANDOVER_IDLE_MIN", "50")) * 60  # 0 이면 쉰 뒤 인계를 끈다
+HANDOVER_SETTLE = float(os.environ.get("BRIEF_HANDOVER_SETTLE_MIN", "3")) * 60
+HANDOVER = os.path.join(HOME, ".cache/cmux/brief-handover.json")  # 인계 예약·진행 상태
+HANDOVER_NOTE = os.path.join(HOME, ".local/share/cmux/handover.md")  # 이전 데스크가 남긴 인계 노트
+HANDOVER_MARK = "[desk-handover]"  # handover-brief.md 의 첫 줄: desk-usage 가 인계로 뜬 데스크를 가린다
+QUIET_ALWAYS = ("decision_closed", "backlog_expired")  # 기록만 할 줄(데스크가 다음에 읽으면 된다)
+
+
+def caller_is_desk():
+    """이 명령을 부른 pane 이 순찰을 읽는 데스크인지(cmux 를 부르지 않는다: 순찰 기록의 desk)."""
+    me = os.environ.get("CMUX_PANEL_ID", "").lower()
+    if not me:
+        return False
+    try:
+        return json.load(open(PATROL)).get("desk") == me
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def is_desk_session(x):
+    """데스크 폴더(DESK_DIR)에서 뜬 Claude 세션인지: 지난 데스크 pane."""
+    return x.get("agent") == "claude" and (x.get("cwd") or "") == DESK_DIR.replace(HOME, "~")
+
+
+def desk_spawned(ss, desk):
+    """지금 데스크가 sib 로 띄운 세션의 panel(소문자) 집합."""
+    try:
+        links = sib_links(ss)
+    except Exception:
+        return set()
+    return {w.lower() for w, ln in links.items() if (ln.get("spawner") or "").lower() == desk}
+
+
+def quiet_event(ev, spawned):
+    """데스크가 스스로 만들었거나 기록만 할 변화. 이것만 쌓였으면 데스크를 깨우지 않는다(버리지는 않는다)."""
+    what = ev.get("what", "")
+    if what in QUIET_ALWAYS or ev.get("by_desk") or ev.get("desk_session"):
+        return True
+    if what == "closed":
+        return bool(ev.get("verified"))  # 데스크가 완료 검토를 거쳐 닫았다
+    if what == "new":
+        return ev["panel"].lower() in spawned
+    return False
+
+
+def loud_events(pending, ss, desk):
+    """깨울 이유가 되는 변화 목록."""
+    evs = list(pending.values())
+    spawned = desk_spawned(ss, desk) if any(e.get("what") == "new" for e in evs) else set()
+    return [e for e in evs if not quiet_event(e, spawned)]
+
+
+def load_handover():
+    try:
+        return json.load(open(HANDOVER))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_handover(hs):
+    os.makedirs(os.path.dirname(HANDOVER), exist_ok=True)
+    tmp = HANDOVER + ".tmp"
+    json.dump(hs, open(tmp, "w"), ensure_ascii=False)
+    os.replace(tmp, HANDOVER)
+
+
+def handover_due(ss, desk, now):
+    """지금 인계할 이유("idle", 예약 사유) 또는 None. 데스크가 일하는 중이거나 입력 칸에 쓰던 글이 있으면 None."""
+    hs = load_handover()
+    if hs.get("started") and now - hs["started"] < 600:  # 방금 시작한 인계가 아직 새 데스크를 띄우는 중
+        return None
+    if not hs.get("pending") and HANDOVER_IDLE <= 0:
+        return None
+    x = next((y for y in ss if y["panel"].lower() == desk), None)
+    path = transcript(x) if x else None
+    if not path or x.get("state") == "working":
+        return None
+    idle = now - os.path.getmtime(path)  # 마지막 대화 기록 이후: 캐시가 얼마나 식었는지
+    why = (hs.get("reason") or "requested") if hs.get("pending") and idle >= HANDOVER_SETTLE else \
+        ("idle" if HANDOVER_IDLE > 0 and idle >= HANDOVER_IDLE else None)
+    if why:
+        try:
+            draft = input_box(x)[0]
+        except Exception:
+            draft = None
+        if draft:  # 사용자가 데스크에 쓰는 중: 닫지 않는다
+            return None
+    return why
+
+
+def start_handover(why, desk, now):
+    """이전 데스크를 닫고 새 데스크를 띄운다(뒤에서: 부른 pane 이 닫혀도 계속된다)."""
+    hs = load_handover()
+    hs.update(pending=False, started=now, reason=why, old_desk=desk, count=hs.get("count", 0) + 1)
+    save_handover(hs)
+    log_event("handover", desk, "데스크 인계", reason=why)
+    script = os.environ.get("BRIEF_MORNING") or os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                                              "morning-brief.sh")
+    subprocess.Popen([script, "--handover"], start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     env=dict(os.environ, MORNING_BRIEF_HANDOVER=why))
+
+
+def desk_doc_top():
+    """가장 최근 데스크 문서의 위쪽(타임라인 앞까지)."""
+    d = os.path.join(DESK_DIR, "Desk")
+    docs = sorted(f for f in os.listdir(d) if re.fullmatch(r"\d+\.md", f)) if os.path.isdir(d) else []
+    if not docs:
+        return None, ""
+    text = open(os.path.join(d, docs[-1]), errors="ignore").read()
+    return os.path.join(d, docs[-1]), text.split("\n## 타임라인", 1)[0].rstrip()
+
+
+def handover_cmd(args):
+    hs = load_handover()
+    if "--status" in args:
+        print(json.dumps(hs, ensure_ascii=False))
+        return
+    if "--cancel" in args:
+        hs["pending"] = False
+        save_handover(hs)
+        print("인계 예약 취소")
+        return
+    if "--show" in args:  # 새 데스크의 첫 읽기
+        if os.path.exists(HANDOVER_NOTE) and os.path.getmtime(HANDOVER_NOTE) >= hs.get("noted", 0) - 1:
+            print(open(HANDOVER_NOTE, errors="ignore").read().rstrip())
+        else:
+            print("(인계 노트 없음)")
+        path, top = desk_doc_top()
+        print(f"\n--- 데스크 문서 위쪽: {path or '(없음)'}")
+        print(top)
+        hs["shown"] = int(time.time())
+        save_handover(hs)
+        return
+    reason = args[args.index("--reason") + 1] if "--reason" in args and args.index("--reason") + 1 < len(args) \
+        else "requested"
+    now = int(time.time())
+    if "-" in args:
+        note = sys.stdin.read().strip()
+        os.makedirs(os.path.dirname(HANDOVER_NOTE), exist_ok=True)
+        with open(HANDOVER_NOTE, "w") as f:
+            f.write(f"# 인계 노트 · {time.strftime('%m-%d %H:%M')} · 사유: {reason}\n\n{note}\n")
+        hs["noted"] = now
+    if "--now" in args:
+        save_handover(hs)
+        desk = (desk_panel() or "").lower()
+        start_handover(reason, desk, now)
+        print("인계 시작: 이전 데스크를 닫고 새 데스크를 띄웁니다")
+        return
+    hs.update(pending=True, reason=reason, requested=now)
+    save_handover(hs)
+    print(f"인계 예약({reason}): 데스크가 {HANDOVER_SETTLE / 60:g}분 조용하면 다음 순찰 때 새 데스크로 바뀝니다")
+
+
+PRICES = {  # 1M 토큰당 정가(입력, 출력, cache read). write 는 입력의 1.25배(5분)·2배(1시간)
+    "fable": (8.0, 40.0, 0.20), "mythos": (8.0, 40.0, 0.20), "opus": (4.0, 20.0, 0.20),
+    "sonnet": (2.0, 10.0, 0.10), "haiku": (0.10, 0.50, 0.01)}
+
+
+def price_of(model):
+    table = dict(PRICES)
+    try:
+        table.update({k: tuple(v) for k, v in json.loads(os.environ.get("BRIEF_PRICES") or "{}").items()})
+    except (ValueError, TypeError):
+        pass
+    return next((v for k, v in table.items() if k in (model or "")), None)
+
+
+def usage_kind(text, first):
+    """한 턴을 깨운 것: morning, handover, patrol, message, user."""
+    if first:
+        return "handover" if HANDOVER_MARK in text else "morning"
+    if re.search(r"from orch-patrol|---\s*patrol \d+\s*---", text):
+        return "patrol"
+    if "[cmux agent message]" in text or "delivered by cmux from another agent" in text:
+        return "message"
+    return "user"
+
+
+def desk_usage(day):
+    """하루(05시 기준) 데스크 대화 기록들의 토큰 사용."""
+    import glob, collections
+    proj = os.path.join(HOME, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", DESK_DIR))
+    t0 = time.mktime(time.strptime(day, "%Y-%m-%d")) + 5 * 3600
+    t1 = t0 + 86400
+    tot = collections.Counter()
+    kinds = collections.defaultdict(collections.Counter)
+    out = {"day": day, "desks": 0, "calls": 0, "max_ctx": 0, "cold_rewrites": 0, "handovers": 0, "cost": 0.0}
+    for path in glob.glob(proj + "/*.jsonl"):
+        if os.path.getmtime(path) < t0:
+            continue
+        rows = []
+        for line in open(path, errors="ignore"):
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+        if not any(r.get("type") == "agent-setting" and r.get("agentSetting") == "orch" for r in rows):
+            continue
+        seen, kind, firsts, used, first_kind = set(), "user", 0, False, None
+        for r in rows:
+            ts = epoch(r.get("timestamp")) if r.get("timestamp") else 0
+            if r.get("type") == "user":
+                c = r.get("message", {}).get("content")
+                if isinstance(c, list) and any(b.get("type") == "tool_result" for b in c if isinstance(b, dict)):
+                    continue
+                text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+                if text.startswith("Base directory for this skill"):
+                    continue
+                kind = usage_kind(text, firsts == 0)
+                first_kind = first_kind or kind
+                firsts += 1
+            elif r.get("type") == "assistant" and t0 <= ts < t1:
+                m = r.get("message", {})
+                if m.get("id") in seen or not m.get("usage"):
+                    continue
+                seen.add(m.get("id"))
+                u = m["usage"]
+                cc = u.get("cache_creation") or {}
+                w1h = cc.get("ephemeral_1h_input_tokens", 0)
+                w5m = u.get("cache_creation_input_tokens", 0) - w1h
+                vals = {"input": u.get("input_tokens", 0), "read": u.get("cache_read_input_tokens", 0),
+                        "write": u.get("cache_creation_input_tokens", 0), "output": u.get("output_tokens", 0)}
+                p = price_of(m.get("model"))
+                cost = (vals["input"] * p[0] + vals["read"] * p[2] + w5m * p[0] * 1.25 + w1h * p[0] * 2
+                        + vals["output"] * p[1]) / 1e6 if p else 0.0
+                ctx = vals["input"] + vals["read"] + vals["write"]
+                if used and vals["write"] > 100_000:
+                    out["cold_rewrites"] += 1
+                used = True
+                out["max_ctx"] = max(out["max_ctx"], ctx)
+                out["calls"] += 1
+                out["cost"] += cost
+                tot.update(vals)
+                kinds[kind].update(dict(vals, calls=1))
+                kinds[kind]["cost_milli"] += int(cost * 1000)
+        if used:
+            out["desks"] += 1
+            out["handovers"] += first_kind == "handover"
+    out.update({k: tot[k] for k in ("input", "read", "write", "output")})
+    out["tokens"] = sum(tot.values())
+    out["cost"] = round(out["cost"], 2)
+    out["kinds"] = {k: dict(v, cost=round(v.pop("cost_milli", 0) / 1000, 2)) for k, v in kinds.items()}
+    return out
+
+
+def desk_usage_cmd(args):
+    if "--days" in args:
+        n = int(args[args.index("--days") + 1])
+        days = [board_day(time.time() - i * 86400) for i in range(n - 1, -1, -1)]
+    else:
+        days = [args[args.index("--day") + 1] if "--day" in args else board_day()]
+    res = [desk_usage(d) for d in days]
+    if "--json" in args:
+        print(json.dumps(res if len(res) > 1 else res[0], ensure_ascii=False))
+        return
+    print(f"{'날짜':<11}{'데스크':>5}{'호출':>6}{'토큰':>9}{'read':>9}{'write':>8}{'out':>7}{'추정$':>8}"
+          f"{'최대ctx':>8}{'재작성':>6}{'인계':>5}  순찰(호출/토큰)")
+    for r in res:
+        pt = r["kinds"].get("patrol", {})
+        print(f"{r['day']:<11}{r['desks']:>5}{r['calls']:>6}{r['tokens'] / 1e6:>8.1f}M{r.get('read', 0) / 1e6:>8.1f}M"
+              f"{r.get('write', 0) / 1e3:>7.0f}K{r.get('output', 0) / 1e3:>6.0f}K{r['cost']:>8.2f}"
+              f"{r['max_ctx'] / 1e3:>7.0f}K{r['cold_rewrites']:>6}{r['handovers']:>5}"
+              f"  {pt.get('calls', 0)}/{pt.get('read', 0) / 1e6:.1f}M")
+    if len(res) == 1:
+        for k, v in sorted(res[0]["kinds"].items(), key=lambda kv: -kv[1].get("calls", 0)):
+            print(f"  {k:<9} 호출 {v.get('calls', 0):>3} · read {v.get('read', 0) / 1e6:.2f}M · write "
+                  f"{v.get('write', 0) / 1e3:.0f}K · out {v.get('output', 0) / 1e3:.0f}K · ${v['cost']:.2f}")
+
 
 
 def review(days):
@@ -5530,6 +5826,10 @@ def main(argv):
             if e.filename != CMUX:
                 raise
             raise CmuxUnavailable(f"cmux 실행 파일이 없습니다({CMUX})") from e
+    elif cmd == "handover":  # 데스크 인계: 예약·바로·보기
+        handover_cmd(argv[2:])
+    elif cmd == "desk-usage":  # 데스크 토큰 사용(개선 전후 비교)
+        desk_usage_cmd(argv[2:])
     elif cmd == "ledger":  # 보고 원장: 구독자마다 커서 뒤의 보고를 읽는다(데스크의 보고 흐름과 따로)
         ledger_cmd(argv[2:])
     elif cmd == "send" and len(argv) > 3:  # 데스크가 세션에 일·결정을 넘긴다
