@@ -49,9 +49,10 @@ expected=$(<"${work}/expected")
 # A failing test's block: its 'not ok' line and the indented lines after it.
 awk '/^not ok /{p=1; print; next} /^(ok |1\.\.)/{p=0} p' "${work}/all"
 echo "slowest:"
-sed -nE 's/^(not )?ok [0-9]+ (.*) in ([0-9]+)ms$/\3 \2/p' "${work}/all" | sort -rn | head -8 | sed 's/^/  /'
+# awk, not head: head stops reading early, sort then dies of SIGPIPE, and pipefail ends the run (141).
+sed -nE 's/^(not )?ok [0-9]+ (.*) in ([0-9]+)ms$/\3 \2/p' "${work}/all" | sort -rn | awk 'NR <= 8 { print "  " $0 }'
 echo "${pass} passed, ${fail} failed, $((pass + fail))/${expected} run, $((SECONDS - start))s with ${jobs} jobs"
 if ((fail || pass + fail != expected)); then
-  ((pass + fail == expected)) || grep -h -B1 -A3 -E '^(ERROR|#)' "${work}"/*.tap | head -40
+  ((pass + fail == expected)) || grep -h -B1 -A3 -E '^(ERROR|#)' "${work}"/*.tap | awk 'NR <= 40'
   exit 1
 fi

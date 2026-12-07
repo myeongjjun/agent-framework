@@ -261,6 +261,33 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "rules/*.md reach Claude rules and their own Codex block; the launchd morning check and ignore list are installed" {
+  mkdir -p "$HOME/.codex"
+  printf '# my codex rules\nkeep me\n' > "$HOME/.codex/AGENTS.md"
+  "$INSTALL" >/dev/null
+  cmp -s "$FW/rules/launchd-named-programs.md" "$HOME/.claude/rules/launchd-named-programs.md"
+  [ "$(grep -c 'agent-framework:launchd-named-programs:start' "$HOME/.codex/AGENTS.md")" -eq 1 ]
+  [ "$(grep -c 'agent-framework:cmux-session-report:start' "$HOME/.codex/AGENTS.md")" -eq 1 ]
+  grep -q "keep me" "$HOME/.codex/AGENTS.md"
+  [ "$(readlink "$HOME/.config/cmux/morning-brief.d/launchd-names.sh")" = "$FW/cmux/morning-launchd-names.sh" ]
+  [ "$(readlink "$HOME/.local/bin/launchd-name-lint")" = "$FW/bin/launchd-name-lint" ]
+
+  # The ignore list is local: seeded once, never overwritten.
+  echo 'com.vendor.*' >> "$HOME/.config/launchd-name-lint/ignore"
+  "$INSTALL" >/dev/null
+  grep -qx 'com.vendor.\*' "$HOME/.config/launchd-name-lint/ignore"
+  [ "$(grep -c 'agent-framework:launchd-named-programs:start' "$HOME/.codex/AGENTS.md")" -eq 1 ]
+
+  # A rule edit is drift until the next install carries it.
+  printf '\nextra rule line\n' >> "$FW/rules/launchd-named-programs.md"
+  run "$VERIFY"
+  [ "$status" -ne 0 ]
+  "$INSTALL" >/dev/null
+  grep -q "extra rule line" "$HOME/.codex/AGENTS.md"
+  run "$VERIFY"
+  [ "$status" -eq 0 ]
+}
+
 @test "unattended panes: install lists the committee and office-art roots in sib's allowlist once, and moves the old /tmp root" {
   mkdir -p "$HOME/.local/share/cmux/orch"
   sed 's|^- root: .*|- root: /private/tmp/agent-scout   # old default|' "$FW/cmux/seeds/agent-committee.md" \

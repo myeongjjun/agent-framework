@@ -17,14 +17,13 @@ job its own launcher file named after the job, so the list shows that name.
       Prints "installed", "updated" or "unchanged" and the label and name.
   launchd-job uninstall <Label> [--dry-run]
       Unload the job and remove its plist and its launcher.
-  launchd-job check [<plist>...]
-      Report every job (default: all <agents>/*.plist) whose executable file
-      name is an interpreter (bash, sh, zsh, python3, node, env, ...). Such a
-      job is shown as that interpreter's name. Exit 1 when one is found.
+
+The name check (which executable names are generic) lives in launchd-name-lint,
+next to this file; `launchd-name-lint` also checks the installed jobs.
 
 Paths: <agents> = $LAUNCHD_JOB_AGENTS or ~/Library/LaunchAgents,
        <launchers> = $LAUNCHD_JOB_LAUNCHERS or ~/.local/libexec/launchd-jobs.
-Exit 0 ok, 1 check found jobs / launchctl failed, 2 usage or bad plist.
+Exit 0 ok, 1 launchctl failed, 2 usage or bad plist.
 """
 import os
 import plistlib
@@ -34,10 +33,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-INTERPRETERS = {
-    "bash", "sh", "zsh", "dash", "ksh", "fish", "env", "python", "node",
-    "ruby", "perl", "osascript", "deno", "bun", "uv", "uvx", "npx",
-}
 DOMAIN_PREFIXES = ("com.", "org.", "net.", "io.", "dev.")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEADER = "# launchd-job launcher for {label}: generated, do not edit.\n"
@@ -56,10 +51,12 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def is_interpreter(path):
-    base = os.path.basename(path)
-    # python3, python3.12, node22 ... count as their interpreter.
-    return re.sub(r"[0-9.]+$", "", base) in INTERPRETERS
+def is_generic(name):
+    """The one name check: launchd-name-lint's, loaded from the file beside this one."""
+    lint = Path(os.path.realpath(__file__)).with_name("launchd-name-lint")
+    ns = {"__name__": "launchd_name_lint", "__file__": str(lint)}
+    exec(compile(lint.read_text(), str(lint), "exec"), ns)  # noqa: S102 — our own sibling file
+    return ns["is_generic"](name)
 
 
 def executable(job):
@@ -113,8 +110,8 @@ def cmd_install(argv):
     job = load_plist(src)
     label = job["Label"]
     name = name or default_name(label)
-    if not NAME_RE.match(name) or is_interpreter(name):
-        die(f"install: bad name {name!r} (letters, digits, . _ -; not an interpreter name)")
+    if not NAME_RE.match(name) or is_generic(name):
+        die(f"install: bad name {name!r} (letters, digits, . _ -; not a generic command name)")
     argv0 = list(job.get("ProgramArguments") or [])
     if job.get("Program"):
         argv0 = [job["Program"]] + argv0[1:]
@@ -172,22 +169,6 @@ def cmd_uninstall(argv):
     return 0
 
 
-def cmd_check(argv):
-    paths = [Path(a) for a in argv] or sorted(agents_dir().glob("*.plist"))
-    bad = 0
-    for p in paths:
-        try:
-            job = plistlib.loads(p.read_bytes())
-        except Exception:
-            continue  # not ours to judge; launchd ignores it too
-        exe = executable(job) if isinstance(job, dict) else ""
-        if exe and is_interpreter(exe):
-            bad += 1
-            print(f"{p}: runs as '{os.path.basename(exe)}', so macOS shows it under that name"
-                  f" — register it with: launchd-job install <plist>")
-    return 1 if bad else 0
-
-
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print(__doc__)
@@ -197,8 +178,6 @@ def main():
         return cmd_install(rest)
     if cmd == "uninstall":
         return cmd_uninstall(rest)
-    if cmd == "check":
-        return cmd_check(rest)
     die(f"unknown command {cmd}")
 
 

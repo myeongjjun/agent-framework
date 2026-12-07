@@ -65,10 +65,13 @@ override what an upper layer installs.
 | `~/.claude/hooks/guard-codex-exec.sh` | block headless Codex (`codex exec`, `codex e`, `codex review`); steer to `sib spawn --codex` |
 | `~/.claude/hooks/guard-deployed-artifact-edit.sh` | block agent edits to deployed copies (skills, hooks, agents, Codex config) |
 | `~/.claude/hooks/guard-permission-bypass.sh` | block agent edits to permission/hook/MCP config |
+| `~/.claude/hooks/guard-launchd-name.sh` | block `launchctl bootstrap`/`load` of a plist that `launchd-name-lint` flags; the message names the wrapper fix |
 | `~/.claude/hooks/turn-end-wip-commit.sh` | Stop hook: commit a dirty sib worker worktree (`sib/<slug>`) at turn end; no-op elsewhere |
 | `~/.claude/statusline.sh` | baseline status line (copied) |
 | `~/.claude/AGENTS.md.framework-base` | the base every persona's AGENTS.md starts from |
 | `~/.claude/rules/cmux-session-report.md`, marked block in `~/.codex/AGENTS.md` | completion-report rule for every cmux session, however it was started (`cmux/session-report.md`) |
+| `~/.claude/rules/<name>.md`, one marked block each in `~/.codex/AGENTS.md` | global rules from `rules/*.md`, e.g. LaunchAgents run a named executable (`launchd-named-programs.md`) |
+| `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
 | `~/.claude/agents/{orch,scout-craft,scout-jobs,scout-portfolio,scout-pstack,scout-replay,scout-safety}.md` | agent definitions (copied): the desk and the agent-scout committee members |
 | `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); symlinks |
 | `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |

@@ -101,6 +101,13 @@ card carries ask-first context or matches `private`.
 - L2:              # the persona repo's agents folder, set in the local copy
 - private:         # regex of company words that must not reach L1, set in the local copy
 
+## Builder
+The lower-layer agent that owns a passed candidate after the quorum: it drafts, deploys and judges the
+agents of its persona, and sends each draft to `agent-scout evaluate`. When this is set, `/agent-scout`
+stops after the quorum for those candidates (SKILL "Who owns steps 4–6"). Empty: the committee drafts
+and installs as before.
+- builder:         # agent name, set in the local copy
+
 ## Kinds
 One line per kind: `- <kind id>: `<regex>`` on `<cwd> <first prompt>`; first match wins. Unmatched
 sessions fall back to `proj:<last folder of cwd>`. Keep company names in the local copy only.

@@ -24,7 +24,7 @@
 # workdir, else to a new workspace; `--workspace <desk's>` is refused.
 #
 # Subcommands:
-#   sib spawn <slug> [--codex] [--model <m>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
+#   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
 #             [--no-report] [--root] [-- <prompt...>]
@@ -50,6 +50,13 @@
 #   sib send <slug> [--queue] <text...>  (the spawner of a --worktree sibling always queues)
 #   sib kill <slug> [--keep-worktree]
 #   sib trusted <dir>  (exit 0 when <dir> is in the pre-trust allowlist; writes nothing)
+#
+# Model picker (opt-in): without --model, spawn asks the executable named on the
+# first line of $SIB_MODEL_PICKER_FILE (default ~/.config/sib/model-picker):
+#   <picker> --agent claude|codex --workdir <dir> [--kind <k>]
+# stdout line 1 is a model name (empty: the agent's default model), line 2 an
+# optional reason. A missing file, a failing picker or a bad name changes
+# nothing. --kind names the kind of work, for pickers that choose by task.
 #
 # spawn exit codes: 5 prompt not delivered · 6 the pane waits at a start screen
 # (trust, update, hooks review) · 7 Codex rejected the model on the first turn.
@@ -296,6 +303,21 @@ load_state() {
   # defaults for state files written before these fields existed
   : "${worktree_managed:=0}" "${workspace_managed:=0}"
 }
+# Model picker seam (see the header). Prints a model name or nothing; never fails.
+SIB_MODEL_PICKER_FILE="${SIB_MODEL_PICKER_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sib/model-picker}"
+pick_model() {
+  local picker out m why
+  [[ -f "${SIB_MODEL_PICKER_FILE}" ]] || return 0
+  picker="$(head -1 "${SIB_MODEL_PICKER_FILE}")"; picker="${picker/#\~/$HOME}"
+  [[ -n "${picker}" && -x "${picker}" ]] || { echo "  model picker not executable: ${picker:-<empty>} (default model)" >&2; return 0; }
+  out="$("${picker}" --agent "$1" --workdir "$2" ${3:+--kind "$3"} 2>/dev/null)" \
+    || { echo "  model picker failed (default model)" >&2; return 0; }
+  m="$(sed -n 1p <<<"${out}")"; why="$(sed -n 2p <<<"${out}")"
+  [[ -z "${m}" ]] && { [[ -n "${why}" ]] && echo "  model: default — ${why}" >&2; return 0; }
+  [[ "${m}" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "  model picker gave a bad name (default model)" >&2; return 0; }
+  echo "  model: ${m}${why:+ — ${why}}" >&2
+  echo "${m}"
+}
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d'; }
 
 cmd="${1:-}"; shift || true
@@ -316,11 +338,12 @@ spawn)
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
-  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0
+  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""
   agent_def=""; plugin_dir=""; ws_name=""
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
+    --kind)             shift; kind="${1:?--kind needs a kind name}" ;;
     --effort)           shift; effort="${1:?--effort needs a level}" ;;
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
@@ -374,11 +397,8 @@ spawn)
     agent_cmd="claude"; (( yolo )) && agent_cmd="claude --dangerously-skip-permissions"
     ready_marker="❯"
   fi
-  # Same flag for both agents: claude --model <m> / codex -m <m>.
-  if [[ -n "${model}" ]]; then
-    [[ "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
-    if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -m ${model}"; else agent_cmd+=" --model ${model}"; fi
-  fi
+  [[ -z "${kind}" || "${kind}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "--kind must be lowercase-kebab: ${kind}"
+  [[ -z "${model}" || "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
   # Same for effort: claude --effort <l> / codex -c model_reasoning_effort=<l>.
   # The agent's CLI rejects a level it does not know.
   if [[ -n "${effort}" ]]; then
@@ -470,6 +490,12 @@ ${prompt}"
     start_dir="${wt}"
   fi
   [[ -d "${start_dir}" ]] || die "start dir does not exist: ${start_dir}"
+  # An explicit --model wins; otherwise an installed picker may choose one.
+  [[ -z "${model}" ]] && model="$(pick_model "${agent}" "${start_dir}" "${kind}")"
+  # Same flag for both agents: claude --model <m> / codex -m <m>.
+  if [[ -n "${model}" ]]; then
+    if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -m ${model}"; else agent_cmd+=" --model ${model}"; fi
+  fi
   # Claude and Codex key trust by the physical cwd, so resolve symlinks first.
   trust=""
   if [[ "${agent}" == "claude" ]]; then
@@ -599,7 +625,8 @@ ${prompt}"
     echo "workdir=${start_dir}"; echo "worktree_managed=${do_worktree}";
     echo "workspace_managed=${new_ws}";
     echo "spawner_surface=${spawner_surface}";
-    echo "spawner_workspace=${spawner_workspace}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
+    echo "spawner_workspace=${spawner_workspace}";
+    echo "model=${model}"; echo "kind=${kind}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
   # Atomic: a concurrent `sib list` must never read a half-written file
   # (an empty surface= reads as "pane gone" and the state was pruned).
   mv -f "${STATE_DIR}/state/.${slug}.env.tmp" "${STATE_DIR}/state/${slug}.env"

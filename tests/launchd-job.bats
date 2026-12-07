@@ -65,26 +65,22 @@ exe_of() {  # exe_of <plist>
   [ ! -d "$T/launchers" ]
 }
 
-@test "architecture-launchd-job-named.R2 check flags a job whose executable is an interpreter and passes one installed by the tool" {
+@test "architecture-launchd-job-named.R2 launchd-name-lint flags a raw interpreter job and passes one installed by the tool" {
+  LINT="${BATS_TEST_DIRNAME}/../bin/launchd-name-lint"
   cp "$T/src/job.plist" "$T/agents/com.example.raw.plist"
-  run python3 -I "$TOOL" check
+  LAUNCHD_NAME_LINT_IGNORE="$T/none" run python3 -I "$LINT" "$T/agents"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"com.example.raw.plist: runs as 'bash'"* ]] || false
+  [[ "$output" == *'com.example.widget.nightly shows as "bash"'* ]] || false
   rm "$T/agents/com.example.raw.plist"
   python3 -I "$TOOL" install "$T/src/job.plist" --no-load
-  run python3 -I "$TOOL" check
+  LAUNCHD_NAME_LINT_IGNORE="$T/none" run python3 -I "$LINT" "$T/agents"
   [ "$status" -eq 0 ]
 }
 
-@test "architecture-launchd-job-named.R2 check counts a versioned interpreter and Program" {
-  cat > "$T/agents/x.plist" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict><key>Label</key><string>x</string>
-<key>Program</key><string>/usr/bin/python3.12</string></dict></plist>
-EOF
-  run python3 -I "$TOOL" check
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"runs as 'python3.12'"* ]]
+@test "architecture-launchd-job-named.R7 install refuses a versioned interpreter name, using launchd-name-lint's check" {
+  run python3 -I "$TOOL" install "$T/src/job.plist" --name node22 --no-load
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"not a generic command name"* ]] || false
 }
 
 @test "uninstall removes the plist and the launcher" {

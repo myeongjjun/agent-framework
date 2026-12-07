@@ -5,6 +5,8 @@
 // 눈에 띄게 모아, 데스크에서 `/done <이름>` 으로 정리하도록 유도한다.
 // 행을 누르면 그 워크스페이스로 가서 해당 터미널에 포커스한다.
 // 맨 위 "TODO" 는 아침 브리핑 에이전트가 `brief plan` 으로 올린 목록이다.
+// 인계 짝(`brief handoff`): 지금 소유자 pane 만 제자리에 두고, 대기 pane 은 "인계 대기" 묶음에 모은다.
+// 맨 위 ☀ Desk 는 데스크 짝의 소유자다. 짝이 없을 때만 ☀ 워크스페이스에서 가장 최근 세션을 고른다.
 // TODO 와 Running 은 별개 상태다: TODO 세션이 작업 중이면 TODO 묶음(번호 그대로)에 두고 줄에 "작업 중" 을 붙인다.
 //
 // 이 파일은 템플릿이다. 실제 패널 파일(~/.config/cmux/sidebars/sessions.js)은
@@ -15,6 +17,8 @@ const PLAN = { at: 0, items: [] }; // @plan
 const TEAMS = []; // @teams
 // 세션별 최신 요약(panel id 소문자 → 한두 문장). brief render 가 채운다.
 const RECAPS = {}; // @recaps
+// 인계 짝: panel id 소문자 → { key, side, owner }. owner 는 지금 일을 맡은 쪽이다. `brief render` 가 채운다.
+const HANDOFFS = {}; // @handoffs
 // collab: sib 가 띄운 세션 중 Claude 와 Codex 가 함께 묶인 그룹. `brief render` 가 채운다.
 const teamOf = {};
 TEAMS.forEach((g, gi) => g.members.forEach((m, mi) => { teamOf[m.panel.toLowerCase()] = { gi, mi, name: g.name, agent: m.agent, last: g.last }; }));
@@ -28,6 +32,7 @@ function msgLine(t, panel) {
   return "";
 }
 const COLLAB_GROUP = 1.5; // Running 다음, Today 앞
+const STANDBY_GROUP = 1.7; // Collab 다음, Today 앞: 인계 짝의 대기 pane
 const STALE_GROUP = 2.5; // Today 다음, This week 앞
 const STALE_AFTER = 6 * 3600; // orch.md 의 정리 후보 기준과 같은 값
 const PLAN_TTL = 20 * 3600; // 브리핑 후 20시간이 지나면 목록을 숨긴다
@@ -97,19 +102,23 @@ const entries = computed(() => {
       if (q && !(title + " " + prompt + " " + dir + " " + w.title + " " + recap).toLowerCase().includes(q)) continue;
       const pk = w.id + ":" + (a.panelId ?? a.id);
       const pi = planLive ? planIndex[String(a.panelId ?? "").toLowerCase()] : undefined;
-      const planned = pi !== undefined && !PLAN.items[pi].done;
+      // 인계 대기 pane 은 일을 맡지 않는다: TODO·Running 에 넣지 않고 ☀ Desk 자리도 다투지 않는다.
+      const ho = HANDOFFS[String(a.panelId ?? "").toLowerCase()];
+      const standby = !!ho && !ho.owner;
+      const planned = !standby && pi !== undefined && !PLAN.items[pi].done;
       const row = {
         key: "a:" + pk,
         kind: "agent",
-        group: planned ? PLAN_GROUP : groupOf(a, !!tab.hasUnread, epoch),
+        group: standby ? STANDBY_GROUP : planned ? PLAN_GROUP : groupOf(a, !!tab.hasUnread, epoch),
         num: planned ? (NUM[pi] ?? String(pi + 1)) : "",
-        todo: planned ? PLAN.items[pi].do : "",
+        todo: planned ? PLAN.items[pi].do : standby ? "⇄ 인계 " + ho.key + " 대기 (" + ho.side + ")" : "",
         busy: planned && a.status === "working",
         order: planned ? pi : 0,
         wsId: w.id,
         wsSelected: !!w.selected,
         panel: a.panelId ?? tab.id,
-        brief: isBriefWs(w),
+        brief: isBriefWs(w) && !standby,
+        deskOwner: !!ho && ho.owner && ho.key === "desk",
         // agents[].surfaceId 는 탭의 surfaceId 와 다른 값이라 surface.focus 가 엉뚱한 pane 으로 간다.
         // 탭(패널) id 를 쓴다.
         surfaceId: tab.surfaceId ?? a.panelId,
@@ -128,8 +137,9 @@ const entries = computed(() => {
     }
   }
   const rows = Object.values(byPanel);
-  // 브리핑 세션이 여러 개(어제 것 등)면 가장 최근 것만 맨 위에 고정한다.
-  const briefs = rows.filter((r) => r.brief).sort((x, y) => y.at - x.at);
+  // 데스크 짝이 있으면 그 소유자를 맨 위에 고정한다. 없으면 브리핑 세션(어제 것 등) 가운데 가장 최근 것.
+  const owner = rows.find((r) => r.deskOwner);
+  const briefs = owner ? [owner] : rows.filter((r) => r.brief).sort((x, y) => y.at - x.at);
   if (briefs.length > 0) {
     const b = briefs[0];
     b.group = BRIEF_GROUP;
@@ -155,7 +165,7 @@ const entries = computed(() => {
       last = r.group;
       if (r.group === BRIEF_GROUP) { out.push(r); continue; }
       const n = rows.filter((x) => x.group === r.group).length;
-      out.push({ key: "h:" + r.group, kind: "header", label: r.group === PLAN_GROUP ? "TODO" : r.group === COLLAB_GROUP ? "Collab" : r.group === STALE_GROUP ? "정리 후보 · /done" : GROUPS[r.group], count: n, group: r.group });
+      out.push({ key: "h:" + r.group, kind: "header", label: r.group === PLAN_GROUP ? "TODO" : r.group === COLLAB_GROUP ? "Collab" : r.group === STANDBY_GROUP ? "인계 대기" : r.group === STALE_GROUP ? "정리 후보 · /done" : GROUPS[r.group], count: n, group: r.group });
     }
     out.push(r);
   }

@@ -48,3 +48,51 @@ entries() { node "$HARNESS" "$TPL" "$PLAN" "$(ws "$1" "$2")" 1100; }
   # ... but the header counts two sessions
   [ "$(echo "$output" | grep '^HEADER')" = "HEADER 1 running · 2 sessions" ]
 }
+
+# Desk workspace (☀) holding the paired Claude desk (ORCH) and its Codex standby (STANDBY),
+# plus a task workspace whose Claude session (CT) has a Codex standby (XT).
+# $1/$2 status/activity of ORCH, $3/$4 of STANDBY.
+desk_ws() {
+  echo "[{\"id\":\"D\",\"title\":\"☀ Desk\",\"tabs\":[{\"id\":\"ORCH\",\"title\":\"orch\"},{\"id\":\"STANDBY\",\"title\":\"standby\"}],\"agents\":[{\"panelId\":\"ORCH\",\"status\":\"$1\",\"kind\":\"claude\",\"lastActivityAt\":$2},{\"panelId\":\"STANDBY\",\"status\":\"$3\",\"kind\":\"codex\",\"lastActivityAt\":$4}]},{\"id\":\"WT\",\"title\":\"task\",\"tabs\":[{\"id\":\"CT\",\"title\":\"task\"},{\"id\":\"XT\",\"title\":\"handoff-t\"}],\"agents\":[{\"panelId\":\"CT\",\"status\":\"idle\",\"kind\":\"claude\",\"lastActivityAt\":900},{\"panelId\":\"XT\",\"status\":\"working\",\"kind\":\"codex\",\"lastActivityAt\":990}]}]"
+}
+PAIRS='{"orch":{"key":"desk","side":"claude","owner":true},"standby":{"key":"desk","side":"codex","owner":false},"ct":{"key":"t","side":"claude","owner":true},"xt":{"key":"t","side":"codex","owner":false}}'
+row_of() { echo "$output" | grep "\"panel\":\"$1\"" | grep '"kind":"agent"'; }
+
+@test "without pair data the most recent ☀ session takes the desk row" {
+  run node "$HARNESS" "$TPL" '{"at":0,"items":[]}' "$(desk_ws idle 900 working 990)" 1000
+  [ "$status" -eq 0 ]
+  [[ "$(row_of STANDBY)" == *'"group":-2'* ]] || false
+  [[ "$(row_of ORCH)" == *'"group":2'* ]] || false
+}
+
+@test "the desk pair owner stays on top even when its standby was active more recently" {
+  run node "$HARNESS" "$TPL" '{"at":0,"items":[]}' "$(desk_ws idle 900 working 990)" 1000 '[]' "$PAIRS"
+  [ "$status" -eq 0 ]
+  [[ "$(row_of ORCH)" == *'"group":-2'* ]] || false
+  [[ "$(row_of ORCH)" == *'"title":"☀ Desk"'* ]] || false
+  [ "$(echo "$output" | grep -c '"group":-2')" -eq 1 ]
+}
+
+@test "standby panes leave Running and TODO for the handoff standby group" {
+  plan='{"at":1000,"items":[{"panel":"XT","do":"stale task","done":false}]}'
+  run node "$HARNESS" "$TPL" "$plan" "$(desk_ws working 990 working 995)" 1000 '[]' "$PAIRS"
+  [ "$status" -eq 0 ]
+  for p in STANDBY XT; do
+    [[ "$(row_of $p)" == *'"group":1.7'* ]] || false
+    [[ "$(row_of $p)" == *'"num":""'* ]] || false
+  done
+  [[ "$(row_of XT)" == *'"todo":"⇄ 인계 t 대기 (codex)"'* ]] || false
+  echo "$output" | grep -q '"label":"인계 대기","count":2'
+  # the owner keeps its normal place
+  [[ "$(row_of CT)" == *'"group":2'* ]] || false
+  # working standby panes are not counted as running
+  [ "$(echo "$output" | grep '^HEADER')" = "HEADER 4 sessions" ]
+}
+
+@test "during a transfer neither desk pane is pinned or running" {
+  pairs='{"orch":{"key":"desk","side":"claude","owner":false},"standby":{"key":"desk","side":"codex","owner":false}}'
+  run node "$HARNESS" "$TPL" '{"at":0,"items":[]}' "$(desk_ws working 990 idle 900)" 1000 '[]' "$pairs"
+  [ "$status" -eq 0 ]
+  [ "$(echo "$output" | grep -c '"group":-2')" -eq 0 ]
+  [[ "$(row_of ORCH)" == *'"group":1.7'* ]] || false
+}

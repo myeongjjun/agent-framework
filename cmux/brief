@@ -249,6 +249,10 @@ def cmux(*args):
                               env={**os.environ, "CMUX_QUIET": "1"})
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess([CMUX, *args], 124, "", f"{CMUX_TIMEOUT:g}초 안에 응답 없음")
+    except OSError as e:
+        # 실행조차 못 함: cmux 가 없거나, 인자가 OS 한도를 넘음(Linux 는 인자 하나가 128 KiB 를 넘으면 E2BIG).
+        # 실패한 호출로 돌려준다: report 는 기록을 이미 남겼고, 데스크가 다음 순찰에서 읽는다.
+        return subprocess.CompletedProcess([CMUX, *args], 126, "", f"cmux 실행 실패: {e.strerror or e}")
 
 
 def cmux_current():

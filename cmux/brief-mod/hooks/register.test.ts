@@ -257,6 +257,30 @@ test('the shelf line is drawn in the Desk pane and is not counted as a decision'
   await p.unmount()
 })
 
+test('a second session.start adds no second refresh timer and no second registration', async ($, on) => {
+  const registered: string[] = []
+  let timers = 0
+  let opened = 0
+  on('command.register', (_: unknown, e: any) => {
+    registered.push(e.name ?? e.command?.name)
+    return { value: { command: e.name ?? e.command?.name } }
+  })
+  on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
+  on('ui.open', () => { opened += 1; return { value: { isPlaced: false } } })
+  on('clock.every', () => { timers += 1; return { value: undefined } })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '이동: 세션\n', stderr: '' } }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  expect(timers).toBe(1)
+  expect(opened).toBe(1)
+  expect(registered.filter(n => n === 'go').length).toBe(1)
+  expect(registered.filter(n => n === 'desk').length).toBe(1)
+  const ran = await $.command.run({ command: 'go', args: '2' })
+  expect(ran.text).toBe('이동: 세션')
+})
+
 test('recorded decisions use panel IDs, need no TODO number, and ownerless rows have no arrow', async ($, on) => {
   const calls: string[][] = []
   harness(on, calls, { exitCode: 0, stdout: RECORD_DOC(), stderr: '' })

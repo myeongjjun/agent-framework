@@ -77,6 +77,16 @@ An agent is for judgment at a known moment with narrow tools.
 - When a draft becomes another form later, run `agent-scout reform <role> --to <form> --why '<words>' --ref <R>`.
 - You MUST NOT change a candidate's form by hand in the run record.
 
+### Who owns steps 4–6
+
+Read `## Builder` in the panel config. When it names a builder (a lower-layer agent that drafts,
+deploys and judges the agents of its persona), the committee finds and evaluates only:
+`convene`, `evaluate` and `review`. Stop after step 3 for the candidates of that persona. Report
+the `pass` and `hold` candidates with the builder's name; the builder reads the quorum record. You
+MUST NOT run `new`, `check`, `report`, `install`, `log` or `measure` for a role that the builder owns.
+The builder sends each draft to `agent-scout evaluate <path>`, and the members review it as in
+"Make, then evaluate". When `## Builder` is empty or missing, do steps 4–6 below.
+
 ### 4. Draft the definition
 
 Run `agent-scout new <role> --from <n> --area <area>`. It writes the draft with the role
