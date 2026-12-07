@@ -324,7 +324,8 @@ codex_paste_in() {
     END { printf "%s", text }
   ' <<<"$1")"
   # A soft wrap can consume the space between the label's words.
-  line="${line//\[PastedContent/\[Pasted Content}"
+  # No backslash in the replacement: bash 3.2 (macOS /bin/bash) keeps it there.
+  line="${line//\[PastedContent/[Pasted Content}"
   [[ "${line}" == *'[Pasted Content'* && "${line}" == *'chars]'* ]] || return 1
   post="${line##*chars]}"; post="${post//[[:space:]]/}"
   if [[ -n "${post}" ]]; then [[ "${msg_ns}" == *"${post}" ]]; return; fi
