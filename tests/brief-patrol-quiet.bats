@@ -132,6 +132,19 @@ EOF
   woke
 }
 
+@test "patrol: \`brief note\` wakes the desk through the handover check without crashing" {
+  # Regression: the note path reached handover_due() and died with NameError, so the desk was never woken.
+  seed '{}'
+  CMUX_PANEL_ID="$A" run python3 "$BRIEF" note "found a bug elsewhere"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *Traceback* ]] || false
+  woke
+  run python3 "$BRIEF" patrol
+  [ "$status" -eq 0 ]
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"note"'*'found a bug elsewhere'* ]] || false
+}
+
 desk_transcript() {  # $1: minutes since the desk's last turn
   mkdir -p "$HOME/.claude/projects/p"
   printf '{"type":"assistant","message":{"id":"x","content":[{"type":"text","text":"ok"}]}}\n' > "$HOME/.claude/projects/p/sid-desk.jsonl"
