@@ -93,8 +93,41 @@ done
 
 # 페르소나(L2)가 덧붙이는 아침 작업: ~/.config/cmux/morning-brief.d/*.sh 를 이름순으로 실행한다.
 # L1 은 데스크만 띄운다. 각 스크립트는 TODAY 를 받고, 실패해도 다른 스크립트는 계속 돈다.
+# 확장도 데스크처럼 새 세션(setsid)에서 돌린다. 확장의 판정 명령과 pane 준비 대기를 합치면 자동화의
+# 30초 제한을 넘고, 그러면 cmux 가 그룹을 정리해 뒤쪽 확장은 시작도 못 한다(실제로 그랬다:
+# `cmux automation logs` 에 "command timed out after 30.0 seconds", 뒤쪽 확장의 기록은 며칠째 비어 있었다).
+# 확장 하나는 MORNING_BRIEF_EXT_TIMEOUT 초(기본 300)까지 돈다. 넘으면 그 확장만 끝내고 다음으로 간다.
+# 확장마다 결과와 걸린 시간을, 그리고 확장의 출력을 morning-brief.log 에 남긴다.
 export TODAY="$today"
-for ext in "$HOME/.config/cmux/morning-brief.d"/*.sh; do
-  [ -f "$ext" ] || continue
-  bash "$ext" || echo "[morning-brief] $(basename "$ext") failed" >&2
+EXT_DIR="$HOME/.config/cmux/morning-brief.d"
+EXT_LOG="$HOME/.cache/cmux/morning-brief.log"
+EXT_TIMEOUT="${MORNING_BRIEF_EXT_TIMEOUT:-300}"
+run_exts() {
+  local ext name start rc
+  for ext in "$EXT_DIR"/*.sh; do
+    [ -f "$ext" ] || continue
+    name=$(basename "$ext") start=$SECONDS rc=0
+    # alarm 은 exec 뒤에도 남는다: 제한을 넘으면 확장의 bash 가 SIGALRM(142)으로 끝난다.
+    perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' "$EXT_TIMEOUT" bash "$ext" || rc=$?
+    case $rc in
+      0)   echo "[$(date '+%F %T')] [morning-brief] $name ok ($((SECONDS - start))s)" ;;
+      142) echo "[$(date '+%F %T')] [morning-brief] $name timed out after ${EXT_TIMEOUT}s" ;;
+      *)   echo "[$(date '+%F %T')] [morning-brief] $name failed (exit $rc, $((SECONDS - start))s)" ;;
+    esac
+  done
+}
+export -f run_exts
+export EXT_DIR EXT_TIMEOUT
+perl -MPOSIX -e 'POSIX::setsid() > 0 or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' \
+  "$BASH" -c run_exts >>"$EXT_LOG" 2>&1 </dev/null &
+# 데스크 띄우기와 같다: 자식이 그룹을 떠난 것을 확인할 때까지(최대 2초) 기다린다.
+ext_pid=$! my_pgid=$(ps -o pgid= -p $$ | tr -d ' ')
+for _ in $(seq 40); do
+  ext_pgid=$(ps -o pgid= -p "$ext_pid" 2>/dev/null | tr -d ' ') || true
+  { [ -z "$ext_pgid" ] || [ "$ext_pgid" != "$my_pgid" ]; } && break
+  sleep 0.05
 done
+if [ "${ext_pgid:-}" = "$my_pgid" ]; then
+  echo "[$(date '+%F %T')] [morning-brief] extensions still in the automation's process group after 2s; they may be killed" >>"$EXT_LOG"
+fi
+if [ -n "${MORNING_BRIEF_WAIT:-}" ]; then wait; fi   # 테스트: 확장이 끝날 때까지 기다린다

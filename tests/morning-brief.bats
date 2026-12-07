@@ -83,3 +83,28 @@ STUB
   [ "$status" -eq 0 ]
   grep -q "sib spawn desk-.* killed by SIGTERM" "$HOME/.cache/cmux/morning-brief.log"
 }
+
+@test "the extensions leave the caller's process group, so the automation's 30s limit does not cut the later ones" {
+  mkdir -p "$HOME/.config/cmux/morning-brief.d"
+  printf 'echo "ext-pgid $(ps -o pgid= $$ | tr -d " ")" >>"%s"\n' "$LOG" >"$HOME/.config/cmux/morning-brief.d/a.sh"
+  printf 'echo "ext b ran" >>"%s"\n' "$LOG" >"$HOME/.config/cmux/morning-brief.d/b.sh"
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  mine=$(ps -o pgid= $$ | tr -d ' ')
+  ext=$(sed -n 's/^ext-pgid //p' "$LOG")
+  [ -n "$ext" ] && [ "$ext" != "$mine" ]
+  grep -q "ext b ran" "$LOG"
+  grep -q "\[morning-brief\] a.sh ok" "$HOME/.cache/cmux/morning-brief.log"
+}
+
+@test "an extension that fails or runs past its limit is logged and the next one still runs" {
+  mkdir -p "$HOME/.config/cmux/morning-brief.d"
+  printf 'exit 3\n' >"$HOME/.config/cmux/morning-brief.d/a.sh"
+  printf 'sleep 30\n' >"$HOME/.config/cmux/morning-brief.d/b.sh"
+  printf 'echo "ext c ran" >>"%s"\n' "$LOG" >"$HOME/.config/cmux/morning-brief.d/c.sh"
+  MORNING_BRIEF_EXT_TIMEOUT=1 run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  grep -q "a.sh failed (exit 3" "$HOME/.cache/cmux/morning-brief.log"
+  grep -q "b.sh timed out after 1s" "$HOME/.cache/cmux/morning-brief.log"
+  grep -q "ext c ran" "$LOG"
+}
