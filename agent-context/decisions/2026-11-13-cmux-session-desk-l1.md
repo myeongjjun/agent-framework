@@ -4,7 +4,7 @@
 - **Status**: Accepted
 - **Deciders**: maintainer (with Claude)
 - **Supersedes**: none
-- **Amended by**: [ADR-004](./2026-11-13-session-cleanup-self-report.md)
+- **Amended by**: [ADR-004](./2026-11-13-session-cleanup-self-report.md), [ADR-012](./2026-12-07-desk-handover-quiet-patrol.md)
 
 ## Context
 
