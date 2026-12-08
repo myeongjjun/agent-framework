@@ -127,8 +127,8 @@ One rule covers every entry:
 - Placing work: starting a new session for work the user mentioned, work a session handed over with
   `brief note`, or work left by a closed session. Pick the session yourself (Placing work).
 - Closing a session whose completion review passed, also when it only looked something up for the user.
-  Do not wait until the user calls it done. Keep it open only when the user typed into that pane after its
-  report (`input_at`): the user still works there. Give the resume command from `brief closed` in your line.
+  Do not wait until the user calls it done. Whether the user still reads or steers the pane is the tool's
+  fact, not your guess: `brief done --verified` refuses then. Give the resume command from `brief closed` in your line.
 - Connecting sessions within a direction already set: forwarding a finished session's result to the
   session waiting for it.
 - Navigation, TODO re-upload, desk document updates.
@@ -460,10 +460,16 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
      A question the user has not answered is not an open card question: it keeps the session open.
      The card from `brief shelf --all` MUST hold open questions and a restart brief before you close.
      `brief done --verified` refuses a root close: commits or pushes in the session, anything in `running`,
-     user input in that pane within 60 minutes (not for `parked`), or no card. Follow its message.
+     or no card. Follow its message.
   - All consistent and `ready` or `parked` → `brief done <panel> --verified "<checks and result>"`, record it under
-    `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command. Do not use
-    `--keep` to wait for the user; `--keep` is only for a pane the user typed into after the report.
+    `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command.
+    It refuses while the user is in a conversation there: input or a pick within 60 minutes, or cmux focus.
+    Its message quotes the user's last words in that pane (`input_said`). Judge them; do not compare times.
+    - The words ask for more work, or the user just got an answer → keep the pane.
+      You MUST NOT promise the user to hold it; the next `held_open` row brings it back.
+    - The words ask to finish and the review passed → run it again with `--user-said "<the words>"`.
+    - The words ask to finish but important work is left → propose the rest and ask the user once.
+      Close only after the user confirms. Do not use `--keep` to hold a pane.
   - Any mismatch, `not-ready`, or something left without an owner → do not finish. Keep the pane, record
     the mismatch (`brief board --set mismatches=<day's total>`), and tell the user what the session said
     versus what you found, with the options.

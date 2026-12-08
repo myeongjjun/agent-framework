@@ -4,7 +4,8 @@
   brief sessions            열려 있는 에이전트 세션 요약(JSON). panel 이 세션의 고유 키.
                             recap 은 그 세션이 마지막으로 남긴 요약(어디까지 했고 다음이 뭔지).
                             Claude·Codex 가 함께 묶인 세션에는 collab 이름이 붙는다.
-                            사실 항목(추측 없이 기록에서 읽은 값): input_at(그 pane 의 마지막 사용자 입력),
+                            사실 항목(추측 없이 기록에서 읽은 값): input_at·input_said(그 pane 의 마지막 사용자 입력과 그 말: 친 글·선택 창 답),
+                            focused(그 pane 이 지금 cmux 포커스),
                             desk_msg_at·started(데스크가 마지막으로 일을 넘긴 시각과 그 뒤 턴이 시작됐는지),
                             question(마지막 답이 질문으로 끝났고 그 뒤 입력이 없을 때 그 줄),
                             uncommitted·unpushed(cwd 저장소의 미커밋 파일 수·미push 커밋 수).
@@ -104,8 +105,7 @@
   brief shelf pick [낱말...] 데스크가 한가할 때 제안할 카드 하나(하루 1번, 같은 카드 7일에 1번. 보존 기한이 가까운 것 →
                             낱말이 겹치는 것 → 오래된 것). 답 없는 제안이 3번이면 parked 로 내린다. 없으면 exit 1.
                             `brief done --verified` 는 `kind: root`·`parked` 로 보고한 세션을 이럴 때 닫지 않는다(exit 1):
-                            대화 중에 커밋·push 함, 보고의 running 에 남은 것이 있음, 사용자가 60분 안에 그 pane 에
-                            입력함(parked 는 예외), 카드나 새로 시작용 브리프가 없음.
+                            대화 중에 커밋·push 함, 보고의 running 에 남은 것이 있음, 카드나 새로 시작용 브리프가 없음.
   brief plan < plan.json    TODO 목록을 Sessions 패널 맨 위에 올린다.
                             입력: [{"panel": "<panel id>", "do": "다음 한 수"}, ...] (우선순위 순)
   brief add <panel> <할 일>  목록 끝에 항목 하나를 추가한다.
@@ -118,7 +118,11 @@
                             --verified "<검토 기록>"  데스크가 보고를 실제와 대조한 뒤 부른다: 완료 표시,
                                     기록, pane 닫기 (--keep 을 같이 주면 pane 은 둔다). 입력 칸에 데스크가 넣지 않은
                                     보내지 않은 글이 있으면 닫지 않고 그 글을 보여 준다(exit 1. 사용자가 쓰는 중일 수
-                                    있다). 쓰다 만 글이 아님을 확인했을 때만 --drop-unsent 로 넘긴다(--now 도 같다).
+                                    있다). 사용자가 아직 그 pane 에서 대화 중이면 닫지 않는다(exit 1): 마지막 동작(친 글·
+                                    선택 창 답)이 BRIEF_HELD_MIN(기본 60)분 안이거나 그 pane 이 지금 cmux 포커스다.
+                                    거부 글에 사용자의 마지막 말이 나온다. 데스크가 그 말이 끝내라는 것이라고 판단하면
+                                    --user-said "<그 말 그대로>" 로 다시 부른다: 도구는 그 말이 정말 그 pane 의 마지막
+                                    입력인지만 맞춰 본다. parked 보고 뒤에는 거부하지 않는다. 쓰다 만 글이 아님을 확인했을 때만 --drop-unsent 로 넘긴다(--now 도 같다).
                                     Claude Code 의 프롬프트 제안(cmux 입력 상태가 empty)은 보내지 않은 글이 아니다.
                                     pane 이 워크스페이스의 마지막 surface 면 워크스페이스째 닫는다(전역 dock pane 은
                                     세지 않는다). 그래도 닫기에 실패하면 검토 기록은 남겨, 그 pane 을 다른 명령(sib
@@ -616,7 +620,7 @@ def turns(x):
     """대화 기록에서 사실 몇 개: 마지막 사용자 입력, 마지막으로 맡겨진 일(데스크·sib 가 넣은 글),
     마지막 에이전트 활동, 그리고 그 뒤로 입력이 없는 마지막 답이 질문으로 끝났는지.
     시각은 epoch 초(없으면 0)."""
-    out = {"input": 0, "handoff": 0, "active": 0, "question": None}
+    out = {"input": 0, "input_text": None, "handoff": 0, "active": 0, "question": None}
     path = transcript(x)
     if not path:
         return out
@@ -644,7 +648,16 @@ def turns(x):
                 continue
             if isinstance(c, list):
                 if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
-                    continue  # 도구 결과는 입력이 아니다
+                    # 도구 결과는 입력이 아니다. 선택 창(AskUserQuestion)의 답만은 사용자가 고른 것이다(12-08: 방향을
+                    # 고른 지 2분 된 pane 을 '입력 없음'으로 보고 닫았다)
+                    if isinstance(o.get("toolUseResult"), dict) and "answers" in o["toolUseResult"]:
+                        if not out["input"]:
+                            out["input"] = epoch(o.get("timestamp"))
+                            picks = o["toolUseResult"]["answers"]
+                            out["input_text"] = "(선택 창) " + " / ".join(str(v) for v in (picks.values() if isinstance(picks, dict) else [picks]))
+                        if last_text is None:
+                            last_text = ""
+                    continue
                 body = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
                 pending_ask = any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" for b in c)
             else:
@@ -662,7 +675,7 @@ def turns(x):
             if any(h in text for h in HANDOFF):
                 out["handoff"] = out["handoff"] or t
             elif not out["input"]:
-                out["input"] = t
+                out["input"], out["input_text"] = t, text
             if last_text is None:
                 last_text = ""  # 답보다 입력이 나중이다: 남은 질문 없음
         if out["input"] and out["handoff"] and out["active"] and last_text is not None:
@@ -695,7 +708,9 @@ def git_facts(cwd):
 
 def facts(ss, desk=None):
     """세션별 사실 항목(P1). 데스크가 recap·화면을 훑어 추측하지 않고 이 값을 옮긴다.
-      input_at     그 pane 에 사용자가 마지막으로 입력한 시각 (데스크·sib 가 넣은 글은 빼고)
+      input_at     그 pane 에 사용자가 마지막으로 입력한 시각: 친 글과 선택 창 답 (데스크·sib 가 넣은 글은 빼고)
+      input_said   그때 사용자가 한 말(선택 창이면 고른 것). 데스크는 시각이 아니라 이 말로 사용자가 끝냈는지 판단한다
+      focused      그 pane 이 지금 cmux 포커스다(사용자가 보고 있다)
       desk_msg_at  데스크가 마지막으로 일을 넘긴 시각 (cmux 메시지, 데스크가 넣은 done-request, sib 브리프)
       started      그 뒤에 세션이 턴을 시작했는지 (메시지가 읽히고 그 뒤에 에이전트 활동이 있음)
       question     마지막 답이 질문으로 끝났고 그 뒤로 사용자 입력이 없으면 그 마지막 줄
@@ -713,13 +728,16 @@ def facts(ss, desk=None):
         reached = m.get("read_at") or (m.get("delivered_at") if m.get("state") in ("delivered", "read") else 0) or 0
         if to and (to not in sent or m.get("created_at", 0) > sent[to][0]):
             sent[to] = (m.get("created_at") or 0, reached)
+    focus = focused_panel()
     with ThreadPoolExecutor(8) as pool:
         cwds = sorted({x.get("cwd") or "" for x in ss})
         git = dict(zip(cwds, pool.map(git_facts, cwds)))
         tr = list(pool.map(turns, ss))
     out = {}
     for x, t in zip(ss, tr):
-        f = {"input_at": hhmm(t["input"])}
+        f = {"input_at": hhmm(t["input"]), "input_said": (t["input_text"] or "")[:160] or None}
+        if focus and focus == x["panel"].lower():
+            f["focused"] = True
         msg, read = sent.get(x["panel"].lower(), (0, 0))
         if t["handoff"] > msg:  # 입력창에 직접 넣은 글은 넣는 순간 턴이 된다
             msg, read = t["handoff"], t["handoff"]
@@ -5260,7 +5278,6 @@ RUNNING_NONE = re.compile(r"(?:none|없음|no|n/?a|-)?\s*[.。]?", re.I)
 # 세션이 대화 중에 돌린 `git commit`·`push`·`merge`·`cherry-pick`·`revert`: 적용까지 간 일이라 새 뿌리가 아니다(11-25: 조사로
 # 배치됐지만 사용자가 그 pane 에서 적용을 시켜 커밋을 push 한 세션을, 데스크가 '방향 논의'로 보고 카드를 쓰게 한 뒤 닫았다. ADR-011)
 GIT_APPLY = {"commit", "push", "merge", "cherry-pick", "revert"}
-ROOT_QUIET = 60 * 60  # 새 뿌리 세션은 사용자가 그 pane 에 이만큼 손대지 않은 뒤에 닫는다(parked 는 사용자가 미룬 것이라 예외)
 OFFER_MAX = 3  # 데스크가 제안해도 답이 없으면 이 횟수에서 parked 로 내린다(월요일 목록에만 보인다)
 OFFER_GAP = 7 * 86400  # 같은 카드는 이 간격 안에 다시 제안하지 않는다
 
@@ -5705,8 +5722,8 @@ def is_root(s):
 
 
 def shelf_gate(s):
-    """닫기 관문: 새 뿌리로 보고한 세션은 적용까지 가지 않았고(G1), 남은 질문·작업이 없고(G2), 사용자가 그 pane 을
-    한동안 쓰지 않았고(G3, parked 는 예외), 카드에 새로 시작용 브리프가 있어야 닫는다. 문제가 있으면 이유(문자열).
+    """새 뿌리 관문: 새 뿌리로 보고한 세션은 적용까지 가지 않았고(G1), 남은 질문·작업이 없고(G2), 카드에 새로
+    시작용 브리프가 있어야 닫는다. 사용자가 아직 그 pane 을 쓰는지는 모든 세션의 close_gate 가 본다. 문제가 있으면 이유(문자열).
     새 뿌리인지는 세션의 보고만 정한다: 데스크가 진행 중인 일을 나중에 새 뿌리로 바꾸지 않는다(ADR-011)."""
     r = root_info(s)
     if not r:
@@ -5719,17 +5736,66 @@ def shelf_gate(s):
     if r.get("running"):
         return (f"닫지 않음: {who} 의 보고에 남은 것이 있습니다(running: {r['running'][:120]}). 사용자에게 물어 둔 질문이나 "
                 "돌고 있는 작업은 카드의 열린 질문으로 옮겨 닫지 않습니다: 답을 받거나 끝난 뒤 다시 보고받으세요")
-    if r.get("state") != "parked":
-        t = turns(s)["input"]
-        if t and time.time() - t < ROOT_QUIET:
-            return (f"닫지 않음: 사용자가 {hhmm(t)} 에 {who} 에 입력했습니다. 새 뿌리 세션은 사용자가 그 pane 을 "
-                    f"{ROOT_QUIET // 60}분 넘게 쓰지 않은 뒤에 닫습니다: 열어 두고 다음 순찰에 다시 보세요")
     c = shelf_of(s)
     if c and c["brief"]:
         return None
     return (f"닫지 않음: {s.get('title') or s['panel']} 은 새 뿌리 세션인데 선반 카드가 "
             + ("새로 시작용 브리프 없이 있습니다" if c else "없습니다")
             + ". 그 세션에 `brief shelve --title ... --ask ... --brief ...` 를 시킨 뒤 다시 닫으세요")
+
+
+def last_report(panel):
+    """그 pane 이 보낸 마지막 `brief report` 의 원장 기록. 없으면 None."""
+    panel = (panel or "").lower()
+    for line in reversed(tail(LEDGER, 2_000_000) if os.path.exists(LEDGER) else []):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if (r.get("panel") or "").lower() == panel:
+            return r
+    return None
+
+
+def focused_panel():
+    """cmux 에서 지금 포커스된 surface(= panel id, 소문자). 모르면 None."""
+    try:
+        r = cmux("identify", "--no-caller", "--id-format", "both")
+        return (json.loads(r.stdout).get("focused") or {}).get("surface_id", "").lower() or None
+    except (ValueError, AttributeError, OSError):
+        return None
+
+
+def norm_words(t):
+    return " ".join(PASTE_TAG.sub("", t or "").split()).strip(" .!?。").lower()
+
+
+def close_gate(s, said=None):
+    """닫기 관문(모든 세션): 사용자가 아직 그 pane 에서 대화 중이면 이유(문자열), 닫아도 되면 None.
+    데스크가 입력 시각과 보고 시각을 견주어 짐작하지 않게 한다(12-08: 사용자가 시킨 일의 답이 나온 지 12초, 선택 창에서
+    방향을 고른 지 2분 된 pane 을 닫았다). 대화 중 = 마지막 동작(친 글·선택 창 답)이 HELD_MIN 분 안이거나 그 pane 이
+    지금 cmux 포커스다. 그래도 닫으려면 데스크가 사용자의 그 말(said)을 인용해 판단을 밝힌다: 도구는 그 말이 정말
+    그 pane 의 마지막 입력인지만 맞춰 본다(데스크가 '끝내자'를 지어내 닫은 12-08 사례). 말의 뜻은 데스크가 판단한다.
+    parked 보고는 사용자가 미룬 것이라 대화 중으로 보지 않는다. HELD_MIN 은 '끝났는데 열어 둠'과 같은 값이라, 그만큼
+    조용해지면 순찰의 held_open 줄이 다시 판단을 부른다."""
+    who = s.get("title") or s["panel"]
+    tt = turns(s)
+    t, words = tt["input"], tt["input_text"] or ""
+    rec = last_report(s["panel"])
+    if rec and rec.get("state") == "parked" and rec.get("at", 0) >= int(t):  # at 은 초 단위로 잘린다
+        return None
+    if said is not None:
+        if t and norm_words(said) and norm_words(said) in norm_words(words):
+            return None
+        return (f"닫지 않음: --user-said 의 말이 {who} 에서 사용자가 마지막으로 한 말과 다릅니다. 마지막 입력({hhmm(t) or '없음'}): "
+                f"'{words[:200]}'. 사용자가 실제로 한 말만 인용하세요")
+    busy = (f"사용자가 {hhmm(t)} 에 그 pane 에서 '{words[:160]}' 라고 했습니다" if t and time.time() - t < HELD_MIN * 60
+            else "사용자가 지금 그 pane 을 보고 있습니다(cmux 포커스)" if focused_panel() == s["panel"].lower() else None)
+    if not busy:
+        return None
+    return (f"닫지 않음: {who} — {busy}. 그 말이 일을 더 시킨 것이거나 답을 막 받은 것이면 열어 두세요(약속은 하지 않고, "
+            f"{HELD_MIN:g}분 조용해지면 held_open 줄에서 다시 봅니다). 사용자가 끝내라고 한 것이고 검토를 통과했으면 "
+            "--user-said \"<그 말 그대로>\" 를 붙여 다시 부르세요. 남은 중요한 일이 있으면 닫지 말고 사용자에게 한 번 더 확인하세요")
 
 
 def shelf_cmd(argv):
@@ -5908,6 +5974,12 @@ def main(argv):
             if k + 1 >= len(rest) or not rest[k + 1].strip() or rest[k + 1].startswith("--"):
                 sys.exit('brief: --verified 뒤에 검토 기록을 붙여 주세요. 예: --verified "git status 깨끗, PR #12 확인"')
             note, rest = rest[k + 1], rest[:k] + rest[k + 2:]
+        said = None
+        if "--user-said" in rest:  # --user-said "<사용자가 그 pane 에서 한 말 그대로>"
+            k = rest.index("--user-said")
+            if k + 1 >= len(rest):
+                sys.exit('brief: --user-said 뒤에 사용자가 그 pane 에서 한 말을 그대로 붙여 주세요')
+            said, rest = rest[k + 1], rest[:k] + rest[k + 2:]
         flags = [a for a in rest if a.startswith("--")]
         ref = " ".join(a for a in rest if not a.startswith("--")).strip()
         undo = "--undo" in flags
@@ -5943,8 +6015,9 @@ def main(argv):
                 sys.exit(f"닫지 않음: {title} 의 입력 칸에 보내지 않은 글이 있습니다(사용자가 쓰는 중일 수 있음):\n  '{d[:300]}'\n"
                          "그 글이 세션에 할 일을 더하는지 보고, 사용자가 쓰다 만 글이 아니라고 확인했을 때만 "
                          "--drop-unsent 를 붙여 다시 부르세요(글은 닫힘 기록에 남습니다)")
-        if not undo and s and note is not None:  # 새 뿌리 세션은 선반 카드가 있어야 닫는다(--now 는 사용자의 탈출구라 건너뛴다)
-            why = shelf_gate(s)
+        if not undo and s and note is not None:  # 사용자가 아직 쓰는 pane 은 닫지 않고, 새 뿌리 세션은 선반 카드가 있어야
+            # 닫는다(--now 는 사용자의 탈출구라 건너뛴다. --keep 은 pane 을 닫지 않으니 사용자를 볼 까닭이 없다)
+            why = shelf_gate(s) or (None if "--keep" in flags else close_gate(s, said))
             if why:
                 sys.exit(why)
         if idx:
