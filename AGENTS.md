@@ -129,6 +129,18 @@ This repo's strategy lives in
 Personas append their own `git-*` constraint; never carry this repo's
 strategy into another.
 
+## Tests (this repo)
+
+The Bats suite runs in parallel through `tests/run.sh`; a serial
+`bats tests/` waits on every process start in turn and takes minutes.
+
+- An agent MUST run the Bats suite with `tests/run.sh`, never with `bats tests/`.
+- An agent SHOULD run only the matching files (`tests/run.sh tests/<name>.bats ...`), unless it is about to push.
+- Before a push, an agent MUST run the full suite with `tests/run.sh`.
+
+Like the git strategy above, this section is repo-scoped: personas do
+not carry it.
+
 ## Critical constraints (active L1)
 
 - **No Permission Bypass** — agent must not auto-grant permissions or
