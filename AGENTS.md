@@ -138,6 +138,9 @@ The Bats suite runs in parallel through `tests/run.sh`; a serial
 - An agent SHOULD run only the matching files (`tests/run.sh tests/<name>.bats ...`), unless it is about to push.
 - Before a push, an agent MUST run the full suite with `tests/run.sh`.
 
+`tests/setup_suite.bash` stops a bats run over more than 3 test files
+with a one-line pointer to `tests/run.sh`.
+
 Like the git strategy above, this section is repo-scoped: personas do
 not carry it.
 
