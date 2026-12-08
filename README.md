@@ -251,17 +251,13 @@ After import, document edits cannot resurrect cleared records. Preserve generate
 links independently of TODO numbering. Backlog is separate from the idea shelf (`brief shelf`).
 
 ```bash
-tests/run.sh                         # parallel Bats suite (requires bats)
-uv run --with pytest pytest -q tests/test_shared_tree_check.py tests/test_agent_scout.py
-uv run --with pytest pytest -q tests/test_brief_resume.py  # resumed pane tracking
-uv run --with pytest pytest -q tests/test_brief_decisions.py  # decision records and reconciliation
-uv run --offline --with pytest pytest -q tests/test_brief_lead.py  # model failure diagnostics
+tests/run.sh                         # Bats suite in parallel + tests/test_*.py via uv-provided pytest (requires bats, uv)
+tests/run.sh tests/test_brief_lead.py  # one file; .bats and .py files can be mixed
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
 python3 -I bin/req-lint --lang agents/*.md skills/*/SKILL.md
 python3 -I bin/req-lint --trace
 bin/l1-leak-check                    # outgoing commits, default origin/main..HEAD
 bin/l1-leak-check --tree             # current contents of tracked files
-uv run --with pytest pytest -q tests/test_l1_leak_check.py
 claude plugin test cmux/brief-mod    # mod tests, including rendered band/Desk view checks
 ```
 

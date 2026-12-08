@@ -133,6 +133,8 @@ strategy into another.
 
 The Bats suite runs in parallel through `tests/run.sh`; a serial
 `bats tests/` waits on every process start in turn and takes minutes.
+`tests/run.sh` also runs `tests/test_*.py` with pytest from `uv`; it
+skips them, with a line that says so, under CI or without `uv`.
 
 - An agent MUST run the Bats suite with `tests/run.sh`, never with `bats tests/`.
 - An agent SHOULD run only the matching files (`tests/run.sh tests/<name>.bats ...`), unless it is about to push.
