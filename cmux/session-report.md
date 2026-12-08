@@ -19,7 +19,7 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
 - When the user answers, the session MUST clear the answered record with `brief ask --clear <id>`.
 - "Finish" includes plain phrases such as "끝내자", "마무리해", "여기까지",
   "닫아도 돼", "done", "wrap up". A session with no task reports what it did.
-- Report once and stay open:
+- Report and stay open:
   1. Run `git status --short` and `git log -3 --oneline` in every directory
      you edited (skip this when you edited nothing).
   2. Send `brief report "done-report: ready|not-ready ..."` with one line each:
@@ -27,6 +27,8 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
      running (background jobs, pending questions) / remaining (what is left of
      this task, or none).
   3. Use `not-ready` when anything the user asked for is left undone.
+- When the user asks to finish in the pane, the session MUST report again, also when it already reported.
+  The report is the same report; the desk decides whether the pane closes.
 - `brief report` finds the desk at send time and keeps the report even when no
   desk is open. Only if the command is missing or errors, print the same report
   in this pane instead.

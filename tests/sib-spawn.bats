@@ -889,7 +889,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   run "$SIB" spawn inline-long --workdir "$WORKDIR" --no-report -- "$long"
   [ "$status" -eq 0 ]
   [ "$(cat "$CMUX_STUB_LOG.last")" = "$long" ]
-  [ ! -d "$XDG_DATA_HOME/pane-msg" ]
+  ! ls "$XDG_DATA_HOME/pane-msg"/*.md >/dev/null 2>&1 || false  # no pointer file (the relay log may exist)
 }
 
 @test "a prompt whose last chunk follows '[Pasted text #1]' is submitted (was exit 5)" {

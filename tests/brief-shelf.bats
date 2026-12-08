@@ -349,17 +349,18 @@ running: none" >/dev/null
   [ "$status" -eq 0 ]
 }
 
-@test "close gate: a root session the user typed into within 60 minutes stays open; parked is exempt" {
-  printf '{"type":"user","timestamp":"%s","message":{"content":"B 안으로 하자"}}\n' "$(ago 600)" >> "$HOME/.claude/projects/p/sid-a.jsonl"
+@test "close gate: a root session the user typed into after its report stays open; a parked report after it closes" {
   shelve
   python3 "$BRIEF" report "done-report: ready
 kind: root
 running: none" >/dev/null
+  printf '{"type":"user","timestamp":"%s","message":{"content":"B 안으로 하자"}}\n' "$(ago -5)" >> "$HOME/.claude/projects/p/sid-a.jsonl"
   run python3 "$BRIEF" done "$A" --verified "card ok"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"60분"* ]] || false
-  python3 "$BRIEF" report "done-report: parked
-running: none" >/dev/null
+  [[ "$output" == *"마지막 보고 뒤"*"B 안으로 하자"* ]] || false
+  # The session's parked report comes after the user's words (written with a later time instead of waiting).
+  printf '{"panel":"%s","at":%s,"state":"parked","kind":"root","text":"done-report: parked\\nrunning: none"}\n' \
+    "$A" "$(( $(date +%s) + 10 ))" >> "$HOME/.cache/cmux/brief-ledger.jsonl"
   run python3 "$BRIEF" done "$A" --verified "user put it off"
   [ "$status" -eq 0 ]
 }

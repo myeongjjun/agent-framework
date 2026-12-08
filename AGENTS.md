@@ -72,6 +72,7 @@ override what an upper layer installs.
 | `~/.claude/rules/cmux-session-report.md`, marked block in `~/.codex/AGENTS.md` | completion-report rule for every cmux session, however it was started (`cmux/session-report.md`) |
 | `~/.claude/rules/<name>.md`, one marked block each in `~/.codex/AGENTS.md` | global rules from `rules/*.md`, e.g. LaunchAgents run a named executable (`launchd-named-programs.md`) |
 | `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
+| `~/.config/cmux/morning-brief.d/desk-usage.sh` | morning check: records each finished day's `brief desk-usage` in `~/.local/share/cmux/desk-usage/days.jsonl` and hands the desk one line about yesterday (cost against the earlier median, 3-day trend, largest part, flags) |
 | `~/.claude/agents/{orch,scout-craft,scout-jobs,scout-portfolio,scout-pstack,scout-replay,scout-safety}.md` | agent definitions (copied): the desk and the agent-scout committee members |
 | `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); `~/.config/cmux/` files are symlinks, `brief` is a copy of the committed `cmux/brief` (an edit reaches the desk after commit + install) |
 | `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |
@@ -127,6 +128,21 @@ This repo's strategy lives in
 [`agent-context/constraints/git-workflow.md`](agent-context/constraints/git-workflow.md).
 Personas append their own `git-*` constraint; never carry this repo's
 strategy into another.
+
+## Tests (this repo)
+
+The Bats suite runs in parallel through `tests/run.sh`; a serial
+`bats tests/` waits on every process start in turn and takes minutes.
+
+- An agent MUST run the Bats suite with `tests/run.sh`, never with `bats tests/`.
+- An agent SHOULD run only the matching files (`tests/run.sh tests/<name>.bats ...`), unless it is about to push.
+- Before a push, an agent MUST run the full suite with `tests/run.sh`.
+
+`tests/setup_suite.bash` stops a bats run over more than 3 test files
+with a one-line pointer to `tests/run.sh`.
+
+Like the git strategy above, this section is repo-scoped: personas do
+not carry it.
 
 ## Critical constraints (active L1)
 

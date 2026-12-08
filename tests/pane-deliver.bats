@@ -18,6 +18,7 @@ setup() {
   # Polls: a stubbed screen changes only on sends and keys, so more polls
   # only repeat the same read (production keeps 70 / 60 / 14).
   export PANE_DELIVER_POLLS=3 PANE_DELIVER_SUBMIT_POLLS=2
+  export XDG_DATA_HOME="$BATS_TEST_TMPDIR/data"  # the delivery log must not reach the real one
 }
 
 deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"; }
@@ -54,6 +55,17 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   deliver
   [ "$status" -eq 0 ]
   [ "$(grep -c "send-key .* enter" "$CMUX_STUB_LOG")" -eq 1 ]
+}
+
+@test "a submitted line is logged as a relay, so brief never reads it as the user's words" {
+  MSG='relay: the user said "#1 approve" \ keep it'
+  export CMUX_STUB_SCREEN="$IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 CMUX_STUB_SCREEN2=@echo \
+    CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3=$'✻ Cooking…\n──────────────────────\n❯ '
+  deliver
+  [ "$status" -eq 0 ]
+  run python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read()); print(r["surface"], r["text"])' \
+    "$XDG_DATA_HOME/pane-msg/delivered.jsonl"
+  [ "$output" = "surface:5 $MSG" ]
 }
 
 @test "text still in the box after enter is not a submit" {
