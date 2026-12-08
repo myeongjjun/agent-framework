@@ -1867,6 +1867,133 @@ MEASURE_SCHEMA = {"type": "object", "additionalProperties": False, "required": [
 KEYS["measure"] = ("grades", MEASURE_SCHEMA)
 TEST_PROJECT = "-private-tmp-agent-scout-"  # committee evaluations and trial calls: never counted as uses
 
+# ---------------------------------------------------------------- tokens (design 5.4.1: a reference column, never a verdict rule)
+# Counted from the same transcripts, once per API response: a streamed response writes its usage on several lines
+# under one requestId, so the key is (requestId, message id). A subagent is counted from its own file under
+# <session>/subagents/ and never again from its parent. Three kinds stay apart: fresh_in (input + cache writes),
+# cached_in (cache reads) and out (output, thinking included). Claude and Codex numbers are never added together.
+TOKEN_KINDS = ("fresh_in", "cached_in", "out")
+TOKEN_MIN_N = 5  # fewer units than this: the median is printed as "재지 않음" (one task can vary 30x run to run)
+TOKENS_LOG = "tokens.jsonl"  # under HR: one line per counted unit, appended by `measure --write`
+REPEAT_TOOLS = ("Bash", "Grep", "Glob")  # the same input again in one session: a repeated command or search
+
+
+def take_usage(d, acc, sidechain):
+    """one transcript line into acc: the agent setting, each API response once, and tool inputs for repeats."""
+    if d.get("agentSetting") and not acc.get("agent"):
+        acc["agent"] = d["agentSetting"]
+    if d.get("type") != "assistant" or (d.get("isSidechain") and not sidechain):
+        return
+    msg = d.get("message") or {}
+    u = msg.get("usage")
+    key = (d.get("requestId"), msg.get("id"))
+    if isinstance(u, dict) and key not in acc.setdefault("seen", set()):
+        acc["seen"].add(key)
+        acc.setdefault("responses", []).append((d.get("timestamp"), msg.get("model"), {
+            "fresh_in": int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0),
+            "cached_in": int(u.get("cache_read_input_tokens") or 0), "out": int(u.get("output_tokens") or 0)}))
+    for x in msg.get("content") or []:
+        if isinstance(x, dict) and x.get("type") == "tool_use" and x.get("name") in REPEAT_TOOLS:
+            acc.setdefault("tools", []).append((d.get("timestamp"), x.get("name"),
+                                                json.dumps(x.get("input") or {}, sort_keys=True)))
+
+
+def usage_of(acc, since, until):
+    """the window's totals of one transcript: tokens by kind, responses, models, tool calls and repeated ones."""
+    t = {k: 0 for k in TOKEN_KINDS}
+    models, n = {}, 0
+    for ts, model, u in acc.get("responses", []):
+        d = local_day(ts)
+        if d and since <= d <= until:
+            n += 1
+            for k in TOKEN_KINDS:
+                t[k] += u[k]
+            if model:
+                models[model] = models.get(model, 0) + 1
+    tools = [x for x in acc.get("tools", []) if (lambda d: d and since <= d <= until)(local_day(x[0]))]
+    seen, rep = set(), 0
+    for _, name, inp in tools:
+        rep += (name, inp) in seen
+        seen.add((name, inp))
+    return dict(t, responses=n, models=sorted(models, key=models.get, reverse=True), tools=len(tools), repeated=rep)
+
+
+def subagent_usage(session_file, since, until):
+    """{toolUseId: (agentType, usage)} for the subagents a Claude session started (<session>/subagents/)."""
+    out = {}
+    for meta in glob.glob(os.path.join(session_file[:-len(".jsonl")], "subagents", "*.meta.json")):
+        try:
+            m = json.load(open(meta))
+        except (OSError, ValueError):
+            continue
+        acc = {}
+        try:
+            with open(meta[:-len(".meta.json")] + ".jsonl", errors="replace") as fh:
+                for line in fh:
+                    try:
+                        take_usage(json.loads(line), acc, sidechain=True)
+                    except ValueError:
+                        continue
+        except OSError:
+            continue
+        out[m.get("toolUseId") or meta] = (m.get("agentType"), usage_of(acc, since, until))
+    return out
+
+
+def codex_usage(path, since, until):
+    """(cwd, usage) of one Codex rollout inside the window. Codex writes running totals: the window's share is the
+    last total inside it minus the last total before it. Codex counts cached tokens inside input_tokens."""
+    cwd, before, last = None, None, None
+    try:
+        fh = open(path, errors="replace")
+    except OSError:
+        return None, None
+    with fh:
+        for line in fh:
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            p = d.get("payload") or {}
+            if d.get("type") == "session_meta":
+                cwd = cwd or p.get("cwd")
+            if p.get("type") != "token_count" or not (p.get("info") or {}).get("total_token_usage"):
+                continue
+            day = local_day(d.get("timestamp"))
+            if day and day < since:
+                before = p["info"]["total_token_usage"]
+            elif day and day <= until:
+                last = p["info"]["total_token_usage"]
+    if not last:
+        return cwd, None
+    def kinds(x):
+        x = x or {}
+        cached = int(x.get("cached_input_tokens") or 0)
+        return {"fresh_in": int(x.get("input_tokens") or 0) - cached, "cached_in": cached, "out": int(x.get("output_tokens") or 0)}
+    a, b = kinds(last), kinds(before)
+    return cwd, {k: a[k] - b[k] for k in TOKEN_KINDS}
+
+
+def token_stats(units):
+    """median and p90 of fresh_in+out and of each kind over units (dicts with TOKEN_KINDS), with n; None below TOKEN_MIN_N."""
+    n = len(units)
+    if n < TOKEN_MIN_N:
+        return {"n": n, "median": None, "p90": None}
+    work = sorted(u["fresh_in"] + u["out"] for u in units)
+    med = lambda xs: xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2
+    return {"n": n, "median": med(work), "p90": work[min(n - 1, int(round(0.9 * (n - 1))))],
+            "by_kind": {k: med(sorted(u[k] for u in units)) for k in TOKEN_KINDS}}
+
+
+def fmt_tokens(u):
+    return f"fresh {u['fresh_in']:,} · cached {u['cached_in']:,} · out {u['out']:,}"
+
+
+def fmt_stats(s):
+    if s["median"] is None:
+        return f"n {s['n']} (< {TOKEN_MIN_N}: 재지 않음)"
+    return f"n {s['n']} · fresh+out 중앙값 {int(s['median']):,} · p90 {int(s['p90']):,}"
+
 
 def local_day(ts):
     try:
@@ -1875,9 +2002,10 @@ def local_day(ts):
         return None
 
 
-def transcript(path):
+def transcript(path, acc=None):
     """events of one Claude transcript in order: ('user', ts, text) for real user turns, ('tool', ts, name, input, id)
-    for tool calls of the main thread, ('result', id, text) for tool results."""
+    for tool calls of the main thread, ('result', id, text) for tool results. With `acc` (a dict), the same pass
+    also fills acc["agent"] (`claude --agent X`), acc["responses"] and acc["tools"] for `usage_of`."""
     ev, cwd = [], None
     try:
         fh = open(path, errors="replace")
@@ -1889,6 +2017,8 @@ def transcript(path):
                 d = json.loads(line)
             except ValueError:
                 continue
+            if acc is not None:
+                take_usage(d, acc, sidechain=False)
             if d.get("isSidechain") or d.get("isMeta"):
                 continue
             cwd = cwd or d.get("cwd")
@@ -1963,15 +2093,20 @@ def measure(role, since, until, kinds, rec):
                 continue
         except OSError:
             continue
-        cwd, ev = transcript(f)
+        acc = {}
+        cwd, ev = transcript(f, acc)
         users = [e for e in ev if e[0] == "user"]
         if not users:
             continue
         sid = os.path.basename(f)[:8]
+        subs = subagent_usage(f, since, until)
+        main = usage_of(acc, since, until)
         first = users[0][2]
         b = re.search(r"sib/briefs/([\w.-]+)\.md", first)
         ses = {"id": sid, "file": f, "kind": kind_of(kinds, cwd, first), "brief": b and b.group(1), "called": False,
-               "asks": 0, "corrections": [], "test": proj.startswith(TEST_PROJECT)}
+               "asks": 0, "corrections": [], "test": proj.startswith(TEST_PROJECT), "agent": acc.get("agent"),
+               "tokens": dict(main, **{k: main[k] + sum(u[k] for _, u in subs.values()) for k in TOKEN_KINDS}),
+               "subagent_tokens": {k: sum(u[k] for _, u in subs.values()) for k in TOKEN_KINDS}}
         results = {e[1]: e[2] for e in ev if e[0] == "result"}
         for i, e in enumerate(ev):
             d = local_day(e[1]) if e[0] in ("user", "tool") else None
@@ -1986,7 +2121,9 @@ def measure(role, since, until, kinds, rec):
                 calls.append({"id": f"C{len(calls) + 1}", "session": sid, "kind": ses["kind"], "brief": ses["brief"],
                               "at": e[1], "input": str(e[3].get("prompt") or e[3].get("args") or "")[:1500],
                               "result": results.get(e[4], "")[:1500], "after": after,
-                              "correction": [t[:300] for t in after if CORRECTION.search(t)]})
+                              "correction": [t[:300] for t in after if CORRECTION.search(t)],
+                              # a subagent call is counted from its own file; a skill runs inside the session: None
+                              "tokens": (subs.get(e[4]) or (None, None))[1] if e[2] in ("Agent", "Task") else None})
             if e[0] == "user" and e is not users[0] and len(e[2]) <= 160 and CORRECTION.search(e[2]):
                 ses["corrections"].append(e[2])
         if not ses["test"]:
@@ -2022,9 +2159,49 @@ def measure(role, since, until, kinds, rec):
         pass
     kinds_called = {s["kind"] for s in sessions if s["called"]}
     peers = [s for s in sessions if not s["called"] and s["kind"] in kinds_called]
-    return {"calls": calls, "unmatched": unmatched, "repeat_items": repeat_items, "target": sorted(target),
+    # tokens (5.4.1): role calls, pane sessions of the role (`claude --agent <role>`), and same-kind sessions without it
+    pane = [s for s in sessions if s["agent"] == role]
+    tokens = {"calls": [dict(c["tokens"], id=c["id"], session=c["session"]) for c in calls if c["tokens"]],
+              "pane": [dict(s["tokens"], session=s["id"], kind=s["kind"], brief=s["brief"]) for s in pane],
+              "called_sessions": [s["tokens"] for s in sessions if s["called"]],
+              "peer_sessions": [s["tokens"] for s in peers if s["agent"] != role]}
+    return {"calls": calls, "unmatched": unmatched, "repeat_items": repeat_items, "target": sorted(target), "tokens": tokens,
             "asked": sum(s["asks"] for s in sessions if s["called"]) + len(asked_desk), "asked_desk": asked_desk,
             "asked_peer": round(sum(s["asks"] for s in peers) / len(peers), 2) if peers else None, "peers": len(peers)}
+
+
+def token_report(m):
+    """the reference column of 5.4.1: per-call and per-pane-session stats, the ratio to same-kind sessions without
+    the role (the baseline of design 5.4.1), and repeated commands. Printed and stored; no verdict reads it."""
+    t = m["tokens"]
+    calls, pane = token_stats(t["calls"]), token_stats(t["pane"])
+    called, peer = token_stats(t["called_sessions"]), token_stats(t["peer_sessions"])
+    ratio = round(called["median"] / peer["median"], 2) if called["median"] and peer["median"] else None
+    units = t["calls"] + t["pane"]
+    tools = sum(u.get("tools", 0) for u in units)
+    rep = round(sum(u.get("repeated", 0) for u in units) / tools, 2) if tools else None
+    models = sorted({x for u in units for x in u.get("models", [])})
+    summary = {"calls": calls, "pane": pane, "called_sessions": called, "peer_sessions": peer, "peer_ratio": ratio,
+               "repeat_rate": rep, "models": models}
+    lines = [f"  tokens     참고 열(판정에 쓰지 않음). 출처: 세션 기록 usage, 응답 하나를 (requestId, message id) 로 한 번, "
+             f"서브에이전트는 subagents/ 의 자기 파일로만",
+             f"               호출    {fmt_stats(calls)}",
+             f"               pane    {fmt_stats(pane)} (claude --agent 세션)",
+             f"               대조    부른 세션 {fmt_stats(called)} / 같은 kind 의 부르지 않은 세션 {fmt_stats(peer)}"
+             + (f" → 비율 {ratio}" if ratio is not None else ""),
+             f"               반복    Bash·Grep·Glob 같은 입력 반복 {rep if rep is not None else '-'} ({tools}건 중; 순찰 역할은 반복이 정상)",
+             f"               모델    {', '.join(models) or '-'}"]
+    return summary, lines
+
+
+def log_tokens(role, since, until, m):
+    """append the window's counted units to HR/tokens.jsonl, so a later verdict reads them without the transcripts."""
+    os.makedirs(HR, exist_ok=True)
+    with open(os.path.join(HR, TOKENS_LOG), "a") as fh:
+        for unit, xs in (("call", m["tokens"]["calls"]), ("pane", m["tokens"]["pane"])):
+            for u in xs:
+                fh.write(json.dumps(dict(u, role=role, unit=unit, window=[since.isoformat(), until.isoformat()],
+                                         logged=today().isoformat()), ensure_ascii=False) + "\n")
 
 
 def measure_judge(role, rec, m, rule):
@@ -2157,7 +2334,8 @@ def cmd_measure(args):
     if "--json" in args:
         print(json.dumps({"role": role, "window": [since.isoformat(), until.isoformat()], "counts": n, "result": result,
                           "by": by, "line": line, "calls": calls, "unmatched_use_lines": m["unmatched"],
-                          "repeat_items": m["repeat_items"], "judge_error": judge_error}, ensure_ascii=False, indent=1))
+                          "repeat_items": m["repeat_items"], "judge_error": judge_error,
+                          "tokens": token_report(m)[0]}, ensure_ascii=False, indent=1))
     else:
         roster_n = len(use_lines(role, rec["lines"]))
         print(f"{role} · {rec['state']} · 창 {since}..{until} · 재평가 모델 {rec['reeval']}")
@@ -2179,6 +2357,7 @@ def cmd_measure(args):
               + (f" — 가리지 않은 후보 {len(rep_open)}건" if rep_open else ""))
         print(f"  asked      {n['asked']:<6} 부른 세션의 AskUserQuestion + 그 세션·브리프를 가리키는 asked.json·Decision log `asked` 줄 "
               f"{len(m['asked_desk'])}건; 부르지 않은 같은 kind 세션 평균 {m['asked_peer']} ({m['peers']}개)")
+        print("\n".join(token_report(m)[1]))
         if judge_error:
             print(f"  judge error: {judge_error}")
         print(f"\n{line}")
@@ -2187,7 +2366,8 @@ def cmd_measure(args):
             print("not written: the counts are provisional (run with --judge)", file=sys.stderr)
             return 3
         roster_add("Log", line)
-        print(f"written to {ROSTER}")
+        log_tokens(role, since, until, m)
+        print(f"written to {ROSTER} (tokens: {os.path.join(HR, TOKENS_LOG)})")
     return 0
 
 
@@ -2445,13 +2625,40 @@ def review_verdict(r, rv):
     return (("bench" if rv["on_fail"] == "bench" else "warn") if why else "keep"), why
 
 
+def member_tokens(name, rule):
+    """tokens of a member's meeting calls (design 5.4.1, Q4): every Claude or Codex session whose folder is a pane
+    folder of this member under the committee root (`<day>-<member>-<round>-<n>`). Claude and Codex stay apart."""
+    root = os.path.realpath(pane_root(rule))
+    pat = re.compile(r"^\d{4}-\d\d-\d\d-" + re.escape(name) + r"-[a-z]+-\d+$")
+    far = (dt.date(1970, 1, 1), dt.date(9999, 12, 31))
+    out = {"claude": [], "codex": []}
+    def mine(cwd):
+        return bool(cwd) and os.path.dirname(os.path.realpath(cwd)) == root and bool(pat.match(os.path.basename(cwd)))
+    for f in glob.glob(os.path.join(CLAUDE_DIR, "*", "*.jsonl")):
+        acc = {}
+        cwd, _ = transcript(f, acc)
+        if mine(cwd):
+            u = usage_of(acc, *far)
+            for _, x in subagent_usage(f, *far).values():
+                for k in TOKEN_KINDS:
+                    u[k] += x[k]
+            out["claude"].append(dict(u, folder=os.path.basename(cwd)))
+    for f in glob.glob(os.path.join(CODEX_DIR, "*", "*", "*", "*.jsonl")):
+        cwd, u = codex_usage(f, *far)
+        if u and mine(cwd):
+            out["codex"].append(dict(u, folder=os.path.basename(cwd)))
+    return out
+
+
 def cmd_measure_member(name, args, members, rule):
     r = member_records(members)[name]
     rv = rule["review"]
     verdict, why = review_verdict(r, rv)
     j = "-" if r["judge"] is None else f"{r['judge']:.2f}"
+    tok = member_tokens(name, rule)
     if "--json" in args:
-        print(json.dumps(dict(r, member=name, verdict=verdict, why=why), ensure_ascii=False, indent=1))
+        print(json.dumps(dict(r, member=name, verdict=verdict, why=why,
+                              tokens={k: token_stats(v) for k, v in tok.items()}), ensure_ascii=False, indent=1))
         return 0
     print(f"{name} · 위원 · 판정자 user (교체 대상 위원은 자기 자리 후보의 평가에서 빠진다: evaluate --replacing {name})")
     print(f"  runs        {r['runs']:<5} {HR}/quorum-*.json·eval-*.json 중 앉은 회의 (발굴 {r['convene_runs']}, 평가 {r['eval_runs']})")
@@ -2460,6 +2667,10 @@ def cmd_measure_member(name, args, members, rule):
     print(f"  reversed    {r['reversed']:<5} 사용자가 거절한 지지 후보 {r['rejected']} + 지지한 역할의 corrected {r['corrected']}"
           f" + 수습 실패 {r['probation_failed']} + 거절했는데 사용자가 들인 역할 {r['overruled']} (선 {rv['reversed_max']})")
     print(f"  hired       {r['hired']}")
+    for k, v in tok.items():
+        if v:
+            print(f"  tokens      {k}: 회의 호출 {fmt_stats(token_stats(v))} — 참고 열, 판정에 쓰지 않음 "
+                  f"(출처: {pane_root(rule)}/<day>-{name}-<round>-<n> 폴더의 세션 기록)")
     print(f"\n{name}: {verdict}" + (f" — {'; '.join(why)}" if why else "") + "  (기록은 agent-scout review 가 남긴다)")
     return 0
 

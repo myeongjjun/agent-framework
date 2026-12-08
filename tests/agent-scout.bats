@@ -682,6 +682,96 @@ assert d["counts"]["corrected"]==0, d["counts"]'
   [[ "$output" == *"세션을 찾지 못한 corrected 줄 1건은 uses 가 아니라 세지 않음"*"gone-job"* ]]
 }
 
+tokens_fixture() {  # calls_fixture plus usage: a streamed response written twice, a subagent file, a pane session of rsc
+  calls_fixture
+  local f="$T/claude/p2/cccccccc-0000.jsonl"
+  for i in 1 2; do   # the same response (req1, m1) on two lines: counted once
+    echo '{"type":"assistant","timestamp":"2037-11-24T01:01:05Z","requestId":"req1","message":{"id":"m1","model":"claude-x","usage":{"input_tokens":10,"cache_creation_input_tokens":90,"cache_read_input_tokens":1000,"output_tokens":5},"content":[]}}' >>"$f"
+  done
+  mkdir -p "${f%.jsonl}/subagents"
+  echo '{"agentType":"rsc","toolUseId":"tu1"}' >"${f%.jsonl}/subagents/agent-a1.meta.json"
+  {
+    echo '{"type":"assistant","isSidechain":true,"timestamp":"2037-11-24T01:01:30Z","requestId":"s1","message":{"id":"sm1","model":"claude-x","usage":{"input_tokens":200,"cache_creation_input_tokens":0,"cache_read_input_tokens":3000,"output_tokens":40},"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"ls"}}]}}'
+    echo '{"type":"assistant","isSidechain":true,"timestamp":"2037-11-24T01:01:40Z","requestId":"s2","message":{"id":"sm2","model":"claude-x","usage":{"input_tokens":100,"cache_creation_input_tokens":0,"cache_read_input_tokens":3200,"output_tokens":60},"content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"ls"}}]}}'
+  } >"${f%.jsonl}/subagents/agent-a1.jsonl"
+  cat >"$T/claude/p2/ffffffff-0000.jsonl" <<'EOF2'
+{"type":"user","agentSetting":"rsc","timestamp":"2037-11-25T01:00:00Z","cwd":"/home/u/survey","message":{"content":"patrol"}}
+{"type":"assistant","agentSetting":"rsc","timestamp":"2037-11-25T01:00:10Z","requestId":"p1","message":{"id":"pm1","model":"claude-x","usage":{"input_tokens":7,"cache_creation_input_tokens":3,"cache_read_input_tokens":500,"output_tokens":20},"content":[]}}
+EOF2
+  find "$T/claude" -name "*.jsonl" -exec touch -t 203711250300 {} +
+}
+
+@test "measure tokens: each response once, a subagent call from its own file, pane sessions apart; a reference only" {
+  tokens_fixture
+  run "$AS" measure rsc --since 2037-11-24 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d["counts"]["uses"]==3, d["counts"]                       # tokens change no count
+c=[x for x in d["calls"] if x["tokens"]]
+assert len(c)==1 and c[0]["id"]=="C1", c                          # only tu1 has a subagent file
+t=c[0]["tokens"]
+assert (t["fresh_in"],t["cached_in"],t["out"])==(300,6200,100), t
+assert t["tools"]==2 and t["repeated"]==1, t                       # the same Bash command twice
+k=d["tokens"]
+assert k["calls"]["n"]==1 and k["calls"]["median"] is None         # below 5 units: not measured
+assert k["pane"]["n"]==1 and k["models"]==["claude-x"], k
+'
+  run "$AS" measure rsc --since 2037-11-24
+  [[ "$output" == *"tokens     참고 열"* ]] || false
+  [[ "$output" == *"호출    n 1 (< 5: 재지 않음)"* ]] || false
+  [[ "$output" == *"pane    n 1 (< 5: 재지 않음)"* ]] || false
+}
+
+@test "measure tokens: the session total adds its subagents once; --write keeps the units in tokens.jsonl" {
+  tokens_fixture
+  export MEASURE_REPLY='{"grades":[{"id":"C2","verdict":"ok","why":"x"},{"id":"C3","verdict":"ok","why":"x"},{"id":"C2.k1","verdict":"no","why":"x"},{"id":"R1","verdict":"no","why":"x"},{"id":"R2","verdict":"no","why":"x"}]}'
+  run "$AS" measure rsc --since 2037-11-24 --judge --write
+  [ "$status" -eq 0 ]
+  python3 - "$AGENT_SCOUT_HR/tokens.jsonl" <<'PY'
+import json,sys
+xs=[json.loads(l) for l in open(sys.argv[1])]
+assert sorted(x["unit"] for x in xs)==["call","pane"], xs
+call=[x for x in xs if x["unit"]=="call"][0]
+assert call["role"]=="rsc" and call["window"]==["2037-11-24","2037-12-01"] and call["fresh_in"]==300
+pane=[x for x in xs if x["unit"]=="pane"][0]
+assert (pane["fresh_in"],pane["cached_in"],pane["out"])==(10,500,20), pane
+PY
+  grep -q "| rsc | verdict | 창 11-24..12-01 · uses 3 · ok 3/3 " "$AGENT_SCOUT_ROSTER"   # the verdict line is unchanged in shape
+}
+
+@test "measure tokens: Codex running totals count the window's share, cached tokens taken out of input" {
+  mkdir -p "$T/codex/2037/11/24"
+  cat >"$T/codex/2037/11/24/rollout-x.jsonl" <<'EOF2'
+{"timestamp":"2037-11-20T01:00:00Z","type":"session_meta","payload":{"cwd":"/w"}}
+{"timestamp":"2037-11-20T01:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":10}}}}
+{"timestamp":"2037-11-24T01:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1100,"cached_input_tokens":840,"output_tokens":30}}}}
+EOF2
+  run python3 -c '
+import importlib.machinery,importlib.util,datetime as dt,sys
+l=importlib.machinery.SourceFileLoader("a",sys.argv[1]);m=importlib.util.module_from_spec(importlib.util.spec_from_loader("a",l));l.exec_module(m)
+cwd,u=m.codex_usage(sys.argv[2],dt.date(2037,11,24),dt.date(2037,11,30))
+assert cwd=="/w" and u=={"fresh_in":200,"cached_in":800,"out":20}, u
+' "$AS" "$T/codex/2037/11/24/rollout-x.jsonl"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "measure <member>: meeting calls are counted from the member's pane folders; Claude and Codex apart" {
+  printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  mkdir -p "$T/work/2037-11-24-volume-propose-1" "$T/work/2037-11-24-friction-propose-1" "$T/claude/w1"
+  for who in volume friction; do
+    printf '{"type":"user","timestamp":"2037-11-24T01:00:00Z","cwd":"%s/work/2037-11-24-%s-propose-1","message":{"content":"task.md"}}\n{"type":"assistant","timestamp":"2037-11-24T01:00:05Z","requestId":"r-%s","message":{"id":"m","usage":{"input_tokens":5,"cache_creation_input_tokens":5,"cache_read_input_tokens":50,"output_tokens":7},"content":[]}}\n' "$T" "$who" "$who" >"$T/claude/w1/$who.jsonl"
+  done
+  run "$AS" measure volume --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["tokens"]
+assert d["claude"]["n"]==1 and d["codex"]["n"]==0, d   # the friction folder is not volume'"'"'s
+'
+}
+
 @test "measure: fewer than 3 uses extends probation once, then the next verdict is dissolution for the user" {
   calls_fixture
   rm "$T/claude/p2/cccccccc-0000.jsonl"
