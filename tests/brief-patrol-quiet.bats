@@ -145,6 +145,15 @@ EOF
   [[ "$output" == *'"ev":"note"'*'found a bug elsewhere'* ]] || false
 }
 
+wait_morning() {  # the handover starts morning-brief in the background: wait for its line, up to 15s
+  local i
+  for ((i = 0; i < 150; i++)); do
+    grep -q -- "$1" "$STUB/morning" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  grep -q -- "$1" "$STUB/morning"
+}
+
 desk_transcript() {  # $1: minutes since the desk's last turn
   mkdir -p "$HOME/.claude/projects/p"
   printf '{"type":"assistant","message":{"id":"x","content":[{"type":"text","text":"ok"}]}}\n' > "$HOME/.claude/projects/p/sid-desk.jsonl"
@@ -156,9 +165,8 @@ desk_transcript() {  # $1: minutes since the desk's last turn
   desk_transcript 70
   seed '{"X:closed":{"panel":"X","title":"User closed","what":"closed","at":1,"check":{"unpushed":2}}}'
   python3 "$BRIEF" patrol
-  sleep 1
+  wait_morning "--handover reason=idle"
   ! woke || false
-  grep -q -- "--handover reason=idle" "$STUB/morning"
   python3 "$BRIEF" handover --status | grep -q '"old_desk": "desk-panel"'
   run python3 "$BRIEF" patrol --read
   [[ "$output" == *'"ev":"closed"'* ]] || false
@@ -179,8 +187,7 @@ desk_transcript() {  # $1: minutes since the desk's last turn
   python3 "$BRIEF" handover --status | grep -q '"pending": true'
   seed '{"X:closed":{"panel":"X","title":"User closed","what":"closed","at":1,"check":{"unpushed":2}}}'
   python3 "$BRIEF" patrol
-  sleep 1
-  grep -q -- "--handover reason=morning" "$STUB/morning"
+  wait_morning "--handover reason=morning"
   printf '# Desk 12-07\n**지금**: x\n\n## 결정 필요\n- q\n\n## 타임라인 (최신이 위)\n- old line\n' > "$HOME/desk/Desk/261207.md"
   run python3 "$BRIEF" handover --show
   [[ "$output" == *"morning report text"* ]] || false

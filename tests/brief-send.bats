@@ -101,7 +101,9 @@ EOF
 
 @test "send: an unconfirmed submit that reached the transcript counts (narrow panes draw no spinner)" {
   export STUB_RC=5
-  now="$(python3 -c 'import time;print(time.strftime("%Y-%m-%dT%H:%M:%S.000Z",time.gmtime(time.time()+2)))')"
+  # Stamped a minute ahead: under a loaded parallel run, send can start more
+  # than a few seconds after this line, and an entry older than its start is not counted.
+  now="$(python3 -c 'import time;print(time.strftime("%Y-%m-%dT%H:%M:%S.000Z",time.gmtime(time.time()+60)))')"
   printf '{"type":"queue-operation","operation":"enqueue","timestamp":"%s","content":"desk-message: hello there"}\n' "$now" \
     > "$HOME/.claude/projects/p/sid-a.jsonl"
   run python3 "$BRIEF" send "$A" "hello there"

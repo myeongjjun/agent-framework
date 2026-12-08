@@ -91,7 +91,7 @@ closed() { grep -q close-surface "$STUB/calls" 2>/dev/null; }
   done
 }
 
-@test "12-08 five closes: a selection-dialog pick ('push (권장)') followed by a ready report closes" {
+@test "12-08 five closes: a selection-dialog pick with a non-ASCII label followed by a ready report closes" {
   picked 300 "push (권장)"
   answered 30 "Pushed: origin/main == main."
   report ready

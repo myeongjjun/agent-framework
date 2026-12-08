@@ -22,8 +22,12 @@ transcript() {
 EN="Fix 2: price_with_tax returns only the tax amount, not price plus tax."
 KO="두 번째 수정: 세금만 돌려주던 함수를 가격과 세금의 합을 돌려주게 고칩니다."
 
+# The event goes in from a file, not a pipe: the hook may exit before reading
+# stdin, and where SIGPIPE is ignored (GitHub's runner) jq then prints
+# "writing output failed: Broken pipe", which `run` takes as hook output.
 run_hook() {
-  jq -nc --arg t "$T" --arg s "${1:-s1}" '{hook_event_name:"PostToolBatch",session_id:$s,transcript_path:$t}' | bash "$HOOK"
+  jq -nc --arg t "$T" --arg s "${1:-s1}" '{hook_event_name:"PostToolBatch",session_id:$s,transcript_path:$t}' > "${BATS_TEST_TMPDIR}/event.json"
+  bash "$HOOK" < "${BATS_TEST_TMPDIR}/event.json"
 }
 
 @test "an English progress note under a Korean profile gets one line naming Korean" {

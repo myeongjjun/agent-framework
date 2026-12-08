@@ -42,6 +42,10 @@ printf '%s\0' "${work}"/*.args | xargs -0 -n 1 -P "${jobs}" bash -c '
   { IFS= read -r file; IFS= read -r re; } < "$1"
   bats --timing --filter "${re}" "${file}" > "${1%.args}.tap" 2>&1 || true' _
 
+# Byte locale for the summary: bats prints paths cut from test names, a cut
+# can split a multibyte character, and awk/sed/grep in a UTF-8 locale then
+# stop on the invalid byte (macOS awk: "towc: multibyte conversion failure").
+export LC_ALL=C
 cat "${work}"/*.tap > "${work}/all"
 pass=$(grep -c '^ok ' "${work}/all" || true)
 fail=$(grep -c '^not ok ' "${work}/all" || true)
