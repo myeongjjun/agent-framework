@@ -398,6 +398,14 @@ fi
 trap - EXIT
 cmux send-key --surface "${surface}" --workspace "${workspace}" enter >/dev/null
 
+# Record the line we typed: in the pane's transcript it looks like user input,
+# but it is a relay. brief reads this log so a relay never counts as the user's
+# last words (12-08: a relayed note showed as the user's input).
+sent_log="${XDG_DATA_HOME:-$HOME/.local/share}/pane-msg/delivered.jsonl"
+sent_text="${msg_flat//\\/\\\\}"; sent_text="${sent_text//\"/\\\"}"
+{ mkdir -p "${sent_log%/*}" && printf '{"at":%s,"surface":"%s","text":"%s"}\n' \
+  "$(date +%s)" "${surface}" "${sent_text}" >> "${sent_log}"; } 2>/dev/null || true
+
 if (( busy )); then
   # Target was already mid-task; the message lands in the agent's input queue.
   # A work-signal check proves nothing here (the signal was already on).

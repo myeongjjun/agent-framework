@@ -1,24 +1,27 @@
 #!/usr/bin/env bats
-# brief done --verified: the close gate for every session. The desk must not guess from input and report times
-# whether the user is done with a pane. The tool decides from facts: the user's last action in the pane (typed
-# input or a selection-dialog answer, with its words) and whether the pane has cmux focus. A user's finish in the
-# pane is an ordinary report; the desk judges the user's words and cites them, and the tool checks the quote.
-# Replays three closes that went wrong: a reply to the user's own request closed before it was read, a root session
-# closed two minutes after the user picked a direction in a selection dialog, and a reopened pane where the user's
-# finish never reached the desk. Runs cmux/brief against a fake HOME and a fake cmux.
+# brief done --verified: the close gate for every session. It judges order, not time.
+# A ready report after the user's last order in the pane means the order was carried out: the desk's review alone
+# closes it. The gate holds a pane only when the user spoke there after the report, the report after the user's order
+# is not ready, the last answer is a question, or the pane has cmux focus. A close the user orders at the desk passes
+# with the user's own line from the desk transcript (--desk-order); words from the pane are never quoted as a finish.
+# Relayed messages (pane-deliver's log) are not user input.
+# Replays the 12-08 cases: five panes whose last input was a work order the ready report completed (held 60 minutes,
+# then closed by quoting the order with --user-said), the pane the classifier twice refused to close that way, and a
+# relayed note read as the user's last words. Runs cmux/brief against a fake HOME and a fake cmux.
 
 BRIEF="$BATS_TEST_DIRNAME/../cmux/brief"
 A=AAAA-PANEL
-OLD=OLD0-PANEL
 DESK=DESK-PANEL
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
-  mkdir -p "$HOME/.claude/projects/p" "$HOME/bin" "$HOME/.cache/cmux" "$HOME/work"
+  unset XDG_DATA_HOME
+  mkdir -p "$HOME/.claude/projects/p" "$HOME/bin" "$HOME/.cache/cmux" "$HOME/work" "$HOME/.local/share/pane-msg"
   export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_DESK_PANEL="$DESK" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$A"
   export STUB="$HOME/stub"; mkdir -p "$STUB"
   cat > "$STUB/current.json" <<EOF
-{"items":[{"label":"Grant access","cwd":"$HOME/work","agents":[{"kind":"claude","state":"idle","session_id":"sid-a","last_activity_at":"2037-11-19T02:10:00Z"}],"projections":[{"panel_id":"$A","workspace_id":"W1"}]}]}
+{"items":[{"label":"Grant access","cwd":"$HOME/work","agents":[{"kind":"claude","state":"idle","session_id":"sid-a","last_activity_at":"2037-11-19T02:10:00Z"}],"projections":[{"panel_id":"$A","workspace_id":"W1"}]},
+ {"label":"orch","cwd":"$HOME","agents":[{"kind":"claude","state":"idle","session_id":"sid-desk","last_activity_at":"2037-11-19T02:00:00Z"}],"projections":[{"panel_id":"$DESK","workspace_id":"W0"}]}]}
 EOF
   echo '{"messages":[]}' > "$STUB/inbox.json"
   echo '{"focused":{"surface_id":"SOME-OTHER-PANEL"}}' > "$STUB/identify.json"
@@ -41,10 +44,12 @@ esac
 EOF
   chmod +x "$BRIEF_CMUX"
   T="$HOME/.claude/projects/p/sid-a.jsonl"
+  D="$HOME/.claude/projects/p/sid-desk.jsonl"
   printf '{"type":"user","timestamp":"2025-11-19T01:00:01Z","message":{"content":"give the user read access to the tags"}}\n' > "$T"
+  : > "$D"
 }
 
-ago() {  # BSD date -r, then GNU date -d @ (CI)
+ago() {  # BSD date -r, then GNU date -d @ (CI). A negative value is in the future (after a report sent now).
   local t=$(( $(date -u +%s) - $1 ))
   date -u -r "$t" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$t" +%Y-%m-%dT%H:%M:%SZ
 }
@@ -53,93 +58,158 @@ typed() {  # the user types <text> into the pane, <seconds> ago
   printf '{"type":"user","timestamp":"%s","message":{"content":"%s"}}\n' "$(ago "$1")" "$2" >> "$T"
 }
 
+picked() {  # the user answers a selection dialog with <pick>, <seconds> ago
+  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q1","input":{"questions":[]}}]}}\n' "$(ago "$(( $1 + 5 ))")" >> "$T"
+  printf '{"type":"user","timestamp":"%s","toolUseResult":{"questions":[],"answers":{"Which?":"%s"}},"message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"answered"}]}}\n' "$(ago "$1")" "$2" >> "$T"
+}
+
 answered() {  # the session's reply <seconds> ago, ending its turn
   printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$(ago "$1")" "$2" >> "$T"
   printf '{"type":"system","subtype":"turn_duration","timestamp":"%s"}\n' "$(ago "$1")" >> "$T"
 }
 
+at_desk() {  # the user types <text> into the desk pane, <seconds> ago
+  printf '{"type":"user","timestamp":"%s","message":{"content":"%s"}}\n' "$(ago "$1")" "$2" >> "$D"
+}
+
+report() { python3 "$BRIEF" report "done-report: $1
+did: the task
+running: none
+remaining: none" >/dev/null; }
+
 closed() { grep -q close-surface "$STUB/calls" 2>/dev/null; }
 
-@test "case 1: a ready report that answers the user's own request a minute ago does not close; an hour later it does" {
-  typed 40 "also add the remaining tags"
-  answered 5 "Added. All tags now list the user."
-  python3 "$BRIEF" report "done-report: ready
-did: added the user to all tags
-running: none
-remaining: none" >/dev/null
-  run python3 "$BRIEF" done "$A" --verified "report matches"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"닫지 않음"*"also add the remaining tags"*"held_open"* ]] || false
-  ! closed || false
-  # The user reads the result and leaves the pane alone: after HELD_MIN quiet minutes the held_open row closes it.
-  printf '{"type":"user","timestamp":"2025-11-19T01:00:01Z","message":{"content":"give the user read access to the tags"}}\n' > "$T"
-  typed 3700 "also add the remaining tags"
-  answered 3660 "Added. All tags now list the user."
-  run python3 "$BRIEF" done "$A" --verified "report matches, quiet for an hour"
+@test "12-08 five closes: a ready report after the user's work order closes on the review alone" {
+  for order in "적용해봐" "진행해"; do
+    rm -f "$STUB/calls" "$HOME/.cache/cmux/brief-ledger.jsonl"
+    typed 600 "$order"
+    answered 30 "Applied and committed."
+    report ready
+    run python3 "$BRIEF" done "$A" --verified "commit seen, tree clean"
+    [ "$status" -eq 0 ]
+    closed
+  done
+}
+
+@test "12-08 five closes: a selection-dialog pick ('push (권장)') followed by a ready report closes" {
+  picked 300 "push (권장)"
+  answered 30 "Pushed: origin/main == main."
+  report ready
+  run python3 "$BRIEF" done "$A" --verified "ls-remote matches"
   [ "$status" -eq 0 ]
   closed
 }
 
-@test "case 2: a root session whose user picked a direction in a selection dialog two minutes ago does not close" {
+@test "12-08 28: the user asked in the pane after the report; held, then closed by the user's order at the desk" {
+  report ready
+  typed -5 "내가 결정해?"
+  answered -10 "네, 이 결정은 사용자 몫입니다."
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"마지막 보고 뒤"*"내가 결정해?"*"--desk-order"* ]] || false
+  [[ "$output" != *"--user-said"* ]] || false
+  ! closed || false
+  at_desk 60 "왜 안끝내 저런건 너가 끝내는거 아님?"
+  run python3 "$BRIEF" done "$A" --verified "report matches" --desk-order "저런건 너가 끝내는거 아님"
+  [ "$status" -eq 0 ]
+  closed
+  run python3 "$BRIEF" closed --json
+  [[ "$output" == *"데스크에서 사용자 지시"*"왜 안끝내 저런건 너가 끝내는거 아님?"* ]] || false
+}
+
+@test "12-08 29 (classifier refused twice): a pick then a not-ready report holds; only the user's real desk line closes" {
+  picked 3600 "승인 이어받기 구현 (추천)"
+  answered 60 "Stopped: the target code was deleted in 26844a8."
+  report not-ready
+  run python3 "$BRIEF" done "$A" --verified "task void"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"뒤의 보고가 not-ready"* ]] || false
+  # The old way out, quoting the pane's last words as a finish, is gone.
+  run python3 "$BRIEF" done "$A" --verified "task void" --user-said "(선택 창) 승인 이어받기 구현 (추천)"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--user-said"*"--desk-order"* ]] || false
+  ! closed || false
+  # A desk order the user never typed at the desk does not pass.
+  run python3 "$BRIEF" done "$A" --verified "task void" --desk-order "29 닫아"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"데스크 대화 기록의 사용자 입력에 없습니다"* ]] || false
+  ! closed || false
+  at_desk 30 "29 는 언제 정리할거임?"
+  run python3 "$BRIEF" done "$A" --verified "task void" --desk-order "29 는 언제 정리할거임?"
+  [ "$status" -eq 0 ]
+  closed
+}
+
+@test "a desk line that was itself a relay (pane-deliver log) is not the user's order" {
+  typed 600 "fix it"
+  report not-ready
+  at_desk 30 "close 7 now"
+  printf '{"at":1,"surface":"surface:1","text":"close 7 now"}\n' > "$HOME/.local/share/pane-msg/delivered.jsonl"
+  run python3 "$BRIEF" done "$A" --verified "x" --desk-order "close 7 now"
+  [ "$status" -eq 1 ]
+  ! closed || false
+}
+
+@test "12-08 9C9BDAB4: a relayed message after the report is not the user's input and does not hold the pane" {
+  typed 600 "#1 승인"
+  answered 300 "Applied #1."
+  report ready
+  R="[jira-tidy-allow-rename] 추가: 제목·본문 수정은 … read ~/.local/share/pane-msg/1208-200233-00011004.md and act on it"
+  printf '{"at":1,"surface":"surface:1000011004","text":"%s"}\n' "$R" > "$HOME/.local/share/pane-msg/delivered.jsonl"
+  typed -5 "$R"
+  answered -10 "Noted the rename rule."
+  run python3 "$BRIEF" sessions
+  [[ "$output" == *'"input_said": "#1 승인"'* ]] || false
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  closed
+}
+
+@test "a finish typed after an earlier report holds until the session reports again, then closes" {
+  printf '{"panel":"%s","at":%s,"state":"ready","text":"done-report: ready"}\n' "$A" "$(( $(date +%s) - 7200 ))" \
+    >> "$HOME/.cache/cmux/brief-ledger.jsonl"
+  typed 300 "작업 완료해 그럼"
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"작업 완료해 그럼"* ]] || false
+  report ready  # the session rule: a finish asked in the pane is reported again
+  run python3 "$BRIEF" done "$A" --verified "report matches, user asked to finish"
+  [ "$status" -eq 0 ]
+  closed
+}
+
+@test "an answer that ends in a question holds the pane" {
+  typed 600 "커밋해"
+  answered 30 "커밋했습니다. 두 커밋은 그대로 둘까요?"
+  report ready
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"질문으로 끝났습니다"*"그대로 둘까요?"* ]] || false
+  ! closed || false
+}
+
+@test "focus: a pane the user is looking at is held; the user's order at the desk closes it" {
+  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
+  report ready
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"보고 있습니다"*"포커스"* ]] || false
+  at_desk 10 "N번 닫아"
+  run python3 "$BRIEF" done "$A" --verified "report matches" --desk-order "N번 닫아"
+  [ "$status" -eq 0 ]
+  closed
+}
+
+@test "a root session whose user picked a direction and got a ready report closes once its card is on the shelf" {
   python3 "$BRIEF" shelve --title "Redesign talk" --ask "build now or later?" --brief "Redesign the tool.
 Read the proposal first." >/dev/null
-  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q1","input":{"questions":[]}}]}}\n' "$(ago 300)" >> "$T"
-  printf '{"type":"user","timestamp":"%s","toolUseResult":{"questions":[],"answers":{"Which direction?":"B"}},"message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"Your questions have been answered"}]}}\n' "$(ago 120)" >> "$T"
+  picked 120 "B"
   answered 60 "Direction B is recorded in the proposal."
   python3 "$BRIEF" report "done-report: ready
 kind: root
 did: proposal written, direction B picked
 running: none" >/dev/null
   run python3 "$BRIEF" done "$A" --verified "card ok, running none"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"닫지 않음"*"(선택 창) B"* ]] || false
-  ! closed || false
-}
-
-@test "case 3: in a reopened pane the user's finish reaches the desk as an ordinary report; the desk judges the words and closes" {
-  # The first pane reported ready and was closed too early; the reopened pane has a new panel id.
-  CMUX_PANEL_ID="$OLD" python3 "$BRIEF" report "done-report: ready
-did: added the user to all tags" >/dev/null
-  typed 5400 "is it all added now?"
-  answered 5390 "Yes, all tags list the user."
-  typed 30 "finish the work then"
-  # The session reports again (the same report, no marker) because the user asked to finish.
-  python3 "$BRIEF" report "done-report: ready
-did: added the user to all tags
-running: none
-remaining: none" >/dev/null
-  answered 25 "All done; the desk will check and close this pane."
-  # A plain close still sees a user in a conversation, and quotes the words for the desk to judge.
-  run python3 "$BRIEF" done "$A" --verified "report matches"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"finish the work then"*"--user-said"* ]] || false
-  ! closed || false
-  # The desk judged the words as a finish and the review passed: it cites them, the tool matches them, the pane closes.
-  run python3 "$BRIEF" done "$A" --verified "review passed, user asked to finish" --user-said "finish the work then"
-  [ "$status" -eq 0 ]
-  closed
-}
-
-@test "case 1 again: words the user never typed do not close the pane" {
-  typed 40 "also add the remaining tags"
-  answered 5 "Added."
-  python3 "$BRIEF" report "done-report: ready
-running: none" >/dev/null
-  run python3 "$BRIEF" done "$A" --verified "user said finish" --user-said "let's finish"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"다릅니다"*"also add the remaining tags"* ]] || false
-  ! closed || false
-}
-
-@test "focus: a pane the user is looking at does not close until the desk cites the user's finish" {
-  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
-  python3 "$BRIEF" report "done-report: ready
-running: none" >/dev/null
-  run python3 "$BRIEF" done "$A" --verified "report matches"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"보고 있습니다"*"포커스"* ]] || false
-  typed 20 "close it"
-  run python3 "$BRIEF" done "$A" --verified "user asked to close" --user-said "close it"
   [ "$status" -eq 0 ]
   closed
 }
@@ -148,24 +218,25 @@ running: none" >/dev/null
   typed 100 "also add the remaining tags"
   run python3 "$BRIEF" sessions
   [[ "$output" == *'"input_said": "also add the remaining tags"'* ]] || false
-  printf '{"type":"user","timestamp":"%s","toolUseResult":{"questions":[],"answers":{"Which direction?":"B"}},"message":{"content":[{"type":"tool_result","tool_use_id":"q1","content":"answered"}]}}\n' "$(ago 50)" >> "$T"
+  picked 50 "B"
   run python3 "$BRIEF" sessions
   [[ "$output" == *'"input_said": "(선택 창) B"'* ]] || false
 }
 
 @test "a desk-placed session the user never touched still closes on its ready report (no waiting)" {
-  python3 "$BRIEF" report "done-report: ready
-running: none" >/dev/null
+  : > "$T"
+  report ready
   run python3 "$BRIEF" done "$A" --verified "report matches"
   [ "$status" -eq 0 ]
   closed
 }
 
-@test "rule: a session reports again when the user asks to finish, with a finish line, also after an earlier report" {
+@test "rule: a session reports again when the user asks to finish, also after an earlier report" {
   R="$BATS_TEST_DIRNAME/../cmux/session-report.md"
   ! grep -qi "report once" "$R" || false
   grep -q "desk decides whether the pane closes" "$R"
   grep -q 'also when it already reported' "$R"
   ! grep -qi "report once" "$BATS_TEST_DIRNAME/../bin/sib" || false
   grep -q "desk decides whether to close" "$BATS_TEST_DIRNAME/../bin/sib"
+  ! grep -q -- "--user-said" "$BATS_TEST_DIRNAME/../agents/orch.md" || false
 }

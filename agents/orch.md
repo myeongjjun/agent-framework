@@ -463,12 +463,15 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
      or no card. Follow its message.
   - All consistent and `ready` or `parked` → `brief done <panel> --verified "<checks and result>"`, record it under
     `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command.
-    It refuses while the user is in a conversation there: input or a pick within 60 minutes, or cmux focus.
-    Its message quotes the user's last words in that pane (`input_said`). Judge them; do not compare times.
-    - The words ask for more work, or the user just got an answer → keep the pane.
-      You MUST NOT promise the user to hold it; the next `held_open` row brings it back.
-    - The words ask to finish and the review passed → run it again with `--user-said "<the words>"`.
-    - The words ask to finish but important work is left → propose the rest and ask the user once.
+    The tool judges order, not time: a ready report after the user's last order in the pane closes on your review.
+    It refuses when the user spoke there after the report, the report after an order is not `ready`,
+    the last answer is a question, or the pane has cmux focus. Relayed messages (pane-msg) are not user input.
+    - Refused → keep the pane. The session's next report clears the hold; a quiet pane comes back as `held_open`.
+      You MUST NOT promise the user to hold it.
+    - The user tells you at the desk to close it → run it again with `--desk-order "<the user's words at the desk>"`.
+      The tool checks the words against your own transcript and records them with the close.
+      You MUST NOT quote words from the pane as a desk order.
+    - Important work is left → propose the rest and ask the user once.
       Close only after the user confirms. Do not use `--keep` to hold a pane.
   - Any mismatch, `not-ready`, or something left without an owner → do not finish. Keep the pane, record
     the mismatch (`brief board --set mismatches=<day's total>`), and tell the user what the session said
