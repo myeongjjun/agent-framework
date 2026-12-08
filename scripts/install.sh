@@ -439,6 +439,13 @@ if [[ -f "${CMUX_SRC}/morning-launchd-names.sh" ]]; then
   link_file "${CMUX_SRC}/morning-launchd-names.sh" \
     "${HOME}/.config/cmux/morning-brief.d/launchd-names.sh" "cmux morning-brief.d/launchd-names.sh"
 fi
+# Desk token use, measured over days: a morning check that records each day's
+# `brief desk-usage` and hands the desk one line about yesterday.
+if [[ -f "${CMUX_SRC}/morning-desk-usage.sh" ]]; then
+  run chmod +x "${CMUX_SRC}/morning-desk-usage.sh"
+  link_file "${CMUX_SRC}/morning-desk-usage.sh" \
+    "${HOME}/.config/cmux/morning-brief.d/desk-usage.sh" "cmux morning-brief.d/desk-usage.sh"
+fi
 lint_ignore="${XDG_CONFIG_HOME:-${HOME}/.config}/launchd-name-lint/ignore"
 if [[ ! -e "${lint_ignore}" ]]; then
   if (( DRY_RUN == 1 )); then

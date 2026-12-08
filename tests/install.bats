@@ -275,6 +275,7 @@ PY
   [ "$(grep -c 'agent-framework:cmux-session-report:start' "$HOME/.codex/AGENTS.md")" -eq 1 ]
   grep -q "keep me" "$HOME/.codex/AGENTS.md"
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/launchd-names.sh")" = "$FW/cmux/morning-launchd-names.sh" ]
+  [ "$(readlink "$HOME/.config/cmux/morning-brief.d/desk-usage.sh")" = "$FW/cmux/morning-desk-usage.sh" ]
   [ "$(readlink "$HOME/.local/bin/launchd-name-lint")" = "$FW/bin/launchd-name-lint" ]
 
   # The ignore list is local: seeded once, never overwritten.
