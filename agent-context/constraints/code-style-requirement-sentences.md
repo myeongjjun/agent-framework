@@ -16,7 +16,7 @@ RFC 2119 keyword and the ASD-STE100 sentence rules, and passes
 
 - **Applies to**: `agents/*.md`, the workflow sections of
   `skills/*/SKILL.md`, `agent-context/constraints/*.md`, and any persona
-  file whose fields are requirements (for example agent-home manifest
+  file whose fields are requirements (for example a persona manifest
   `boundary` and `success_criteria.criterion`).
 - **Excludes**: Korean output examples and trigger phrases (see
   `code-style-skill-language-convention`), quoted text, code blocks.
@@ -118,7 +118,7 @@ it is missing.
 | R5 | `tests/req-lint.bats` |
 | R6 | `tests/req-lint.bats` |
 | R7 | `tests/req-lint.bats` |
-| R8 | manual: review at edit time (agent-home `manifest-lint` checks its description fields) |
+| R8 | manual: review at edit time (a persona's own manifest linter checks its description fields) |
 | R9 | `tests/req-lint.bats` |
 | R10 | manual: review the diff of any constraint for changed or reused IDs |
 | R11 | `tests/req-lint.bats` |
