@@ -32,8 +32,8 @@ run_hook() {
   run run_hook
   [ "$status" -eq 0 ]
   ctx="$(jq -r .hookSpecificOutput.additionalContext <<<"$output")"
-  [[ "$ctx" == *"was not in Korean"* ]]
-  [[ "$ctx" == *"Thinking, tool input, code, commit messages and text for other agents keep their language"* ]]
+  [[ "$ctx" == *"was not in Korean"* ]] || false
+  [[ "$ctx" == *"Thinking, tool input, code, commit messages and text for other agents keep their language"* ]] || false
   [ "$(jq -r .hookSpecificOutput.hookEventName <<<"$output")" = PostToolBatch ]
 }
 
@@ -80,7 +80,7 @@ run_hook() {
   transcript "do it" "$EN"
   run run_hook
   ctx="$(jq -r .hookSpecificOutput.additionalContext <<<"$output")"
-  [[ "$ctx" == "Write every message the user sees"*"in Testlang."* ]]
+  [[ "$ctx" == "Write every message the user sees"*"in Testlang."* ]] || false
   [[ "$ctx" != *Elsewhere* ]]
 }
 
