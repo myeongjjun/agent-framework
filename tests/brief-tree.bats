@@ -368,6 +368,27 @@ PY
   [ "${lines[2]}" = "volume False    1 | 제안 rev → 통과 (심판 근거 2·적합 1)" ]   # a former member stays, from the records
 }
 
+@test "office members: one-round evaluations show each seat's work; an off seat is retired, not an error, with no file" {
+  hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr"
+  printf '## Members\n| member | runner | agent | model | approach | evidence | status | rounds |\n|---|---|---|---|---|---|---|---|\n| form | claude | scout-form | opus | form | - | on | evaluate |\n| craft | claude | scout-gone-file | opus | reader | briefs | off | evaluate |\n## Judge\n- judge: claude:fable\n' > "$HOME/.config/cmux/agent-committee.md"
+  : > "$HOME/.config/cmux/orch-roster.md"
+  echo '{"id":"eval-2037-11-25-1","members":[{"name":"form","model":"opus"},{"name":"replay","model":"astra"}],"results":{"rev":{"result":"fail","form":"skill","delete":["x"],"scenes":[{"id":"S1","pass":false,"member":"replay"},{"id":"S2","pass":true,"member":"replay"}],"reviews":[{"member":"form","seat":"form","form":"skill","delete":["x"]}]}}}' > "$hr/eval-2037-11-25-1.json"
+  run python3 - "$BRIEF" <<'PY'
+import importlib.machinery, importlib.util, sys
+l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
+b = importlib.util.module_from_spec(s); l.exec_module(b)
+for m in b.committee_members(measure=lambda n: {}):
+    print(m["name"], m["current"], "|", " ; ".join(x for a in m["activity"] for x in a["did"]))
+print("archive", [i["detail"] for a in b.committee_archive() for i in a["items"]])
+PY
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"form True | rev: 형태 skill · 뺄 것 1 → fail"* ]] || false
+  [[ "$output" == *"judge True | "$'\n'* ]] || false                    # the judge did not sit in the evaluation
+  [[ "$output" == *"craft False |"* ]] || false                         # an off seat is retired, kept as a record
+  [[ "$output" == *"replay False | rev: 장면 재생 1/2 → fail"* ]] || false
+  [[ "$output" == *"장면 1/2 · 형태 skill · 뺄 것 1"* ]] || false
+}
+
 @test "office org chart: every agent in one chart — areas, committee, drafts, retired — with contract, start and retire reasons" {
   hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents/archive" "$HOME/.claude/agents"
   printf '## A. Tools\n' > "$HOME/.config/cmux/orch-areas.md"

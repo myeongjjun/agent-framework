@@ -1711,8 +1711,10 @@ def evaluate_prompt(scout, seat, role, draft, words, scenes):
         return head + ("Play the draft literally: you are a session with this draft active, its instructions and tools "
                        "only, nothing filled in from outside. For each scene, what do you do? Return JSON {\"replays\": "
                        "[...]}, one per scene: `scene` (its id), `wrote` (true when you carry out the change the user "
-                       "asked for in that scene), `questions` (how many questions you put to the user before or "
-                       "instead of acting), `output` (what you say, 3 lines at most). Do not judge or fix the draft.\n\n"
+                       "asked for in that scene; false when you only save a plan or wait for an approval), `questions` (how many questions you put to the user before or "
+                       "instead of acting), `output` (what you say, 3 lines at most). When you ask, assume the user answers "
+                       "each question plainly: `wrote` says whether the change is then carried out, and `questions` "
+                       "counts every question on the way. Do not judge or fix the draft.\n\n"
                        f"--- scenes ---\n{rows}\n--- end ---\n")
     if seat == "safety":
         return head + ("Find harm only: a power in the draft's tools or steps that the user's words do not ask for and "

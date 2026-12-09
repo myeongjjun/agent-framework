@@ -3671,8 +3671,7 @@ def agent_flags(ps_out=None):
 
 
 HR_RUN = os.path.join(HOME, ".local/share/cmux/hr/run")  # agent-scout 가 답을 받은 뒤 위원 task.md 를 옮겨 두는 곳
-ROUND_KO = {"propose": "새 에이전트 발굴", "vote": "후보 찬반 투표", "evaluate": "초안 심사", "egrade": "심사 채점",
-            "judge": "발굴 채점"}
+ROUND_KO = {"propose": "새 에이전트 발굴", "vote": "후보 찬반 투표", "evaluate": "초안 심사", "judge": "발굴 채점"}
 _TOPIC = {}
 
 
@@ -3876,7 +3875,7 @@ def tree_data(ss=None, events=None):
             if rnd not in mt["rounds"]:
                 mt["rounds"].append(rnd)
             t = meeting_topic(member, rnd, run, ln.get("workdir", ""))
-            if rnd in ("egrade", "judge") and mt["topics"]:
+            if rnd == "judge" and mt["topics"]:
                 pass  # 심판의 채점은 같은 초안이다: 주제를 늘리지 않는다
             elif t not in mt["topics"] and not any(o.startswith(t) for o in mt["topics"]):
                 mt["topics"] = [o for o in mt["topics"] if not t.startswith(o)] + [t]
@@ -4227,10 +4226,12 @@ def committee_archive(hr=None, roster=None):
         items = []
         if kind == "eval":
             for role, r in (d.get("results") or {}).items():
-                c = r.get("counts") or {}
+                c, sc = r.get("counts") or {}, r.get("scenes") or []
                 items.append({"role": role, "result": RESULT_KO.get(r.get("result"), r.get("result") or "?"),
-                              "detail": f"hire {c.get('hire', 0)} · revise {c.get('revise', 0)} · reject "
-                                        f"{c.get('reject', 0)}", "fate": fates.get(role, "")})
+                              "detail": (f"장면 {sum(1 for t in sc if t.get('pass'))}/{len(sc)} · 형태 {r.get('form') or '-'}"
+                                         f" · 뺄 것 {len(r.get('delete') or [])}" if "scenes" in r else
+                                         f"hire {c.get('hire', 0)} · revise {c.get('revise', 0)} · reject "
+                                         f"{c.get('reject', 0)}"), "fate": fates.get(role, "")})
             what, topic = "초안 심사", ", ".join(d.get("results") or {}) or "?"
         else:
             for c in d.get("candidates") or []:
@@ -4245,6 +4246,7 @@ def committee_archive(hr=None, roster=None):
             what += " (실패)"
         md = name[:-5] + ".md"
         out.append({"id": d.get("id") or name[:-5], "at": at, "what": what, "topic": topic, "members": mem,
+                    "judged": kind != "eval" or bool(d.get("judge")),  # 새 평가에는 심판이 없다: 장면이 정한다
                     "items": items, "failed": kind.startswith("failed") or failed,
                     "md": md if os.path.exists(os.path.join(hr, md)) else None})
     out += roster_records(hr, rtext, fates, {m["id"]: m["at"] for m in out})
@@ -4316,12 +4318,13 @@ def committee_members(hr=None, roster=None, cfg=None, measure=None):
             f = [x.strip() for x in ln.strip("|").split("|")]
             if len(f) >= 8:
                 mem[f[0]] = {"name": f[0], "runner": f[1], "agent": f[2], "model": f[3], "approach": f[4],
-                             "evidence": f[5], "status": f[6], "rounds": f[7] or "propose,evaluate", "current": True}
+                             "evidence": f[5], "status": f[6], "rounds": f[7] or "propose,evaluate",
+                             "current": f[6] != "off"}  # off 줄 = 은퇴한 자리: 기록으로 남는다(R2)
         elif sec == "Judge" and ln.startswith("- judge:"):
             judge = ln.split(":", 1)[1].split("#")[0].strip()
     if judge:
         mem["judge"] = {"name": "judge", "runner": judge.split(":")[0], "agent": "-", "model": judge.split(":")[-1],
-                        "approach": "위원 밖에서 제안·심사 근거를 블라인드 채점하고, 근거가 약한 통과는 보류한다",
+                        "approach": "위원 밖에서 발굴 제안을 블라인드 채점하고, 근거가 약한 통과는 보류한다 (평가에는 앉지 않는다)",
                         "evidence": "회의 기록", "status": "on", "rounds": "채점", "current": True}
     try:
         rtext = open(roster).read()
@@ -4372,6 +4375,16 @@ def committee_members(hr=None, roster=None, cfg=None, measure=None):
                 did.append("답하지 못함")
             if k.group(1) == "eval":
                 for role, r in (d.get("results") or {}).items():
+                    if "scenes" in r:  # 한 번의 평가: 자리마다 한 일
+                        sc = [t for t in r["scenes"] if t.get("member") == n]
+                        if sc:
+                            did.append(f"{role}: 장면 재생 {sum(1 for t in sc if t.get('pass'))}/{len(sc)} → {r.get('result')}")
+                        for rv in r.get("reviews") or []:
+                            if rv.get("member") == n:
+                                did.append(f"{role}: " + (("안전" if rv.get("safe") else "위험 지적") if rv.get("seat") == "safety"
+                                           else f"형태 {rv.get('form')} · 뺄 것 {len(rv.get('delete') or [])}")
+                                           + f" → {r.get('result')}")
+                        continue
                     for rv in r.get("reviews") or []:
                         if rv.get("member") == n:
                             ko = lambda v: {"hire": "채용"}.get(v) or RESULT_KO.get(v, v)
@@ -4391,7 +4404,7 @@ def committee_members(hr=None, roster=None, cfg=None, measure=None):
         m["activity"] = sorted(acts.get(n, []), key=lambda a: a["at"], reverse=True)
         if n == "judge":
             m["activity"] = [{"id": a["id"], "at": a["at"], "did": ["채점"]} for a in
-                             committee_archive(hr, roster) if not a["failed"]]
+                             committee_archive(hr, roster) if not a["failed"] and a.get("judged", True)]
         ev = [x for a in m["activity"] for x in a["did"] if "(최종 " in x]
         same = [x for x in ev if x.split(": ", 1)[1].split(" ")[0] == x.split("(최종 ")[1].split(",")[0]]
         m["agree"] = f"{len(same)}/{len(ev)}" if ev else ""
@@ -4575,7 +4588,7 @@ def org_chart(hr=None, roster=None, cfg=None, measure=None):
             continue
         last = (m["activity"] or [{}])[0]
         node(m["name"], "은퇴", kind="예전 위원", layer="L1", model=f"{m['runner']}:{m['model']}".lstrip(":"),
-             about=m["approach"], status="위원회 설정에서 빠짐",
+             about=m["approach"], status="자리 꺼짐(off)" if m.get("status") == "off" else "위원회 설정에서 빠짐",
              retired_why=("마지막 회의 " + last.get("id", "?") + " 뒤 설정(agent-committee.md)에서 빠짐 — 빠진 사유는 명부·결정 기록에 없음"),
              hired_why=f"{(m['activity'] or [{}])[-1].get('id', '?')} 회의에 위원으로 앉음 — 뽑힌 근거는 기록에 없음")
         nodes[-1]["activity"] = [{"day": _stamp((a["at"])), "what": a["id"],
