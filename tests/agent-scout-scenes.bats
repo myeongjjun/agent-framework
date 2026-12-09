@@ -156,8 +156,8 @@ assert "counts" not in x and "fixes" not in json.dumps(x), x   # no hire count, 
 
 @test "scene 5 (do): the verdict is the scenes — all pass is pass, whatever the form seat wants deleted" {
   draft scope-helper; scenes scope-helper
-  FORM_REPLY='{"reviews":[{"role":"ROLE","form":"skill","smallest":false,"delete":["the weekly sweep","the second approval"],"why":"a skill is enough"}]}' \
-    run "$AS" evaluate scope-helper --json
+  export FORM_REPLY='{"reviews":[{"role":"ROLE","form":"skill","smallest":false,"delete":["the weekly sweep","the second approval"],"why":"a skill is enough"}]}'
+  run "$AS" evaluate scope-helper --json
   [ "$status" -eq 0 ]
   echo "$output" | python3 -c '
 import json,sys
