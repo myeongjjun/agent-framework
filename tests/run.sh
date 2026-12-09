@@ -6,9 +6,19 @@
 # files run meanwhile in one `uv run --with pytest` process.
 #
 #   tests/run.sh [file.bats|test_x.py ...]   JOBS=N (default: CPU count), SHARD=N tests per shard (default 3)
+#   tests/run.sh --changed [BASE]    only the test files that name what changed since BASE
+#   tests/run.sh --changed --list    print that selection and stop
 #
 # pytest is skipped, with a line that says so, when uv is missing or under CI
 # (CI=true): the CI workflow runs bats only.
+#
+# --changed takes the files git reports changed against BASE (default: the
+# merge-base with origin/main, else HEAD), untracked files included, and
+# picks every .bats and test_*.py file that names one of them by its repo
+# path or names a code file that runs it by its bare name (one step: a
+# caller's callers are not followed), plus a changed test file itself. A change to tests/run.sh selects the
+# whole suite. A changed file no test names is listed and selects nothing:
+# run the full suite before a push, as CI does.
 #
 # Exits 1 when a test fails or when the shards did not run every @test once.
 set -euo pipefail
@@ -16,6 +26,61 @@ cd "$(dirname "$0")/.."
 
 jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 shard="${SHARD:-3}"
+if [[ "${1:-}" == --changed ]]; then
+  shift
+  list=0 base=""
+  for a in "$@"; do
+    if [[ "$a" == --list ]]; then list=1; else base="$a"; fi
+  done
+  [[ -n "${base}" ]] || base="$(git merge-base HEAD origin/main 2>/dev/null || echo HEAD)"
+  changed="$({ git diff --name-only "${base}" --; git ls-files --others --exclude-standard; } | sort -u)"
+  sel="$(CHANGED="${changed}" python3 -I - <<'PY'
+import glob, os, re, subprocess, sys
+tests = sorted(glob.glob('tests/*.bats') + glob.glob('tests/test_*.py'))
+read = lambda f: open(f, encoding='utf-8', errors='replace').read()
+text = {f: read(f) for f in tests}
+# Code that may run another file by its bare name (cmux/brief runs brief-lead);
+# docs only mention names, so they are left out.
+code = {}
+for f in subprocess.run(['git', 'ls-files', 'bin', 'cmux', 'hooks', 'skills', 'scripts', 'agents', 'configs'],
+                        capture_output=True, text=True).stdout.split():
+    if os.path.isfile(f) and os.path.getsize(f) < 2_000_000 and not f.endswith(('.md', '.svg', '.png', '.lock', '.html', '.json')):
+        code[f] = read(f)
+def users(p):
+    """p and the code files that name it by its bare name (one step, not further)."""
+    word = re.compile(r'(?<![\w.-])' + re.escape(os.path.basename(p)) + r'(?![\w-])')
+    return {p} | {f for f, t in code.items() if f != p and word.search(t)}
+pick, unnamed = set(), []
+for p in filter(None, os.environ['CHANGED'].split('\n')):
+    if p == 'tests/run.sh':
+        pick.update(tests); continue
+    hit = {f for f in tests if f == p}
+    if not hit:
+        # A helper is named from inside tests/ as helpers/<name>.
+        names = {p[len('tests/'):]} if p.startswith('tests/') else users(p)
+        hit = {f for f in tests if any(n in text[f] for n in names)}
+    if p.endswith('.bats'):
+        hit.add('tests/bats-checks-fail.bats')  # it lints every .bats file
+    pick |= hit
+    if not hit:
+        unnamed.append(p)
+if unnamed:
+    print('no test names: ' + ' '.join(unnamed), file=sys.stderr)
+print('\n'.join(sorted(f for f in pick if os.path.exists(f))))
+PY
+)"
+  if [[ -z "${sel}" ]]; then
+    echo "no test file names the changed files (base ${base})"
+    exit 0
+  fi
+  if ((list)); then
+    printf '%s\n' "${sel}"
+    exit 0
+  fi
+  echo "changed since ${base}: $(wc -l <<<"${sel}" | tr -d ' ') test file(s)"
+  # shellcheck disable=SC2046  # test paths hold no spaces
+  set -- $(printf '%s\n' "${sel}")
+fi
 files=() pyfiles=()
 for f in "$@"; do
   if [[ "${f}" == *.py ]]; then pyfiles+=("${f}"); else files+=("${f}"); fi

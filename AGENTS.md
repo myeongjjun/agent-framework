@@ -137,7 +137,7 @@ The Bats suite runs in parallel through `tests/run.sh`; a serial
 skips them, with a line that says so, under CI or without `uv`.
 
 - An agent MUST run the Bats suite with `tests/run.sh`, never with `bats tests/`.
-- An agent SHOULD run only the matching files (`tests/run.sh tests/<name>.bats ...`), unless it is about to push.
+- An agent SHOULD run only the tests of its change (`tests/run.sh --changed`), unless it is about to push.
 - Before a push, an agent MUST run the full suite with `tests/run.sh`.
 
 `tests/setup_suite.bash` stops a bats run over more than 3 test files
