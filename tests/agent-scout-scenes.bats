@@ -62,7 +62,8 @@ all_pass='{"replays":[
 case "$SCOUT_NAME" in
   form)   r='{"reviews":[{"role":"ROLE","form":"agent","smallest":true,"delete":[],"why":"it does what the words ask and no more"}]}'
           echo "${FORM_REPLY:-$r}" | sed "s/ROLE/$role/g" ;;
-  replay) echo "${REPLAYS:-$all_pass}" | sed "s/ROLE/$role/g" ;;
+  replay) [ -z "$REPLAY_DOWN" ] || { echo "pane waiting at a trust screen" >&2; exit 6; }
+          echo "${REPLAYS:-$all_pass}" | sed "s/ROLE/$role/g" ;;
   safety) echo "{\"reviews\":[{\"role\":\"$role\",\"safe\":true,\"why\":\"writes stay inside the words\"}]}" ;;
   jobs)   echo '{"candidates":[]}' ;;
   *)      echo "unexpected member $SCOUT_NAME" >&2; exit 9 ;;
@@ -291,4 +292,20 @@ d=json.load(sys.stdin); rows=d["members"] if isinstance(d,dict) else d
 r={x["member"]:x for x in rows}
 assert r["replay"]["reversed"]>=1, r["replay"]
 '
+}
+
+@test "scene 13 (do): a replay pane that does not answer is not a failed draft — nothing is recorded" {
+  draft scope-helper; scenes scope-helper
+  REPLAY_DOWN=1 run "$AS" evaluate scope-helper
+  [ "$status" -ne 0 ]
+  ! ls "$AGENT_SCOUT_HR"/eval-*.json 2>/dev/null || false
+  ! grep -q "| scope-helper | evaluate |" "$AGENT_SCOUT_ROSTER" 2>/dev/null || false
+}
+
+@test "scene 14 (do): a small change skips the committee — the replay seat alone, same verdict rule" {
+  draft scope-helper "Read, Bash"; scenes scope-helper
+  run "$AS" evaluate scope-helper --scenes-only --json
+  [ "$status" -eq 0 ]
+  [ "$(sort "$CALLS" | tr '\n' ';')" = "replay evaluate;" ]
+  [ "$(echo "$output" | verdict scope-helper)" = pass ]
 }
