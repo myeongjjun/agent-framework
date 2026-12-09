@@ -266,12 +266,25 @@ collab_worker() {  # a git worktree sib manages, its state naming the spawner su
   [ ! -s "$HOME/.cache/cmux/brief-reports.jsonl" ]
 }
 
-@test "report: a collab worker whose caller cannot be reached fails, so it prints the report in its pane" {
+@test "report: a collab worker whose caller is gone falls back to the desk, and is kept for patrol --read" {
   collab_worker; cd "$WT"
   STUB_SEND_FAIL=1 run python3 "$BRIEF" report "done-report: ready"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *"못 보냄"* ]] || false
-  ! grep -qF "[$DESK]" "$STUB/calls"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"호출 세션(surface:5)에 못 보냄"* ]] || false
+  grep -qF "[agent] [message] [$DESK]" "$STUB/calls"
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"report"'*'"report":"done-report: ready"'* ]] || false
+}
+
+@test "report: a desk-spawned sib/<slug> worker reports to the desk open now, not to the handed-over desk" {
+  collab_worker; cd "$WT"
+  echo '{"surface:5": true}' > "$HOME/.cache/cmux/brief-desk-refs.json"   # surface:5 was a desk, since handed over
+  run python3 "$BRIEF" report "done-report: ready"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"데스크에 보냄"* ]] || false
+  grep -qF "[agent] [message] [$DESK] [--from] [Task A]" "$STUB/calls"
+  ! grep -qF "[surface:5]" "$STUB/calls" || false
+  grep -qE '"to": ?"desk"' "$HOME/.cache/cmux/brief-ledger.jsonl"
 }
 
 @test "report: a plain sib sibling (no worktree) still reports to the desk" {

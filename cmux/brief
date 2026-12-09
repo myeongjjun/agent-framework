@@ -2179,9 +2179,22 @@ def report_to_caller(caller, text):
     title = s.get("title") or os.path.basename(os.getcwd())
     r = cmux("agent", "message", caller, "--from", title, "--json", "--",
              f"{text}\n— from: {title} (collab worker, panel {s.get('panel') or me or '?'})")
-    if r.returncode != 0:
-        sys.exit(f"brief: 호출 세션({caller})에 못 보냄: {(r.stderr or r.stdout).strip()[:200]} — 보고를 이 pane 에 그대로 출력하세요")
+    if r.returncode != 0:  # 호출 세션이 닫혔다: 보고를 잃지 않게 지금 데스크로 보낸다(못 보내도 REPORTS 에 남는다)
+        print(f"brief: 호출 세션({caller})에 못 보냄: {(r.stderr or r.stdout).strip()[:200]} — 데스크로 보냅니다",
+              file=sys.stderr)
+        return report(text)
     print(f"호출 세션({caller})에 보냄 ({title}). 데스크에는 보내지 않습니다. 이 pane 은 열어 두세요")
+
+
+def report_worker():
+    """`brief report` 가 호출 세션으로 갈 /collab 워커의 sib 상태, 아니면 None(데스크로 간다).
+    데스크가 띄운 `sib/<slug>` 워커도 worktree 워커지만, 그 spawner 는 데스크라 인계 뒤에는 닫혀 있다.
+    12-09: 그 보고가 옛 데스크 surface 로 가 not_found 로 실패해 네 시간 넘게 아무도 못 봤다.
+    spawner 가 데스크(past_desk: 오늘·지난 데스크의 ref)면 지금 열린 데스크로 보낸다."""
+    w = collab_worker()
+    if w and past_desk(w["spawner_surface"], w.get("surface", ""), w.get("slug", "")):
+        return None
+    return w
 
 
 def report(text):
@@ -5955,7 +5968,7 @@ def main(argv):
         raw = sys.stdin.read() if argv[2:] == ["-"] else " ".join(argv[2:])
         if not raw.strip():
             sys.exit("brief: 보고 내용이 비었습니다")
-        text, worker = raw.strip(), collab_worker()
+        text, worker = raw.strip(), report_worker()
         ledger_report(raw, worker)  # 기록이 맨 먼저다: cmux 를 부르기 전에 원장에 남긴다
         harvest_decisions()  # 선택 창에서 사용자가 고른 것을 영역 Decision log 에 by:user 로(곁기록)
         try:
