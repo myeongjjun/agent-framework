@@ -223,7 +223,7 @@ function headerText(list) {
   const mine = rows.filter((x) => x.group === 0).length;
   const run = rows.filter((x) => x.group === 1 || x.busy).length;
   const stale = rows.filter((x) => x.group === STALE_GROUP).length;
-  return (mine ? mine + " waiting · " : "") + (run ? run + " running · " : "") + (stale ? stale + " to close · " : "") + rows.length + " sessions";
+  return (mine ? mine + " waiting · " : "") + (run ? run + " running · " : "") + (stale ? stale + " to close · " : "") + rows.length; // 제목이 Sessions 라 총수에는 이름을 붙이지 않는다
 }
 
 // 요약 카드: 제목이 SUMMARY_PREFIX 로 시작하는 워크스페이스가 있으면, 그 워크스페이스 설명
@@ -383,7 +383,7 @@ sidebar(() =>
     HStack({ spacing: 6 }, [
       Text("Sessions").font(14).weight("semibold"),
       Spacer(),
-      Text(() => headerText(entries())).font(10).monospaced().color("tertiary"),
+      Text(() => headerText(entries())).font(10).monospaced().color("tertiary").lineLimit(1).truncation("head"),
     ]).paddingHorizontal(10),
 
     summaryCard(),

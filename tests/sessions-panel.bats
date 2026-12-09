@@ -46,7 +46,7 @@ entries() { node "$HARNESS" "$TPL" "$PLAN" "$(ws "$1" "$2")" 1100; }
   # both sessions appear twice (own group + Collab) ...
   [ "$(echo "$output" | grep -c '"kind":"agent"')" -eq 4 ]
   # ... but the header counts two sessions
-  [ "$(echo "$output" | grep '^HEADER')" = "HEADER 1 running · 2 sessions" ]
+  [ "$(echo "$output" | grep '^HEADER')" = "HEADER 1 running · 2" ]
 }
 
 # Desk workspace (☀) holding the paired Claude desk (ORCH) and its Codex standby (STANDBY),
@@ -86,7 +86,7 @@ row_of() { echo "$output" | grep "\"panel\":\"$1\"" | grep '"kind":"agent"'; }
   # the owner keeps its normal place
   [[ "$(row_of CT)" == *'"group":2'* ]] || false
   # working standby panes are not counted as running
-  [ "$(echo "$output" | grep '^HEADER')" = "HEADER 4 sessions" ]
+  [ "$(echo "$output" | grep '^HEADER')" = "HEADER 4" ]
 }
 
 @test "during a transfer neither desk pane is pinned or running" {
