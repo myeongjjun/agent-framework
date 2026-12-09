@@ -78,7 +78,9 @@ isolates edits for parallel workers. `--effort <level>` sets either runner's
 reasoning effort; without it, the runner's configuration decides.
 `--read <dir>` (repeatable) declares a folder the task only reads; the start
 directory stays its one write folder. Claude gets `--add-dir <dir>`, so reading
-needs no permission prompt; Codex gets no flag, because its sandbox already
+needs no permission prompt. sib adds only a folder Claude already trusts, or one
+the sib trust allowlist pre-trusts; any other would open a trust dialog at start,
+so sib leaves it out and prints a note. Codex gets no flag, because its sandbox already
 reads the disk and its `--add-dir` grants write. The brief gets a
 `Folders (from sib):` line for the done-report. The added folder is not
 write-protected. `/dispatch` turns a brief's `Reads: <dir> [<dir> ...]` line

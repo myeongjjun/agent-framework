@@ -626,35 +626,55 @@ BOOT_SCREEN=$'❯ \n───────────────────�
 
 # The pane shows the brief's head and its tail, the folders line.
 READ_ECHO='read the brief file and do the task … Put them in your done-report as one line `folders: writes <dir>; reads <dir> ...`.'
-
-@test "--read adds each dir to claude with --add-dir and names the folders in the brief" {
-  mkdir -p "$BATS_TEST_TMPDIR/ref one" "$BATS_TEST_TMPDIR/ref2"
-  CMUX_STUB_PROMPT_ECHO="$READ_ECHO" run "$SIB" spawn rd --no-report --read "$BATS_TEST_TMPDIR/ref one" --read "$BATS_TEST_TMPDIR/ref2" --workdir "$WORKDIR" -- "read the brief file and do the task"
-  [ "$status" -eq 0 ] || { echo "$output"; false; }
-  grep -qF "exec claude --add-dir $BATS_TEST_TMPDIR/ref\\ one --add-dir $BATS_TEST_TMPDIR/ref2" "$CMUX_STUB_LOG"
-  grep -qF "Folders (from sib): write in $WORKDIR (your cwd); read only $BATS_TEST_TMPDIR/ref one $BATS_TEST_TMPDIR/ref2." "$CMUX_STUB_LOG"
+# A sandboxed HOME (the real ~/.claude.json is never read): ~/trusted is a
+# trusted project, ~/listed/* is on the trust allowlist, ~/new is neither.
+read_setup() {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  export XDG_CONFIG_HOME="$HOME/.config"
+  unset CLAUDE_CONFIG_DIR SIB_TRUST_FILE
+  mkdir -p "$HOME/trusted/ref one" "$HOME/trusted/ref2" "$HOME/trusted-not" "$HOME/listed/a" "$HOME/new" "$XDG_CONFIG_HOME/sib"
+  HOME_P="$(cd "$HOME" && pwd -P)"
+  jq -n --arg d "$HOME_P/trusted" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$HOME/.claude.json"
+  printf '~/listed/*\n' > "$XDG_CONFIG_HOME/sib/trusted-dirs"
 }
 
-@test "--read expands a leading ~; a missing dir is refused before any pane opens" {
-  mkdir -p "$BATS_TEST_TMPDIR/home/notes"
-  HOME="$BATS_TEST_TMPDIR/home" run "$SIB" spawn rd-tilde --read "~/notes" --workdir "$WORKDIR" --no-report
-  [ "$status" -eq 0 ]
-  grep -qF "exec claude --add-dir $BATS_TEST_TMPDIR/home/notes" "$CMUX_STUB_LOG"
-  : > "$CMUX_STUB_LOG"
-  run "$SIB" spawn rd-missing --read "$BATS_TEST_TMPDIR/nope" --workdir "$WORKDIR" --no-report
+@test "--read adds each trusted dir to claude with --add-dir and names the folders in the brief" {
+  read_setup
+  CMUX_STUB_PROMPT_ECHO="$READ_ECHO" run "$SIB" spawn rd --no-report --read "$HOME/trusted/ref one" --read "~/trusted/ref2" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qF "exec claude --add-dir $HOME_P/trusted/ref\\ one --add-dir $HOME_P/trusted/ref2" "$CMUX_STUB_LOG"
+  grep -qF "Folders (from sib): write in $WORKDIR (your cwd); read only $HOME_P/trusted/ref one $HOME_P/trusted/ref2." "$CMUX_STUB_LOG"
+}
+
+@test "--read pre-trusts an allowlisted dir; an untrusted one is left out with a note, not a trust dialog" {
+  read_setup
+  run "$SIB" spawn rd-trust --no-report --read "$HOME/listed/a" --read "$HOME/new" --read "$HOME/trusted-not" --workdir "$WORKDIR"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  jq -e --arg d "$HOME_P/listed/a" '.projects[$d].hasTrustDialogAccepted == true' "$HOME/.claude.json" >/dev/null
+  grep -qF "exec claude --add-dir $HOME_P/listed/a" "$CMUX_STUB_LOG"
+  ! grep -qF -- "--add-dir $HOME_P/new" "$CMUX_STUB_LOG" || false
+  [[ "$output" == *"--read $HOME_P/new: Claude does not trust it yet"* ]] || false
+  # a trusted ~/trusted does not cover its name-sibling ~/trusted-not
+  ! grep -qF -- "--add-dir $HOME_P/trusted-not" "$CMUX_STUB_LOG" || false
+  ! jq -e --arg d "$HOME_P/new" '.projects[$d]' "$HOME/.claude.json" >/dev/null || false
+}
+
+@test "--read: a missing dir is refused before any pane opens" {
+  read_setup
+  run "$SIB" spawn rd-missing --read "$HOME/nope" --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
   [[ "$output" == *"--read dir does not exist"* ]] || false
   ! grep -qE "cmux (new-pane|new-split|new-workspace)" "$CMUX_STUB_LOG" || false
 }
 
 @test "--read on codex passes no flag (its sandbox reads the disk) but still names the folders" {
-  mkdir -p "$BATS_TEST_TMPDIR/ref"
+  read_setup
   export CMUX_STUB_SCREEN="›
 ${READ_ECHO}" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Working (1s • esc to interrupt)"
-  run "$SIB" spawn rd-codex --codex --no-report --read "$BATS_TEST_TMPDIR/ref" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  run "$SIB" spawn rd-codex --codex --no-report --read "$HOME/new" --workdir "$WORKDIR" -- "read the brief file and do the task"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   ! grep -q -- "--add-dir" "$CMUX_STUB_LOG" || false
-  grep -qF "read only $BATS_TEST_TMPDIR/ref." "$CMUX_STUB_LOG"
+  grep -qF "read only $HOME_P/new." "$CMUX_STUB_LOG"
 }
 
 # --- model picker seam ------------------------------------------------------

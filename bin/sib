@@ -33,6 +33,10 @@
 #                         `--add-dir <dir>`, so reading it needs no permission
 #                         prompt. Codex gets no flag: its sandbox already reads
 #                         the whole disk, and its --add-dir grants write.
+#                         Claude adds only a folder it already trusts (or
+#                         one the trust allowlist below pre-trusts): any other
+#                         would open a trust dialog at start, so sib leaves
+#                         it out and says so.
 #                         Either way the brief gets a `Folders (from sib):` line
 #                         that names the write folder and the read folders.
 #                         Not enforced: an added dir is writable for Claude too.
@@ -282,6 +286,17 @@ trust_allowlisted() {
   fi
   rm -f "${tmp}"
 }
+# Exit 0 when Claude already trusts the physical dir $1 or a parent of it
+# (hasTrustDialogAccepted in ~/.claude.json covers everything below). A
+# `--add-dir` folder without that trust opens a trust dialog at start.
+claude_trusted() {
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+  command -v jq >/dev/null 2>&1 && [[ -f "${cfg}" ]] || return 1
+  jq -e --arg d "$1" '[(.projects // {}) | to_entries[]
+      | select(.value.hasTrustDialogAccepted == true) | .key as $k
+      | select($k == $d or ($d | startswith(($k | rtrimstr("/")) + "/")))]
+      | length > 0' "${cfg}" >/dev/null 2>&1
+}
 # Codex: a [projects."<dir>"] table with trust_level = "trusted" in config.toml.
 # An existing table for the dir is left alone (an explicit "untrusted" stays).
 # Echoes: "already" | "added" | nothing (not eligible / could not write).
@@ -506,9 +521,19 @@ ${prompt}"
     # shellcheck disable=SC2088  # matching a literal ~, not expanding one
     if [[ "${d}" == "~" || "${d}" == "~/"* ]]; then d="${HOME}${d#\~}"; fi
     [[ -d "${d}" ]] || die "--read dir does not exist: ${d}"
-    d="$(cd "${d}" && pwd)"
+    d="$(cd "${d}" && pwd -P)"
     read_dirs+=("${d}")
-    if [[ "${agent}" == "claude" ]]; then agent_cmd+=" --add-dir $(printf %q "${d}")"; fi
+    [[ "${agent}" == "claude" ]] || continue
+    # Claude asks to trust an --add-dir folder it has no trust for, and the
+    # boot would wait on that dialog: pre-trust it when allowlisted, as for
+    # the start dir; otherwise leave the flag out and say so.
+    read_trust="$(trust_allowlisted "${d}")"
+    if [[ "${read_trust}" == added ]]; then echo "  pre-trusted read dir ${d} (allowlisted in ${SIB_TRUST_FILE})" >&2; fi
+    if [[ -n "${read_trust}" ]] || claude_trusted "${d}"; then
+      agent_cmd+=" --add-dir $(printf %q "${d}")"
+    else
+      echo "  --read ${d}: Claude does not trust it yet and would ask at start, so it is not added (the session still reads it by absolute path, with the usual permission check). Trust it once in a session there, or list it in ${SIB_TRUST_FILE}." >&2
+    fi
   done
   if (( ${#read_dirs[@]} )) && [[ -n "${prompt}" ]]; then
     prompt="${prompt}
