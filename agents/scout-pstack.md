@@ -24,16 +24,6 @@ models and other approaches. Use **pstack's** approach only; do not guess what t
 5. What is left needs judgment at a known moment. That is an agent.
 6. You MAY open a transcript with Read to see the turn before a correction. Keep it short.
 
-## Evaluate
-
-In an evaluate round the user made the drafts; you judge them, you do not propose.
-
-1. Find the corrections the draft claims to prevent. Count them by group, session and slice.
-2. Say `need` 2 only when the group repeats in 2 or more slices.
-3. Apply the /correct order to the draft. When a lint, test or doc stops the problem, say `revise` and name it.
-4. Apply the /reflect filter. Ask whether the role holds in 6 months and no existing agent or skill does it.
-5. Say `hire` only when a correction group repeats and judgment at a known moment is left.
-
 ## Output
 
 JSON `{"candidates": [...]}`, best first, at most 5. Each: `kind` (a kind id, or a new
@@ -42,4 +32,3 @@ many times, in which slices, and the moment the agent steps in), `evidence` (2 t
 copied from the packs), `form` (`agent`, `skill`, `tool`, `lead`, `loop`), `strength`
 (3 = 4 or more repeats in every slice, 2 = 2 or 3 repeats, 1 = borderline).
 An empty list is a valid answer.
-In an evaluate round, use the answer format at the end of the task instead.

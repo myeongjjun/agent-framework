@@ -46,12 +46,14 @@ Each file MUST sit at the top level of `agents/`, not in a subdirectory.
 | Agent | Purpose |
 |---|---|
 | `orch` | cmux session desk, launched through `sib spawn --agent orch` by `cmux/morning-brief.sh`. |
-| `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. These three also sit in `evaluate`. |
-| `scout-replay`, `scout-safety`, `scout-craft` | Committee members that sit only in `agent-scout evaluate` and review drafts the user made: replay (walk past sessions turn by turn), safety (grounded red team: findings cited in the draft or packs only), craft (reader test: read the definition literally). |
+| `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. These three sit in convene only. |
+| `scout-form`, `scout-replay`, `scout-safety` | The three seats of `agent-scout evaluate`, one round per draft, all reading the user's own words: form (the smallest form and what to delete), replay (plays the draft on the desk's scenes; code grades pass/fail), safety (only for a draft that can write). |
 
 Retired definitions are deleted, not archived; git history keeps them.
 `scout-redteam` was replaced by `scout-safety` in f8bfbd2 and its file
 removed afterwards (`git log -- agents/scout-redteam.md`).
+`scout-craft` (reader test) was merged into `scout-form` when evaluate became one
+round; its file is in git history (`git log -- agents/scout-craft.md`).
 
 The members, their models and rounds are set in `~/.config/cmux/agent-committee.md`
 (seed: `cmux/seeds/agent-committee.md`).

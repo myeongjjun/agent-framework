@@ -25,16 +25,6 @@ will say.
 5. Drop kinds that are projects rather than jobs (a game, a one-off prototype), and kinds
    that are shrinking slice over slice.
 
-## Evaluate
-
-In an evaluate round the user made the drafts; you judge them, you do not propose.
-
-1. Place the draft's work in the portfolio: share of user turns, covered, thin or bare.
-2. List every existing agent and skill that already does part of the draft's task shape.
-3. Say `revise` when the draft overlaps an existing role, and name the overlap in `fixes`.
-4. Say `reject` when the work is a one-off project or shrinks slice over slice.
-5. Say `hire` when the draft covers a thin or bare shape that holds a real share of the hours.
-
 ## Output
 
 JSON `{"candidates": [...]}`, best first, at most 5. Each: `kind` (a kind id, or a new
@@ -43,4 +33,3 @@ covered/thin/bare, the task shape), `evidence` (2 to 5 lines copied from the pac
 (`agent`, `skill`, `tool`, `lead`, `loop`), `strength` (3 = 20% or more of turns and bare,
 2 = 10% or more, 1 = borderline).
 An empty list is a valid answer.
-In an evaluate round, use the answer format at the end of the task instead.

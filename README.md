@@ -41,7 +41,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `skills/codex` | Codex CLI integration. Used in every persona. |
 | `skills/dispatch` | Single-agent sibling launch via sib, with workspace targeting. Used in every persona. |
 | `skills/collab` | Dual-agent same-task cross-review via sib worktrees. Used in every persona. |
-| `skills/agent-scout` | Find candidates or evaluate user-made drafts through the agent committee. |
+| `skills/agent-scout` | Find candidates through the agent committee, or evaluate a draft once against scenes from the user's own words. |
 | `skills/pane-msg` | Resolve an existing pane and verify message delivery. |
 | [skills/](skills/README.md) | Complete skill inventory and required runtimes. |
 | `bin/sib` | cmux sibling-agent launcher; shares the working directory by default, with worktrees opt-in. |
@@ -58,7 +58,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `hooks/general/guard-cherry-pick.sh` | Warn on ad-hoc `git cherry-pick`; steer to `agent-promote.sh`. |
 | `hooks/general/guard-codex-exec.sh` | Block headless `codex exec` / `codex review`; Codex runs only in a cmux pane (`sib spawn --codex`). |
 | `hooks/general/turn-end-wip-commit.sh` | Auto-commit each turn inside a sib worker worktree so promote squashes cleanly. |
-| [agents/](agents/README.md) | The `orch` desk and the six `scout-*` committee definitions. |
+| [agents/](agents/README.md) | The `orch` desk and the `scout-*` committee definitions (three convene members, three evaluate seats). |
 | `cmux/` | Session desk runtime: `brief`, area-lead and decision helpers, `brief-mod`, Sessions panel, office view, morning launcher, local-profile seeds and automation rules. |
 | `bin/cmux-automations-merge` | Merge a rule fragment into `~/.cmuxterm/automations.json` by rule id. |
 | `scripts/install.sh` | Pull L1 contents into `~/.claude/`, `~/.codex/`, `~/.local/bin/`, `~/.config/cmux/`. Updates only what it wrote; a target another layer wrote is left alone, so layers install in any order. |

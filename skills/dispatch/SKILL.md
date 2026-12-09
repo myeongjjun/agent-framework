@@ -88,6 +88,9 @@ Do not use this skill for:
 - Every task ends with a `Done when: <observable end point>` line
   (Step 4). It is where the sibling stops; without it a session keeps
   absorbing follow-up work.
+- A task that changes a rule, tool or agent also carries a `Measure:` line:
+  what is counted, the value before, better or worse, the re-measure day,
+  and what to revert.
 - Never tell the user a workspace "does not exist" until the reference
   has gone through stableId resolution (Step 3a.0). A
   `cmux://workspace/<UUID>` link carries a stableId that every cmux CLI

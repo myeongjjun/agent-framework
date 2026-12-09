@@ -26,16 +26,6 @@ they will say.
    large.
 6. Drop jobs that an existing agent, skill or the area lead already does.
 
-## Evaluate
-
-In an evaluate round the user made the drafts; you judge them, you do not propose.
-
-1. Name the job the draft serves and the step inside that job it owns.
-2. Find in the briefs and decisions where that step bounced back to the user.
-3. Check that the draft takes no decision that only the user may take.
-4. Check that the draft does not duplicate the desk, an area lead or an existing agent.
-5. Say `hire` only when the step bounced back 2 or more times for the same reason.
-
 ## Output
 
 JSON `{"candidates": [...]}`, best first, at most 5. Each: `kind` (a kind id, or a new
@@ -44,4 +34,3 @@ often it was hired and bounced, and the step the agent owns), `evidence` (2 to 5
 copied from the packs), `form` (`agent`, `skill`, `tool`, `lead`, `loop`), `strength`
 (3 = 4 or more bounces or a reversal, 2 = 2 or 3, 1 = borderline).
 An empty list is a valid answer.
-In an evaluate round, use the answer format at the end of the task instead.

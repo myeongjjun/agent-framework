@@ -23,17 +23,17 @@ writes its answer to a file. There is no headless path (`claude -p`, `codex exec
 ## Members
 | member | runner | agent | model | approach | evidence | status | rounds |
 |---|---|---|---|---|---|---|---|
-| pstack | claude | scout-pstack | opus | pstack: /automate-me slices, /correct order, /reflect filter | corrections,sessions | on | propose,evaluate |
-| jobs | codex | scout-jobs | astra | jobs-to-be-done: what the user hands off and what comes back | decisions,briefs | on | propose,evaluate |
-| portfolio | claude | scout-portfolio | opus | portfolio gap: where the hours go vs the roles that exist | sessions,briefs | on | propose,evaluate |
-| replay | codex | scout-replay | astra | replay: walk past sessions turn by turn; would the agent have avoided the correction | corrections,sessions | on | evaluate |
-| safety | codex | scout-safety | astra | grounded red team: harms cited in the draft or packs only; recorded user decisions are not findings; check code before claiming; no repeats | decisions,corrections | on | evaluate |
-| craft | claude | scout-craft | opus | reader test: read the definition literally; can a session call it and follow it as written, with no gap filled from outside | briefs | on | evaluate |
+| pstack | claude | scout-pstack | opus | pstack: /automate-me slices, /correct order, /reflect filter | corrections,sessions | on | propose |
+| jobs | codex | scout-jobs | astra | jobs-to-be-done: what the user hands off and what comes back | decisions,briefs | on | propose |
+| portfolio | claude | scout-portfolio | opus | portfolio gap: where the hours go vs the roles that exist | sessions,briefs | on | propose |
+| form | claude | scout-form | opus | form and minimality: the smallest form that satisfies the user's words, what to delete | - | on | evaluate |
+| replay | codex | scout-replay | astra | replay runner: plays the draft literally on the desk's scenes | - | on | replay |
+| safety | codex | scout-safety | astra | safety: a quoted power the user's words do not ask for; sits only for a draft that can write | - | on | safety |
 
 Evidence packs (`agent-scout scan`): `sessions` (volume of each kind of work), `briefs` (tasks
 handed to new sessions), `corrections` (short user turns that push back), `decisions` (desk
-`결정 필요`, area decision logs, asked questions). `status`: `on` or `off`. `rounds`: the meetings
-a member sits in — `propose` (convene) and/or `evaluate`; empty means both.
+`결정 필요`, area decision logs, asked questions). `status`: `on` or `off` (an `off` row stays as the record of a retired seat).
+`rounds`: where a member sits — `propose` (convene), or one evaluate seat: `evaluate` (form), `replay`, `safety`.
 
 ## Quorum
 - pass: 2       # distinct members that must back the same kind of work
@@ -45,15 +45,16 @@ a member sits in — `propose` (convene) and/or `evaluate`; empty means both.
 - exclude: /tmp/|/private/var/   # sessions whose cwd (or path below the history root) matches are left out
 
 ## Evaluate
-`agent-scout evaluate <draft>...`: every member with `evaluate` in its rounds reviews the drafts with its
-own approach and evidence (narrowed to the drafts' kinds) and says hire, revise or reject. The judge
-grades each review's grounding blind; a review under `ground_min` is kept in the record but not counted.
-`install` refuses a made draft (`new --by-user`) without an `approve`, and any draft whose latest
-evaluation is not `approve`. Every install, in every area, waits for the user: `agent-scout report <role>`
-shows role, metrics, keep/remove rule and evidence, and `--user-approved` follows the user's yes (a user rule).
-- approve: 4     # counted `hire` reviews for approve
-- reject: 2      # counted `reject` reviews for reject (checked first); anything else is revise
-- ground_min: 1  # judge's grounding grade (0-2) a review needs to count
+`agent-scout evaluate <draft>` is one round. The desk first writes the scenes from the user's own words
+(`~/.local/share/cmux/hr/scenes/<role>.md`: `## Words` and a `## Scenes` table with `do` and `ask` scenes);
+evaluate refuses without them. Each seat gets the user's words with the draft: the form seat names the
+smallest form and what to delete, the replay seat plays the draft on the scenes, the safety seat sits only
+for a draft that can write. Code grades the scenes: pass when every scene passes, else fail, and the
+draft goes back to its author (no second committee round). The user judges 2-3 outputs
+(`agent-scout scene`). No committee for a redesign of an existing skill or tool, a small direct request,
+or work whose form is already fixed: `evaluate --scenes-only` runs the replay seat alone.
+Every install waits for the user: `agent-scout report <role>` shows role, metrics, keep/remove rule,
+evidence and the scene table, and `--user-approved` follows the user's yes (a user rule).
 
 ## Forms
 Every candidate leaves a meeting with one form: the form most of its proposals named. A tie goes to the
@@ -64,7 +65,9 @@ here and logs it. A draft that became another form is marked with `agent-scout r
 - skill:         # the skill that writes a skill candidate, set in the local copy
 
 ## Judge
-- judge: claude:fable   # runner:model outside the committee (a member's runner:model is refused); grades blind
+- judge: claude:fable   # runner:model outside the committee (a member's runner:model is refused); grades convene proposals blind
+An evaluation has no judge: the scenes decide. A judge would come back there only when calibrated against
+the user's pass/fail on scene outputs.
 The judge is under contract too (`agent-scout measure judge`): its only record is the holds the user
 lifted (`committee | lifted` roster lines). Nothing yet measures whether its grades were right; that is
 stated, not guessed. Two lifted holds in 14 days put a judge swap in front of the user.
@@ -73,12 +76,14 @@ stated, not guessed. Two lifted holds in 14 days put a judge swap in front of th
 Members are judged by `agent-scout review` from the records (never from their own report): pass rate
 (proposals the quorum passed), the judge's blind score, hires, probation results, and reversals
 (candidates the user turned down with `agent-scout reject`, `corrected` uses and failed probations of
-roles they backed, and roles the member said `reject` to that the user put in anyway). `agent-scout
+roles they backed, roles they let through that retired or missed their first use, and roles the member
+turned down that the user put in anyway). `review` also prints the methodology scorecard: first-use failures,
+evaluations per candidate, tokens and panes per evaluation, probation outcomes. `agent-scout
 measure <member>` prints the same numbers with their sources. Nobody votes on their own seat: a draft
 that would replace a member is evaluated with `evaluate --replacing <member>`, which leaves that member out.
 - min_runs: 2          # no verdict before this many meetings
 - pass_rate_min: 0.2
-- judge_min: 0.5       # mean of the judge's grades: (evidence + fit) / 4 per proposal, grounded / 2 per review
+- judge_min: 0.5       # mean of the judge's grades: (evidence + fit) / 4 per proposal
                        # pass_rate applies only to members that sat min_runs propose meetings
 - reversed_max: 2
 - on_fail: bench       # bench: status → off and a replacement is asked for · warn: roster line only

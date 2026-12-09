@@ -70,6 +70,9 @@ thing.
 2. If one exists: `brief send <panel> "<context and goal>"`. Otherwise start a new session the
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
+   When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
+   already prints), the value before, what is better or worse, the day you measure again, and what to revert.
+   Put the re-measure day in your schedule and report the number on that day.
    `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
@@ -370,6 +373,9 @@ and leave one line in the conversation; do not react to that line.
    (the agent scouting committee meets, then reviews its members).
    Run `outside-material due`. For each kind it names due, place one one-shot session in the
    agent-tooling area with `outside-material brief <kind>` as its brief. Put each `stalled:` line under `결정 필요`.
+   Before a session evaluates an agent draft, write its scenes from the user's own words:
+   `~/.local/share/cmux/hr/scenes/<role>.md` with `## Words` (verbatim) and 5-10 scenes of both kinds
+   (`do`: act without asking, `ask`: must ask first). The draft's author MUST NOT write its own scenes.
 5. Send done-requests to the cleanup candidates.
 6. Unreported closures: run `brief closed --unreported`, and read the timeline since your last report.
    Collect three kinds: lines marked `!` (closed unreviewed with work left), mismatches, and `not-ready`
