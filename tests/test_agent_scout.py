@@ -150,10 +150,10 @@ def test_board_ignores_late_answer_after_spawn_failure(
         invoke()
     work = next(root.iterdir())
     (work / "answer.json").write_text(json.dumps({
-        "reviews": [{"role": "survey-helper", "verdict": "hire"}],
+        "reviews": [{"role": "survey-helper", "form": "agent"}],
     }))
     text = board()
-    assert "survey-helper hire" not in text
+    assert "survey-helper 형태 agent" not in text
     assert "위원 0/1 답함" in text
     assert "실패" in text
     assert "delivery failed" in text
@@ -168,17 +168,17 @@ def test_board_counts_only_accepted_answer(
     def spawn(*args, **kwargs):
         work = next(root.iterdir())
         (work / "answer.json").write_text(json.dumps({
-            "reviews": [{"role": "survey-helper", "verdict": "hire"}],
+            "reviews": [{"role": "survey-helper", "form": "agent"}],
         }))
         assert "위원 0/1 답함" in board()
         return subprocess.CompletedProcess(args[0], 0, "", "")
 
     monkeypatch.setattr(scout["subprocess"], "run", spawn)
-    assert invoke() == [{"role": "survey-helper", "verdict": "hire"}]
+    assert invoke() == [{"role": "survey-helper", "form": "agent"}]
     assert not list(root.iterdir())
     text = board()
     assert "위원 1/1 답함" in text
-    assert "survey-helper hire" in text
+    assert "survey-helper 형태 agent" in text
 
 
 @pytest.mark.parametrize(
@@ -211,13 +211,13 @@ def test_board_does_not_count_unconfirmed_work_folder_answer(
     work.mkdir(parents=True)
     (work / "task.md").write_text("Review draft.")
     (work / "answer.json").write_text(json.dumps({
-        "reviews": [{"role": "survey-helper", "verdict": "hire"}],
+        "reviews": [{"role": "survey-helper", "form": "agent"}],
     }))
     if state is not None:
         (work / "call.json").write_text(state)
     text = board()
     assert "위원 0/1 답함" in text
-    assert "survey-helper hire" not in text
+    assert "survey-helper 형태 agent" not in text
     assert "확인 필요" in text
 
 
@@ -234,12 +234,12 @@ def test_board_ignores_late_answer_after_call_timeout(
     with pytest.raises(RuntimeError, match="before the timeout"):
         invoke()
     (next(root.iterdir()) / "answer.json").write_text(json.dumps({
-        "reviews": [{"role": "survey-helper", "verdict": "hire"}],
+        "reviews": [{"role": "survey-helper", "form": "agent"}],
     }))
     text = board()
     assert "위원 0/1 답함" in text
     assert "실패" in text
-    assert "survey-helper hire" not in text
+    assert "survey-helper 형태 agent" not in text
 
 
 def test_board_does_not_associate_another_meetings_call(
@@ -253,9 +253,9 @@ def test_board_does_not_associate_another_meetings_call(
     work.mkdir(parents=True)
     (work / "task.md").write_text("Review draft.")
     (work / "answer.json").write_text(json.dumps({
-        "reviews": [{"role": "survey-helper", "verdict": "hire"}],
+        "reviews": [{"role": "survey-helper", "form": "agent"}],
     }))
     text = board()
     assert "위원 0/1 답함" in text
     assert "아직 안 불림" in text
-    assert "survey-helper hire" not in text
+    assert "survey-helper 형태 agent" not in text

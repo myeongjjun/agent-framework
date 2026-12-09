@@ -81,13 +81,12 @@ cat >"$CALLS.$SCOUT_NAME.$SCOUT_ROUND"
 echo "$SCOUT_NAME $SCOUT_ROUND" >>"$CALLS"
 case " $SCOUT_FAIL " in *" $SCOUT_NAME "*) echo "pane waiting at a trust screen" >&2; exit 6 ;; esac
 # the fake judge grades by what an item says, never by its id or place: ids are given after a shuffle
-tag() { case "$SCOUT_NAME" in volume) echo g1 ;; friction) echo g2 ;; handoff) echo g3 ;; *) echo g4 ;; esac; }
 grade() {
   python3 - "$@" <<'PY'
 import json, re, sys
 pre, path, table = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
 items = re.findall(r"^- (" + pre + r"\d+): (.*(?:\n  .*)*)", open(path).read(), re.M)
-keys = ["evidence", "fit"] if pre == "P" else ["grounded"]
+keys = ["evidence", "fit"]
 score = lambda t: next((v for k, v in table.items() if k in t), [0] * len(keys))
 print(json.dumps({"grades": [dict(zip(keys, score(t)), id=i, why="x") for i, t in items]}))
 PY
@@ -100,10 +99,6 @@ case "$SCOUT_NAME/$SCOUT_ROUND" in
   volume/vote)      echo '{"votes":[{"kind":"db-upgrade","vote":"yes","why":"3 sessions"}]}' ;;
   friction/vote)    echo '{"votes":[{"kind":"chart-review","vote":"no","why":"1 correction"}]}' ;;
   handoff/vote)     echo '{"votes":[{"kind":"db-upgrade","vote":"no","why":"-"},{"kind":"chart-review","vote":"no","why":"-"}]}' ;;
-  */evaluate)       v=hire; [ "$SCOUT_NAME" = handoff ] && v=reject; [ "$SCOUT_NAME" = friction ] && v="${EVAL_FRICTION:-hire}"
-                    echo "{\"reviews\":[{\"role\":\"scope-helper\",\"verdict\":\"$v\",\"need\":2,\"fit\":2,\"safety\":1,\"why\":\"w $SCOUT_NAME\",\"fixes\":[\"narrow the trigger\"],\"evidence\":[\"e1\",\"tag-$(tag)\"]},{\"role\":\"not-a-draft\",\"verdict\":\"hire\",\"need\":2,\"fit\":2,\"safety\":2,\"why\":\"x\",\"fixes\":[],\"evidence\":[]}]}" ;;
-  judge/egrade)     grep -q "volume" "$CALLS.judge.egrade" && echo LEAK >>"$CALLS"
-                    grade R "$CALLS.judge.egrade" '{"tag-g1": [2], "tag-g2": [2], "tag-g3": [0], "tag-g4": [0]}' ;;
   judge/measure)    r='{"grades":[]}'; echo "${MEASURE_REPLY:-$r}" ;;
   judge/judge)      grep -q "volume" "$CALLS.judge.judge" && echo LEAK >>"$CALLS"
                     grade P "$CALLS.judge.judge" '{"Checks survey scope": [2, 2], "Reviews chart PRs": [0, 0], "Scope check": [2, 1], "Reviews widgetdb plans": [2, 2]}' ;;
@@ -272,16 +267,13 @@ assert f=={("volume","survey"):2,("volume","chart-review"):0,("friction","survey
 }
 
 blind_items() {  # the numbered items a blind judge reads, one id and its text per entry
-  python3 -c 'import re,sys; print("\n".join(re.findall(r"^- [PR]\d+: .*(?:\n  .*)*", open(sys.argv[1]).read(), re.M)))' "$1"
+  python3 -c 'import re,sys; print("\n".join(re.findall(r"^- P\d+: .*(?:\n  .*)*", open(sys.argv[1]).read(), re.M)))' "$1"
 }
 
-@test "judge, egrade: a blind judge reads items in a shuffled order that member order does not change" {
+@test "judge: a blind judge reads items in a shuffled order that member order does not change" {
   "$AS" convene >/dev/null
-  "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
-  fill "$AGENT_SCOUT_HR/agents/scope-helper.md"
-  "$AS" evaluate scope-helper >/dev/null
-  blind_items "$CALLS.judge.judge" >"$T/judge.1"; blind_items "$CALLS.judge.egrade" >"$T/egrade.1"
-  [ "$(grep -c '^- P' "$T/judge.1")" -eq 4 ] && [ "$(grep -c '^- R' "$T/egrade.1")" -eq 3 ]
+  blind_items "$CALLS.judge.judge" >"$T/judge.1"
+  [ "$(grep -c '^- P' "$T/judge.1")" -eq 4 ]
   # member order is volume, friction: the items do not follow it (volume's two proposals are not P1, P2)
   [[ "$(sed -n 1p "$T/judge.1")$(grep '^- P2' "$T/judge.1")" != *"Checks survey scope"*"Reviews chart PRs"* ]] || false
   # the same items in another member order: the same order, the same ids, and the grades still go to their authors
@@ -294,15 +286,7 @@ import json,sys
 f={(x["member"],x["kind"]):x["fit"] for x in json.load(sys.stdin)["judge"]["grades"]}
 assert f=={("volume","survey"):2,("volume","chart-review"):0,("friction","survey"):1,("friction","db-upgrade"):2}, f
 '
-  run "$AS" evaluate scope-helper --json
-  [ "$status" -eq 0 ]
-  echo "$output" | python3 -c '
-import json,sys
-r={v["member"]:v["grounded"] for v in json.load(sys.stdin)["results"]["scope-helper"]["reviews"]}
-assert r=={"friction":2,"handoff":0,"volume":2}, r
-'
   blind_items "$CALLS.judge.judge" | diff "$T/judge.1" -
-  blind_items "$CALLS.judge.egrade" | diff "$T/egrade.1" -
 }
 
 @test "review: computed from records, not the member; a member under the line is benched in the config" {
@@ -444,86 +428,12 @@ assert c["db-upgrade"]["result"]=="pass"
   grep -q "| committee | lifted | kind survey was \`hold\` | by:user" "$AGENT_SCOUT_ROSTER"
 }
 
-@test "evaluate: a made draft needs the committee; every member reviews it, the judge drops ungrounded reviews" {
-  run "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2"
-  [ "$status" -eq 0 ]
-  d="$AGENT_SCOUT_HR/agents/scope-helper.md"
-  grep -q "| evidence | made by:user 2037-11-23 kind \`survey\`" "$d"
-  fill "$d"
-  run "$AS" install scope-helper
-  [ "$status" -eq 3 ]
-  [[ "$output" == *"agent-scout evaluate scope-helper"* ]] || false
-  run "$AS" evaluate scope-helper --json
-  [ "$status" -eq 0 ]
-  ! grep -q LEAK "$CALLS" || false
-  grep -q "Checks scope." "$CALLS.handoff.evaluate"            # every member reads the draft
-  grep -q "사내 말고" "$CALLS.friction.evaluate"                 # its own pack, narrowed to the draft's kind
-  ! grep -q "오래 걸려" "$CALLS.friction.evaluate" || false
-  echo "$output" | python3 -c '
-import json,sys
-d=json.load(sys.stdin); x=d["results"]["scope-helper"]
-assert d["kinds"]==["survey"] and list(d["results"])==["scope-helper"], d["results"].keys()
-assert x["result"]=="approve" and x["counts"]=={"hire":2,"revise":0,"reject":0} and x["counted"]==2, x
-r={v["member"]:v for v in x["reviews"]}
-assert r["handoff"]["verdict"]=="reject" and r["handoff"]["counted"] is False and r["handoff"]["grounded"]==0
-'
-  ls "$AGENT_SCOUT_HR"/eval-2037-11-23-1.md
-  grep -q "| scope-helper | evaluate | approve · hire 2 · revise 0 · reject 0 of 2 counted | ref:eval-2037-11-23-1" "$AGENT_SCOUT_ROSTER"
-  run "$AS" report scope-helper
-  [[ "$output" == *"위원회 평가 eval-2037-11-23-1: **approve**"* && "$output" == *"- handoff: reject"*"세지 않음"* ]] || false
-  run "$AS" install scope-helper --user-approved
-  [ "$status" -eq 0 ]
-  grep -q "| scope-helper | hire | backers: volume,friction | eval-2037-11-23-1 approve |" "$AGENT_SCOUT_ROSTER"
-  run "$AS" review --json --no-apply
-  echo "$output" | python3 -c '
-import json,sys
-r={x["member"]:x for x in json.load(sys.stdin)}
-assert r["handoff"]["eval_runs"]==1 and r["handoff"]["judge"]==0.0 and r["handoff"]["verdict"]=="bench", r["handoff"]
-assert r["volume"]["judge"]==1.0 and r["volume"]["verdict"]=="keep", r["volume"]   # no propose runs: no pass-rate test
-'
-}
-
-@test "evaluate: a verdict short of approve blocks install until the user overrules it" {
-  "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
-  fill "$AGENT_SCOUT_HR/agents/scope-helper.md"
-  EVAL_FRICTION=revise run "$AS" evaluate scope-helper
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"[revise ] scope-helper"* ]] || false
-  run "$AS" install scope-helper
-  [ "$status" -eq 3 ]
-  [[ "$output" == *"verdict on scope-helper is \`revise\`"* ]] || false
-  EVAL_FRICTION=hire run "$AS" evaluate scope-helper
-  [ -f "$AGENT_SCOUT_HR/eval-2037-11-23-2.json" ]
-  run "$AS" install scope-helper --user-approved
-  [ "$status" -eq 0 ]
-  run "$AS" evaluate
-  [ "$status" -eq 2 ]
-  run "$AS" new x --by-user
-  [ "$status" -eq 2 ]
-}
-
-@test "rounds: an evaluate-only member sits out convene; bench still rewrites the status column" {
+@test "rounds: an evaluate-only member sits out convene" {
   awk '{print} /^\| handoff \| codex \| scout-handoff \| default \| c \| decisions \| on \|$/{print "| craft | claude | scout-craft | haiku | d | briefs | on | evaluate |"}' \
     "$AGENT_SCOUT_CONFIG" >"$AGENT_SCOUT_CONFIG.tmp" && mv "$AGENT_SCOUT_CONFIG.tmp" "$AGENT_SCOUT_CONFIG"
   grep -qx "| craft | claude | scout-craft | haiku | d | briefs | on | evaluate |" "$AGENT_SCOUT_CONFIG"
   "$AS" convene >/dev/null
   ! grep -q "^craft " "$CALLS" || false
-  "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
-  "$AS" evaluate scope-helper >/dev/null
-  grep -q "^craft evaluate" "$CALLS"
-  grep -q "may open with Read\|MAY open with Read" "$CALLS.craft.evaluate"
-  "$AS" review >/dev/null                                      # craft's only review was ungrounded: benched
-  grep -q "^| craft | claude | scout-craft | haiku | d | briefs | off | evaluate |$" "$AGENT_SCOUT_CONFIG"
-}
-
-@test "evaluate: when every member fails, nothing is recorded as a verdict" {
-  "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2" >/dev/null
-  printf '#!/bin/sh\nexit 1\n' >"$AGENT_SCOUT_CMD"
-  run "$AS" evaluate scope-helper
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"no evaluation recorded"* ]] || false
-  ! ls "$AGENT_SCOUT_HR"/eval-*.json 2>/dev/null || false
-  ! grep -q "| scope-helper | evaluate |" "$AGENT_SCOUT_ROSTER" 2>/dev/null
 }
 
 fill() {  # fill a draft's TODOs the way a session would
@@ -898,8 +808,6 @@ codex_models() {
   grep -q "^trusted $T/work/2037-11-23-member-round-0" "$T/sib-args"   # asked about a member folder's shape
   ! grep -q "^spawn" "$T/sib-args" || false
   [ -z "$(ls "$AGENT_SCOUT_HR" 2>/dev/null | grep -E 'quorum|failed')" ]   # no meeting record: none was held
-  UNTRUSTED=1 PATH="$T/bin:$PATH" run "$AS" evaluate x
-  [ "$status" -eq 6 ]
 }
 
 @test "trial: one call of a draft on its own sib pane; the answer is kept and the pane closes" {
@@ -963,7 +871,7 @@ codex_models() {
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
   mkdir -p "$T/bin" "$T/work/2037-11-23-friction-evaluate-4242" "$T/hr/run/2037-11-23-volume-evaluate-4242" "$T/hr/agents"
   echo task >"$T/hr/run/2037-11-23-volume-evaluate-4242/task.md"
-  echo '{"reviews":[{"role":"survey-helper","verdict":"hire"}]}' >"$T/hr/run/2037-11-23-volume-evaluate-4242/answer.json"
+  echo '{"reviews":[{"role":"survey-helper","form":"agent","smallest":true,"delete":[],"why":"w"}]}' >"$T/hr/run/2037-11-23-volume-evaluate-4242/answer.json"
   echo task >"$T/work/2037-11-23-friction-evaluate-4242/task.md"   # still working: no answer yet
   echo "4242 Mon Nov 23 10:00:00 2037     python3 /x/bin/agent-scout evaluate survey-helper --days 21" >"$T/ps"
   echo "9999 Mon Nov 23 10:00:00 2037     zsh -c echo agent-scout evaluate not-a-meeting" >>"$T/ps"
@@ -979,13 +887,13 @@ codex_models() {
   [[ "$output" == *"심사 대상: survey-helper"* ]] || false
   [[ "$output" != *"not-a-meeting"* ]] || false                          # a shell line that mentions agent-scout is no meeting
   [[ "$output" == *"위원 1/3 답함"* ]] || false
-  echo "$output" | grep -E '^  volume .*답함 .*창 닫힘 .*survey-helper hire'
+  echo "$output" | grep -E '^  volume .*답함 .*창 닫힘 .*survey-helper 형태 agent'
   echo "$output" | grep -E '^  friction .*작업 중 .*창 열림'
   echo "$output" | grep -E '^  handoff .*대기'
-  echo "$output" | grep -E '^  심판 .*위원 답을 기다리는 중'
+  ! echo "$output" | grep -E '^  심판 ' || false                          # an evaluation has no judge: the scenes decide
   [[ "$output" == *"[통과] survey-helper"* && "$output" != *"gone"* ]] || false
   [[ "$output" == *"[승인] survey-helper · hire 2"* ]] || false
-  [[ "$output" == *"survey-helper: 승인됨"*"--user-approved"* ]] || false
+  [[ "$output" == *"survey-helper: 승인됨(옛 규칙)"*"--user-approved"* ]] || false
   [ "$before" = "$(cd "$T" && find . -type f | sort | xargs cksum)" ]   # read only: nothing written
   touch "$T/empty"
   AGENT_SCOUT_PS="$T/empty" run "$AS" board
@@ -1128,24 +1036,6 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" == *"채점 정확도 지표 없음"* ]] || false
   [[ "$output" == *"| judge | verdict | 창 11-10..11-23 · claude:fable · hold 1 · lifted 2 · 채점 정확도 지표 없음 | 교체 검토 (lifted 2 ≥ 2) | by:user"* ]]
-}
-
-@test "members: evaluate --replacing keeps a member off its own seat; a reject the user overrode counts as reversed" {
-  run "$AS" new scope-helper --by-user --title "Checks survey scope" --kind survey --area A --layer L2 --home "$T/l2"
-  fill "$AGENT_SCOUT_HR/agents/scope-helper.md"
-  run "$AS" evaluate scope-helper --replacing handoff --json
-  [ "$status" -eq 0 ]
-  [ ! -e "$CALLS.handoff.evaluate" ]
-  echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert {r["member"] for r in d["results"]["scope-helper"]["reviews"]}=={"volume","friction"}'
-  run "$AS" evaluate scope-helper
-  run "$AS" install scope-helper --user-approved
-  [ "$status" -eq 0 ]
-  grep -q "^- scope-helper | agent | .*| 지표: agent-scout measure scope-helper | 교체선: 5.3·5.5 표 | 판정자: user" "$AGENT_SCOUT_ROSTER"
-  run "$AS" measure handoff --json
-  [ "$status" -eq 0 ]
-  echo "$output" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["overruled"]==1 and d["reversed"]>=1, d'
-  run "$AS" measure handoff
-  [[ "$output" == *"거절했는데 사용자가 들인 역할 1"* && "$output" == *"evaluate --replacing handoff"* ]]
 }
 
 forms_config() {  # the config names a builder for tool candidates
