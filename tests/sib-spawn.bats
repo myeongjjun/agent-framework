@@ -624,6 +624,39 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   [ "$status" -ne 0 ]
 }
 
+# The pane shows the brief's head and its tail, the folders line.
+READ_ECHO='read the brief file and do the task … Put them in your done-report as one line `folders: writes <dir>; reads <dir> ...`.'
+
+@test "--read adds each dir to claude with --add-dir and names the folders in the brief" {
+  mkdir -p "$BATS_TEST_TMPDIR/ref one" "$BATS_TEST_TMPDIR/ref2"
+  CMUX_STUB_PROMPT_ECHO="$READ_ECHO" run "$SIB" spawn rd --no-report --read "$BATS_TEST_TMPDIR/ref one" --read "$BATS_TEST_TMPDIR/ref2" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qF "exec claude --add-dir $BATS_TEST_TMPDIR/ref\\ one --add-dir $BATS_TEST_TMPDIR/ref2" "$CMUX_STUB_LOG"
+  grep -qF "Folders (from sib): write in $WORKDIR (your cwd); read only $BATS_TEST_TMPDIR/ref one $BATS_TEST_TMPDIR/ref2." "$CMUX_STUB_LOG"
+}
+
+@test "--read expands a leading ~; a missing dir is refused before any pane opens" {
+  mkdir -p "$BATS_TEST_TMPDIR/home/notes"
+  HOME="$BATS_TEST_TMPDIR/home" run "$SIB" spawn rd-tilde --read "~/notes" --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qF "exec claude --add-dir $BATS_TEST_TMPDIR/home/notes" "$CMUX_STUB_LOG"
+  : > "$CMUX_STUB_LOG"
+  run "$SIB" spawn rd-missing --read "$BATS_TEST_TMPDIR/nope" --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--read dir does not exist"* ]] || false
+  ! grep -qE "cmux (new-pane|new-split|new-workspace)" "$CMUX_STUB_LOG" || false
+}
+
+@test "--read on codex passes no flag (its sandbox reads the disk) but still names the folders" {
+  mkdir -p "$BATS_TEST_TMPDIR/ref"
+  export CMUX_STUB_SCREEN="›
+${READ_ECHO}" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Working (1s • esc to interrupt)"
+  run "$SIB" spawn rd-codex --codex --no-report --read "$BATS_TEST_TMPDIR/ref" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q -- "--add-dir" "$CMUX_STUB_LOG" || false
+  grep -qF "read only $BATS_TEST_TMPDIR/ref." "$CMUX_STUB_LOG"
+}
+
 # --- model picker seam ------------------------------------------------------
 
 @test "no picker file: claude starts with no --model" {

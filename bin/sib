@@ -27,7 +27,15 @@
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
-#             [--no-report] [--root] [-- <prompt...>]
+#             [--read <dir>]... [--no-report] [--root] [-- <prompt...>]
+#     --read <dir>        a folder the task only reads (repeatable; the start
+#                         dir stays its one write folder). Claude gets
+#                         `--add-dir <dir>`, so reading it needs no permission
+#                         prompt. Codex gets no flag: its sandbox already reads
+#                         the whole disk, and its --add-dir grants write.
+#                         Either way the brief gets a `Folders (from sib):` line
+#                         that names the write folder and the read folders.
+#                         Not enforced: an added dir is writable for Claude too.
 #     --effort <level>    reasoning effort, same flag for both agents
 #                         (claude --effort <level> / codex -c model_reasoning_effort=<level>).
 #                         Without it the agent's own config decides.
@@ -339,7 +347,7 @@ spawn)
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""
-  agent_def=""; plugin_dir=""; ws_name=""
+  agent_def=""; plugin_dir=""; ws_name=""; reads=()
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
@@ -348,6 +356,7 @@ spawn)
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
     --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
+    --read)             shift; reads+=("${1:?--read needs a path}") ;;
     --yolo)             yolo=1 ;;
     --base)             shift; base="${1:?--base needs branch}" ;;
     --worktree)         do_worktree=1 ;;
@@ -490,6 +499,22 @@ ${prompt}"
     start_dir="${wt}"
   fi
   [[ -d "${start_dir}" ]] || die "start dir does not exist: ${start_dir}"
+  # Read folders (--read): absolute paths, a leading ~ expanded (a brief's
+  # `Reads: ~/x` line arrives unexpanded). See the usage text for the flags.
+  read_dirs=()
+  for d in ${reads[@]+"${reads[@]}"}; do
+    # shellcheck disable=SC2088  # matching a literal ~, not expanding one
+    if [[ "${d}" == "~" || "${d}" == "~/"* ]]; then d="${HOME}${d#\~}"; fi
+    [[ -d "${d}" ]] || die "--read dir does not exist: ${d}"
+    d="$(cd "${d}" && pwd)"
+    read_dirs+=("${d}")
+    if [[ "${agent}" == "claude" ]]; then agent_cmd+=" --add-dir $(printf %q "${d}")"; fi
+  done
+  if (( ${#read_dirs[@]} )) && [[ -n "${prompt}" ]]; then
+    prompt="${prompt}
+
+Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}. Put them in your done-report as one line \`folders: writes <dir>; reads <dir> ...\`."
+  fi
   # An explicit --model wins; otherwise an installed picker may choose one.
   [[ -z "${model}" ]] && model="$(pick_model "${agent}" "${start_dir}" "${kind}")"
   # Same flag for both agents: claude --model <m> / codex -m <m>.

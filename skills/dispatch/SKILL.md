@@ -293,6 +293,15 @@ YOLO_FLAG=""
 ROOT_FLAG=""
 [[ "$kind" == "root" ]] && ROOT_FLAG="--root"
 
+# Read folders: each `Reads: <dir> [<dir> ...]` line of the description
+# (the desk writes one in the brief's head) becomes `--read <dir>`, so the
+# session reads those folders without a permission prompt. Its cwd stays the
+# one write folder. Paths are space-separated; a leading ~ is fine (sib expands it).
+READ_FLAGS=()
+while read -r d; do
+  [[ -n "$d" ]] && READ_FLAGS+=(--read "$d")
+done < <(printf '%s\n' "$description" | sed -n 's/^Reads:[[:space:]]*//p' | tr -s ' \t' '\n')
+
 # Placement flags from Step 3c (exactly one of the three). An array so
 # paths with spaces survive:
 #   PLACEMENT=()                                       # split the caller's workspace
@@ -314,7 +323,7 @@ if [[ "$description" == *$'\n'* ]] || (( $(printf '%s' "$description" | wc -c) >
 fi
 
 # The completion contract is sib's default; never pass --no-report here.
-sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" -- "$first_msg"
+sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" "${READ_FLAGS[@]}" -- "$first_msg"
 rc=$?
 ```
 
@@ -323,7 +332,8 @@ rc=$?
 1. Resolves the start dir (workdir → caller PWD; worktree wins if set)
 2. Places the pane per the placement flag (split caller / split named
    workspace / new dedicated workspace rooted at workdir)
-3. `cd`s into the start dir and `exec`s the agent in the pane
+3. `cd`s into the start dir and `exec`s the agent in the pane (claude: one
+   `--add-dir` per `--read` folder)
 4. Persists state to `~/.local/share/sib/state/<slug>.env` (slug, agent,
    surface, workspace, worktree, workdir, worktree_managed,
    workspace_managed)
