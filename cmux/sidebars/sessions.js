@@ -53,6 +53,7 @@ const COLOR = {
   ended: "#7f7f7f66",
 };
 const DAY = 86400;
+const COST_W = 120; // 세션 행 비용 막대의 최대 폭
 
 function fmtAgo(secs) {
   const s = Math.max(0, Math.floor(secs));
@@ -196,6 +197,8 @@ function agentRow(e) {
         .font(12).weight("medium").lineLimit(1).truncation("tail")
         .color(() => (e().status === "ended" || e().group === 4 || e().group === STALE_GROUP ? "secondary" : "primary")),
       Spacer(),
+      Text(() => { const v = paneCost(e().panel); return v === undefined ? "" : fmtCost(v); })
+        .font(10).monospaced().color("secondary").layoutPriority(2),
       Text(() => (e().busy ? "작업 중" : e().status === "working" ? "" : fmtAgo((data.clock()?.epoch ?? 0) - e().at)))
         .font(10).monospaced().color(() => (e().busy ? COLOR.working : "tertiary")).layoutPriority(2),
     ]),
@@ -203,6 +206,14 @@ function agentRow(e) {
       .font(10).color(() => (e().todo ? "secondary" : "tertiary"))
       .lineLimit(() => (e().todo ? 3 : e().recap ? 3 : 1)).truncation("tail")
       .paddingLeading(12),
+    // 오늘 비용 막대: 가장 많이 쓴 pane 이 COST_W 를 채운다. 비용 기록이 없는 pane 은 막대가 없다.
+    HStack({ spacing: 0 }, [
+      Rectangle().fill("#8E8E93B3").frame(() => {
+        const v = paneCost(e().panel), max = card().paneMax;
+        return { width: v === undefined || !max ? 0 : Math.max(1, Math.round((COST_W * v) / max)), height: 2 };
+      }),
+      Spacer(),
+    ]).paddingLeading(12).frame(() => ({ maxWidth: "infinity", height: paneCost(e().panel) === undefined ? 0 : 2 })),
   ])
     .paddingHorizontal(10).paddingVertical(5)
     .cornerRadius(8)
@@ -229,13 +240,117 @@ function headerText(list) {
 // 요약 카드: 제목이 SUMMARY_PREFIX 로 시작하는 워크스페이스가 있으면, 그 워크스페이스 설명
 // (`cmux workspace-action --action set-description`)을 머리줄 아래 카드로 보여 주고, 누르면 그리로 간다.
 // 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다. 없으면 카드는 비어 있다.
+// 설명이 아래 줄 모양이면 그림으로 그린다(사람이 읽는 글 그대로이고, 줄마다 따로 읽는다).
+//   직전 1시간 $30/h · 오늘 $44 · 78.4M · 갱신 11:23        → 속도 줄(갱신이 5분 넘게 멈추면 그렇다고 쓴다)
+//   <한도> 32% · 창 29% 지남 · 소진 14:31 (리셋 28분 전) · 리셋 15:00 → 계기판(채움 = 사용률, 눈금 = 창에서 지난 비율)
+//     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강
+//   시간별 $ (0~23시): 0 0 … 29.7 15.7 …                     → 오늘 시간별 막대 24칸(지금 시각 칸은 파랑)
+//   pane별 오늘 $: 5724e91d 1.3 · …                          → 세션 행 오른쪽의 오늘 비용과 얇은 막대
+// 모양이 맞지 않는 줄은 글 그대로 보여 준다(추측해서 그리지 않는다).
 const SUMMARY_PREFIX = "📊";
 const summaryWs = computed(() => (data.workspaces() ?? []).find((w) => String(w.title ?? "").startsWith(SUMMARY_PREFIX)));
+const SEV = { red: "#FF453A", orange: "#FF9F0A", none: "#0A84FF" };
+const STALE_MIN = 5;
+
+function parseCard(desc) {
+  const c = { rate: null, meters: [], hours: null, panes: {}, paneMax: 0, rest: [] };
+  for (const line of String(desc ?? "").split("\n")) {
+    let m;
+    if ((m = line.match(/^직전 1시간 \$(\d+)\/h · 오늘 \$(\d+) · \S+ · 갱신 (\d\d):(\d\d)$/))) {
+      c.rate = { perHour: m[1], today: m[2], upd: m[3] + ":" + m[4], updMin: +m[3] * 60 + +m[4] };
+    } else if ((m = line.match(/^(\S+) (\d+)% · 창 (\d+)% 지남 · (.+?) · 리셋 (.+)$/))) {
+      const eta = m[4];
+      const at = eta.match(/^소진 (\S+)/);
+      c.meters.push({
+        label: m[1], used: Math.min(100, +m[2]), pace: Math.min(100, +m[3]),
+        eta: at ? at[1] + " 소진" : eta,
+        sev: /리셋 [\d.]+일 전/.test(eta) ? "red" : /리셋 .+ 전/.test(eta) ? "orange" : "none",
+      });
+    } else if ((m = line.match(/^시간별 \$ \(0~23시\): (.+)$/))) {
+      const h = m[1].trim().split(/\s+/).map(Number);
+      if (h.length === 24 && h.every((x) => isFinite(x))) c.hours = h; else c.rest.push(line);
+    } else if ((m = line.match(/^pane별 오늘 \$: (.+)$/))) {
+      for (const pair of m[1].split(" · ")) {
+        const [id, v] = pair.split(" ");
+        if (id && isFinite(+v)) { c.panes[id.toLowerCase()] = +v; c.paneMax = Math.max(c.paneMax, +v); }
+      }
+    } else if (line.trim()) {
+      c.rest.push(line);
+    }
+  }
+  return c;
+}
+const card = computed(() => parseCard(summaryWs()?.description ?? ""));
+// 세션 행의 오늘 비용: pane id 앞 8자로 찾는다.
+const paneCost = (panel) => card().panes[String(panel ?? "").toLowerCase().slice(0, 8)];
+const fmtCost = (v) => "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(1));
+
+// 계기판 막대: 고정 폭 METER_W 를 [채움 | 빈 칸 | 눈금 | 채움 | 빈 칸] 조각으로 나눠 그린다.
+const METER_W = 64;
+const TRACK = "#7f7f7f40";
+function meterRow(e) {
+  const px = (v) => Math.round((METER_W * v) / 100);
+  const fill = () => SEV[e().sev];
+  const w = {
+    a: () => Math.min(px(e().used), px(e().pace)),
+    b: () => Math.max(0, px(e().pace) - px(e().used)),
+    c: () => Math.max(0, px(e().used) - px(e().pace) - 2),
+  };
+  w.d = () => Math.max(0, METER_W - 2 - w.a() - w.b() - w.c());
+  const seg = (width, color, h) => Rectangle().fill(color).frame(() => ({ width: width(), height: h }));
+  return HStack({ spacing: 6 }, [
+    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 46 }),
+    HStack({ spacing: 0 }, [
+      seg(w.a, fill, 5), seg(w.b, TRACK, 5), seg(() => 2, "primary", 9), seg(w.c, fill, 5), seg(w.d, TRACK, 5),
+    ]).frame({ width: METER_W, height: 9 }),
+    Text(() => e().used + "%").font(10).monospaced().color(() => (e().sev === "none" ? "secondary" : SEV[e().sev]))
+      .frame({ width: 30, alignment: "trailing" }),
+    Spacer(),
+    Text(() => e().eta).font(10).monospaced().lineLimit(1).layoutPriority(2)
+      .color(() => (e().sev === "none" ? "secondary" : SEV[e().sev])),
+  ]);
+}
+
+// 오늘 시간별 비용 막대 24칸. 칸마다 높이를 묶고, 지금 시각 칸은 파랑.
+const SPARK_H = 22;
+function hourBars() {
+  const peak = () => Math.max(...(card().hours ?? [0]), 0.0001);
+  const bar = (i) => VStack({ spacing: 0 }, [
+    Spacer(),
+    Rectangle()
+      .fill(() => (i === (data.clock()?.hour ?? -1) ? SEV.none : (card().hours?.[i] ?? 0) > 0 ? "#7f7f7f99" : TRACK))
+      .frame(() => ({ maxWidth: "infinity", height: Math.max(1, Math.round((SPARK_H * (card().hours?.[i] ?? 0)) / peak())) })),
+  ]).frame({ maxWidth: "infinity", height: SPARK_H });
+  const tick = (t) => Text(t).font(8).monospaced().color("tertiary").frame({ maxWidth: "infinity", alignment: "leading" });
+  return VStack({ spacing: 2 }, [
+    HStack({ spacing: 1 }, Array.from({ length: 24 }, (_, i) => bar(i))),
+    HStack({ spacing: 0 }, [tick("0"), tick("6"), tick("12"), tick("18")]),
+  ]).opacity(() => (card().hours ? 1 : 0)).frame(() => ({ maxWidth: "infinity", height: card().hours ? SPARK_H + 14 : 0 }));
+}
+
+function rateLine() {
+  const stale = () => {
+    const r = card().rate, clk = data.clock();
+    if (!r || !clk) return false;
+    return ((clk.hour * 60 + clk.minute - r.updMin + 1440) % 1440) > STALE_MIN;
+  };
+  return HStack({ spacing: 6 }, [
+    Text(() => "$" + (card().rate?.perHour ?? "") + "/h 직전 1시간").font(11).weight("semibold").lineLimit(1),
+    Spacer(),
+    Text(() => (stale() ? "갱신 " + card().rate.upd + " 멈춤 · " : "") + "오늘 $" + (card().rate?.today ?? ""))
+      .font(10).monospaced().lineLimit(1).layoutPriority(2).color(() => (stale() ? SEV.orange : "secondary")),
+  ]).opacity(() => (card().rate ? 1 : 0)).frame(() => ({ maxWidth: "infinity", height: card().rate ? 16 : 0 }));
+}
 
 function summaryCard() {
-  return VStack({ spacing: 1 }, [
-    Text(() => summaryWs()?.description ?? "")
-      .font(10).monospaced().color("secondary").lineLimit(3).truncation("tail"),
+  return VStack({ spacing: 3 }, [
+    rateLine(),
+    hourBars(),
+    ForEach({ items: () => card().meters, key: (m) => m.label }, (m) => meterRow(m)),
+    // 그림으로 못 읽은 줄(또는 옛 모양의 설명 전체)은 글 그대로.
+    Text(() => card().rest.join("\n"))
+      .font(10).monospaced().color("secondary").lineLimit(3).truncation("tail")
+      .opacity(() => (card().rest.length ? 1 : 0)).frame(() => ({ maxWidth: "infinity", alignment: "leading", height: card().rest.length ? null : 0 })),
   ])
     .paddingHorizontal(10).paddingVertical(4)
     .cornerRadius(8)
