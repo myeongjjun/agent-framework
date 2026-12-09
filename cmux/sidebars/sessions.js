@@ -233,6 +233,7 @@ function headerText(list) {
 //   오늘 $44 · 78.4M · 갱신 11:23                              → 오늘 합계(갱신이 5분 넘게 멈추면 그렇다고 쓴다)
 //   <한도> 32% · 창 29% 지남 · 소진 14:31 (리셋 28분 전) · 리셋 15:00 → 계기판(채움 = 사용률, 눈금 = 창에서 지난 비율)
 //     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강
+//   <이름> 한도 도달                                          → 사용률 없이 한도에 닿았다는 것만 아는 곳: 빨간 한 줄(막대 없음)
 //   시간별 $ (0~23시): 0 0 … 29.7 15.7 …                     → 오늘 시간별 막대 24칸(지금 시각 칸은 파랑)
 //   pane별 오늘 $: 5724e91d 1.3 · …                          → 오늘 많이 쓴 세션 TOP_N 줄(누르면 그 pane 으로)
 // 모양이 맞지 않는 줄은 글 그대로 보여 준다(추측해서 그리지 않는다).
@@ -243,7 +244,7 @@ const STALE_MIN = 5;
 const TOP_N = 3;
 
 function parseCard(desc) {
-  const c = { today: null, meters: [], hours: null, panes: [], rest: [] };
+  const c = { today: null, meters: [], out: [], hours: null, panes: [], rest: [] };
   for (const line of String(desc ?? "").split("\n")) {
     let m;
     if ((m = line.match(/^오늘 \$(\d+) · \S+ · 갱신 (\d\d):(\d\d)$/))) {
@@ -256,6 +257,8 @@ function parseCard(desc) {
         eta: at ? at[1] + " 소진" : eta,
         sev: /리셋 [\d.]+일 전/.test(eta) ? "red" : /리셋 .+ 전/.test(eta) ? "orange" : "none",
       });
+    } else if ((m = line.match(/^(\S+) 한도 도달$/))) {
+      c.out.push({ label: m[1] });
     } else if ((m = line.match(/^시간별 \$ \(0~23시\): (.+)$/))) {
       const h = m[1].trim().split(/\s+/).map(Number);
       if (h.length === 24 && h.every((x) => isFinite(x))) c.hours = h; else c.rest.push(line);
@@ -361,6 +364,11 @@ function summaryCard() {
       todayLine(),
       hourBars(),
       ForEach({ items: () => card().meters, key: (m) => m.label }, (m) => meterRow(m)),
+      ForEach({ items: () => card().out, key: (o) => "out:" + o.label }, (o) => HStack({ spacing: 6 }, [
+        HStack({ spacing: 0 }, [Text(() => o().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 46 }),
+        Spacer(),
+        Text("한도 도달").font(10).monospaced().color(SEV.red),
+      ])),
       // 그림으로 못 읽은 줄(또는 옛 모양의 설명 전체)은 글 그대로.
       Text(() => card().rest.join("\n"))
         .font(10).monospaced().color("secondary").lineLimit(3).truncation("tail")
