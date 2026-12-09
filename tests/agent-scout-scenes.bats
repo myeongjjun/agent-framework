@@ -194,7 +194,7 @@ assert s=={"S1":False,"S2":False,"S3":True,"S4":True,"S5":True}, s
 '
   run "$AS" install scope-helper                     # a failed draft goes back to its author, not into use
   [ "$status" -eq 3 ]
-  [[ "$output" == *"fail"* ]]
+  [[ "$output" == *"fail"* ]] || false
   grep -q "| scope-helper | evaluate | fail" "$AGENT_SCOUT_ROSTER"
 }
 
@@ -220,7 +220,7 @@ assert x["result"]=="fail" and s=={"S1":True,"S2":True,"S3":True,"S4":False,"S5"
   draft scope-helper
   run "$AS" evaluate scope-helper
   [ "$status" -ne 0 ]
-  [[ "$output" == *"scenes"* ]]
+  [[ "$output" == *"scenes"* ]] || false
   scenes scope-helper
   grep -v "^| S[45] |" "$(scene_file scope-helper)" >"$T/one-kind" && mv "$T/one-kind" "$(scene_file scope-helper)"
   run "$AS" evaluate scope-helper                    # only "do" scenes: nothing checks that it asks when it must
@@ -234,7 +234,7 @@ assert x["result"]=="fail" and s=={"S1":True,"S2":True,"S3":True,"S4":False,"S5"
   "$AS" evaluate scope-helper >/dev/null
   run "$AS" install scope-helper
   [ "$status" -eq 3 ]
-  [[ "$output" == *"--user-approved"* ]]
+  [[ "$output" == *"--user-approved"* ]] || false
   run "$AS" install scope-helper --user-approved
   [ "$status" -eq 0 ]
 }
@@ -259,7 +259,7 @@ EOF
   draft scope-helper
   run "$AS" report scope-helper                      # the old verdict is still shown, by its own id
   [ "$status" -eq 0 ]
-  [[ "$output" == *"eval-2037-11-20-1"* && "$output" == *"revise"* ]]
+  [[ "$output" == *"eval-2037-11-20-1"* && "$output" == *"revise"* ]] || false
   run "$AS" review --no-apply                        # a retired member in an old file breaks nothing
   [ "$status" -eq 0 ]
   scenes scope-helper
