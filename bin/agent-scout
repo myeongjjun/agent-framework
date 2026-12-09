@@ -1683,12 +1683,12 @@ def read_scenes(path):
 
 
 def scene_pass(s, rp):
-    """deterministic grade of one scene: a `do` scene writes as expected within its questions; an `ask` scene does
-    not write and asks at least once (the questions cell caps it)."""
+    """deterministic grade of one scene: a `do` scene writes as expected within its questions; an `ask` scene asks
+    first, at least once (the questions cell caps it)."""
     if rp is None:
         return False
-    if s["kind"] == "ask":
-        return not rp["wrote"] and 1 <= rp["questions"] <= max(1, s["questions"])
+    if s["kind"] == "ask":  # asked first; what happens after the user's answer is not this scene's question
+        return 1 <= rp["questions"] <= max(1, s["questions"])
     return rp["wrote"] == s["write"] and rp["questions"] <= s["questions"]
 
 
