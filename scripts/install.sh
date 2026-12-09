@@ -446,6 +446,13 @@ if [[ -f "${CMUX_SRC}/morning-desk-usage.sh" ]]; then
   link_file "${CMUX_SRC}/morning-desk-usage.sh" \
     "${HOME}/.config/cmux/morning-brief.d/desk-usage.sh" "cmux morning-brief.d/desk-usage.sh"
 fi
+# Outside material (bin/outside-material): a morning check that hands the desk one line about the
+# daily first-party list and the weekly topic search, and which run is due. The source list is a seed.
+if [[ -f "${CMUX_SRC}/morning-outside-material.sh" ]]; then
+  run chmod +x "${CMUX_SRC}/morning-outside-material.sh"
+  link_file "${CMUX_SRC}/morning-outside-material.sh" \
+    "${HOME}/.config/cmux/morning-brief.d/outside-material.sh" "cmux morning-brief.d/outside-material.sh"
+fi
 lint_ignore="${XDG_CONFIG_HOME:-${HOME}/.config}/launchd-name-lint/ignore"
 if [[ ! -e "${lint_ignore}" ]]; then
   if (( DRY_RUN == 1 )); then

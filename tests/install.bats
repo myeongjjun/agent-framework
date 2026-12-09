@@ -276,6 +276,9 @@ PY
   grep -q "keep me" "$HOME/.codex/AGENTS.md"
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/launchd-names.sh")" = "$FW/cmux/morning-launchd-names.sh" ]
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/desk-usage.sh")" = "$FW/cmux/morning-desk-usage.sh" ]
+  [ "$(readlink "$HOME/.config/cmux/morning-brief.d/outside-material.sh")" = "$FW/cmux/morning-outside-material.sh" ]
+  [ "$(readlink "$HOME/.local/bin/outside-material")" = "$FW/bin/outside-material" ]
+  [ -f "$HOME/.local/share/cmux/orch/outside-sources.md" ]
   [ "$(readlink "$HOME/.local/bin/launchd-name-lint")" = "$FW/bin/launchd-name-lint" ]
 
   # The ignore list is local: seeded once, never overwritten.

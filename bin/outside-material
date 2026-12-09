@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""outside-material — keep the outside reading (vendor posts, papers, practice) on a schedule.
+
+The runs are one-shot agent sessions the desk places when this tool says they are due.
+This tool does the bookkeeping only: what is due, what has stalled, the session brief, the run record
+and the line the desk shows each morning. It fetches nothing itself.
+
+  outside-material due                           exit 0 when a daily or weekly run is due, else 1
+  outside-material brief daily|weekly [--since D] [--cap N]
+                                                  print the session brief for one run
+  outside-material add daily --source S --published D --title T --url U
+  outside-material add weekly --topic N --title T --url U --showed X --touches Y --read yes|no
+  outside-material add weekly --topic N --none    one item on the list (or "topic N: nothing new"); a link
+                                                  already listed is skipped, at most 10 weekly items a run
+  outside-material done daily|weekly [--tokens N] [--since D]
+                                                  close a run: counts the items added since the last one,
+                                                  writes "nothing new" when there were none
+  outside-material budget --cap N                 tokens this Claude session used, and what is left of N
+  outside-material morning                        the one line the desk shows this morning
+
+Daily: every new post since the last run from the fixed first-party sources (outside-sources.md).
+Weekly: a topic search over the local scope (outside-scope.md), at most 10 items.
+Both write to observations.md, ring "observe" only. Moving items between rings is not this tool's job.
+Stalled: no daily run for 3 days, or no weekly run for 3 weeks.
+
+A list line: `- observe · daily · listed D · published D · source · title · url` or
+`- observe · weekly · listed D · topic N · title · showed: X · touches: Y · original read: yes|no · url`.
+Files: data in $OUTSIDE_MATERIAL_DATA (default ~/.local/share/cmux/outside-material): observations.md,
+runs.jsonl, first-due. Config in $OUTSIDE_MATERIAL_CONF (default ~/.local/share/cmux/orch): outside-sources.md,
+outside-scope.md. Exit codes: 0 ok/due · 1 not due/refused · 2 usage.
+"""
+import datetime as dt
+import json
+import os
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+DATA = Path(os.environ.get("OUTSIDE_MATERIAL_DATA")
+            or Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "cmux/outside-material")
+CONF = Path(os.environ.get("OUTSIDE_MATERIAL_CONF") or HOME / ".local/share/cmux/orch")
+LIST, RUNS, FIRST = DATA / "observations.md", DATA / "runs.jsonl", DATA / "first-due"
+SOURCES, SCOPE = CONF / "outside-sources.md", CONF / "outside-scope.md"
+TEMPLATES = Path(__file__).resolve().parent.parent / "cmux"
+KINDS = ("daily", "weekly")
+EVERY = {"daily": 1, "weekly": 7}          # days between runs
+STALL = {"daily": 3, "weekly": 21}         # days without a run before "stalled" (3x the cadence for weekly)
+CAP = {"daily": int(os.environ.get("OUTSIDE_MATERIAL_DAILY_CAP") or 150_000),   # tokens per run: shown to the
+       "weekly": int(os.environ.get("OUTSIDE_MATERIAL_WEEKLY_CAP") or 800_000)}  # run and flagged, never enforced
+WEEKLY_MAX = 10                            # weekly items per run
+FIRST_LOOKBACK = 7                         # a first run looks back this many days
+
+
+def today():
+    return dt.date.fromisoformat(os.environ["OUTSIDE_MATERIAL_TODAY"]) if os.environ.get("OUTSIDE_MATERIAL_TODAY") \
+        else dt.date.today()
+
+
+def die(msg, code=1):
+    print(msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def opt(args, name, default=None):
+    if name in args:
+        i = args.index(name)
+        if i + 1 >= len(args):
+            die(f"{name} needs a value", 2)
+        return args[i + 1]
+    return default
+
+
+def runs():
+    out = []
+    if RUNS.exists():
+        for line in RUNS.read_text().splitlines():
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+    return out
+
+
+def last(kind):
+    days = [dt.date.fromisoformat(r["day"]) for r in runs() if r.get("kind") == kind and r.get("day")]
+    return max(days) if days else None
+
+
+def first_due():
+    """The day the schedule started: kept from the first call, so a fresh install is not stalled at once."""
+    if FIRST.exists():
+        return dt.date.fromisoformat(FIRST.read_text().strip())
+    DATA.mkdir(parents=True, exist_ok=True)
+    FIRST.write_text(today().isoformat() + "\n")
+    return today()
+
+
+def state():
+    t, start = today(), first_due()
+    s = {}
+    for k in KINDS:
+        lk = last(k)
+        nxt = lk + dt.timedelta(days=EVERY[k]) if lk else t
+        idle = (t - (lk or start)).days
+        s[k] = {"last": lk and lk.isoformat(), "next": nxt.isoformat(), "due": t >= nxt,
+                "idle_days": idle, "stalled": idle >= STALL[k]}
+    return s
+
+
+def stall_lines(s):
+    out = []
+    if s["daily"]["stalled"]:
+        out.append(f"stalled: daily {s['daily']['idle_days']} days")
+    if s["weekly"]["stalled"]:
+        out.append(f"stalled: weekly {s['weekly']['idle_days'] // 7} weeks")
+    return out
+
+
+def cmd_due(args):
+    s = state()
+    due = [k for k in KINDS if s[k]["due"]]
+    lasts = ", ".join(f"last {k} {s[k]['last'] or 'never'}" for k in KINDS)
+    if due:
+        print(f"{' and '.join(due)} due: {lasts}")
+    else:
+        print(f"not due: next daily {s['daily']['next']}, next weekly {s['weekly']['next']}")
+    for line in stall_lines(s):
+        print(line)
+    return 0 if due else 1
+
+
+def since_of(kind, args):
+    if opt(args, "--since"):
+        return dt.date.fromisoformat(opt(args, "--since"))
+    return last(kind) or today() - dt.timedelta(days=FIRST_LOOKBACK)
+
+
+def cmd_brief(args):
+    if not args or args[0] not in KINDS:
+        die("usage: outside-material brief daily|weekly [--since D] [--cap N]", 2)
+    kind = args[0]
+    if not SOURCES.exists():
+        die(f"no source list at {SOURCES}: install seeds it from cmux/seeds/outside-sources.md")
+    if kind == "weekly" and not SCOPE.exists():
+        die(f"no topic scope at {SCOPE}: the weekly topic search needs the local scope (topics, tier 1/2, evidence)")
+    text = (TEMPLATES / f"outside-material-{kind}.md").read_text()
+    for key, val in {"SINCE": since_of(kind, args).isoformat(), "TODAY": today().isoformat(),
+                     "CAP": str(int(opt(args, "--cap", CAP[kind]))), "LIST": str(LIST),
+                     "SOURCES": SOURCES.read_text().strip(),
+                     "SCOPE": SCOPE.read_text().strip() if SCOPE.exists() else ""}.items():
+        text = text.replace("{{" + key + "}}", val)
+    sys.stdout.write(text)
+    return 0
+
+
+def list_lines():
+    return LIST.read_text().splitlines() if LIST.exists() else []
+
+
+def open_items(kind):
+    """Item lines of this kind added since the last `done` of that kind (its record keeps the list length)."""
+    recs = [r for r in runs() if r.get("kind") == kind]
+    start = recs[-1].get("upto", 0) if recs else 0
+    return [l for l in list_lines()[start:] if l.startswith(f"- observe · {kind} · ")]
+
+
+def cmd_add(args):
+    if not args or args[0] not in KINDS:
+        die("usage: outside-material add daily|weekly ...", 2)
+    kind, args = args[0], args[1:]
+    if opt(args, "--ring", "observe") != "observe":
+        die("this tool writes the observe ring only; moving items is the methodology review")
+    if kind == "weekly" and "--none" in args:
+        topic = opt(args, "--topic") or die("usage: add weekly --topic N --none", 2)
+        line = f"- listed {today()} · weekly topic {topic}: nothing new"
+    else:
+        need = ["--source", "--published", "--title", "--url"] if kind == "daily" else \
+            ["--topic", "--title", "--url", "--showed", "--touches", "--read"]
+        v = {k: opt(args, k) for k in need}
+        v = {k: " ".join(x.split()) if x is not None else None for k, x in v.items()}  # one item, one line
+        if None in v.values():
+            die(f"usage: outside-material add {kind} " + " ".join(f"{k} X" for k in need), 2)
+        url = v["--url"]
+        if any(l.endswith(f" · {url}") for l in list_lines()):
+            print(f"already listed: {url}")
+            return 0
+        if kind == "daily":
+            dt.date.fromisoformat(v["--published"])
+            line = (f"- observe · daily · listed {today()} · published {v['--published']} · {v['--source']}"
+                    f" · {v['--title']} · {url}")
+        else:
+            if v["--read"] not in ("yes", "no"):
+                die("--read is yes or no: was the original read?", 2)
+            if len(open_items("weekly")) >= WEEKLY_MAX:
+                die(f"the weekly run already has {WEEKLY_MAX} items: keep the best {WEEKLY_MAX}")
+            line = (f"- observe · weekly · listed {today()} · topic {v['--topic']} · {v['--title']}"
+                    f" · showed: {v['--showed']} · touches: {v['--touches']} · original read: {v['--read']} · {url}")
+    DATA.mkdir(parents=True, exist_ok=True)
+    with LIST.open("a") as f:
+        f.write(line + "\n")
+    print(line)
+    return 0
+
+
+def cmd_done(args):
+    if not args or args[0] not in KINDS:
+        die("usage: outside-material done daily|weekly [--tokens N] [--since D]", 2)
+    kind = args[0]
+    new = len(open_items(kind))
+    tokens = opt(args, "--tokens")
+    rec = {"kind": kind, "day": today().isoformat(), "since": since_of(kind, args).isoformat(), "new": new,
+           "tokens": int(tokens) if tokens else None, "cap": CAP[kind]}
+    DATA.mkdir(parents=True, exist_ok=True)
+    if new == 0:
+        with LIST.open("a") as f:
+            f.write(f"- listed {rec['day']} · {kind}: nothing new since {rec['since']}\n")
+    rec["upto"] = len(list_lines())
+    with RUNS.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    over = " (over the cap)" if rec["tokens"] and rec["tokens"] > rec["cap"] else ""
+    print(f"recorded {kind} run {rec['day']}: {new} new" + (f", {tokens} tokens of {rec['cap']}{over}" if tokens else ""))
+    return 0
+
+
+def session_file(cwd):
+    """This Claude session's transcript: by $CLAUDE_CODE_SESSION_ID (two sessions often share a folder),
+    else the newest one of the folder."""
+    d = HOME / ".claude/projects" / "".join(c if c.isalnum() else "-" for c in str(cwd))
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if sid and (d / f"{sid}.jsonl").exists():
+        return d / f"{sid}.jsonl"
+    files = sorted(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime) if d.is_dir() else []
+    return files[-1] if files else None
+
+
+def used_tokens(path):
+    """fresh input (cache writes included) + output, each API response once. Cache reads are shown apart."""
+    seen, fresh, cached = set(), 0, 0
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        msg = d.get("message") or {}
+        u = msg.get("usage")
+        key = (d.get("requestId"), msg.get("id"))
+        if d.get("type") != "assistant" or not isinstance(u, dict) or key in seen:
+            continue
+        seen.add(key)
+        fresh += int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) \
+            + int(u.get("output_tokens") or 0)
+        cached += int(u.get("cache_read_input_tokens") or 0)
+    return fresh, cached
+
+
+def cmd_budget(args):
+    cap = int(opt(args, "--cap") or die("usage: outside-material budget --cap N", 2))
+    path = Path(opt(args, "--transcript")) if opt(args, "--transcript") else session_file(Path.cwd())
+    if not path or not path.exists():
+        die(f"no Claude transcript for {Path.cwd()}: count your own tokens against the cap of {cap}")
+    used, cached = used_tokens(path)
+    print(f"tokens used {used} of {cap}, {cap - used} left (cache reads {cached}, not counted)")
+    return 0
+
+
+def cmd_morning(args):
+    s = state()
+    daily = [r for r in runs() if r.get("kind") == "daily"]
+    if s["daily"]["stalled"]:
+        head = f"바깥 자료: 멈춤: {s['daily']['idle_days']}일 안 돎"
+    elif daily and daily[-1].get("new"):
+        head = f"바깥 자료: 새 {daily[-1]['new']}건 → {LIST}"
+    elif daily:
+        head = "바깥 자료: 새 것 없음"
+    else:
+        head = "바깥 자료: 아직 안 돎"
+    parts = [head]
+    if s["weekly"]["stalled"]:
+        parts.append(f"weekly 멈춤: {s['weekly']['idle_days'] // 7}주 안 돎")
+    week = (today() - dt.timedelta(days=7)).isoformat()
+    over = [r for r in runs() if r.get("day", "") > week and (r.get("tokens") or 0) > (r.get("cap") or 0)]
+    if over:
+        parts.append(f"상한 초과 {len(over)}회/7일 ({', '.join(sorted({r['kind'] for r in over}))})")
+    due = [k for k in KINDS if s[k]["due"]]
+    if due:
+        parts.append("오늘 할 일: " + "+".join(due) + " (" + ", ".join(f"outside-material brief {k}" for k in due) + ")")
+    print(" · ".join(parts))
+    return 0
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd = {"due": cmd_due, "brief": cmd_brief, "add": cmd_add, "done": cmd_done, "budget": cmd_budget, "morning": cmd_morning}.get(argv[0])
+    if not cmd:
+        die(f"unknown command {argv[0]}\n{__doc__}", 2)
+    return cmd(argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

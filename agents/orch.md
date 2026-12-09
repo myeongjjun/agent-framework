@@ -368,6 +368,8 @@ and leave one line in the conversation; do not react to that line.
    (Placing work) before you upload; do not carry it over under `결정 필요`.
    Run `agent-scout due`. When it exits 0, place one session in the agent-tooling area that runs `/agent-scout`
    (the agent scouting committee meets, then reviews its members).
+   Run `outside-material due`. For each kind it names due, place one one-shot session in the
+   agent-tooling area with `outside-material brief <kind>` as its brief. Put each `stalled:` line under `결정 필요`.
 5. Send done-requests to the cleanup candidates.
 6. Unreported closures: run `brief closed --unreported`, and read the timeline since your last report.
    Collect three kinds: lines marked `!` (closed unreviewed with work left), mismatches, and `not-ready`
