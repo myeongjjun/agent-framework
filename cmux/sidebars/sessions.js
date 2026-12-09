@@ -313,11 +313,13 @@ function meterRow(e) {
 const SPARK_H = 22;
 function hourBars() {
   const peak = () => Math.max(...(card().hours ?? [0]), 0.0001);
+  // 칸 = [투명 조각 | 막대]. 두 높이의 합이 늘 SPARK_H 라 막대가 아래 기준선에 붙는다.
+  const h = (i) => Math.max(1, Math.round((SPARK_H * (card().hours?.[i] ?? 0)) / peak()));
   const bar = (i) => VStack({ spacing: 0 }, [
-    Spacer(),
+    Rectangle().fill("#00000000").frame(() => ({ maxWidth: "infinity", height: SPARK_H - h(i) })),
     Rectangle()
       .fill(() => (i === (data.clock()?.hour ?? -1) ? SEV.none : (card().hours?.[i] ?? 0) > 0 ? "#7f7f7f99" : TRACK))
-      .frame(() => ({ maxWidth: "infinity", height: Math.max(1, Math.round((SPARK_H * (card().hours?.[i] ?? 0)) / peak())) })),
+      .frame(() => ({ maxWidth: "infinity", height: h(i) })),
   ]).frame({ maxWidth: "infinity", height: SPARK_H });
   const quarter = (q) => HStack({ spacing: 1 }, Array.from({ length: 6 }, (_, k) => bar(q * 6 + k))).frame({ maxWidth: "infinity" });
   const label = (q) => HStack({ spacing: 0 }, [Text(String(q * 6)).font(8).monospaced().color("tertiary"), Spacer()]).frame({ maxWidth: "infinity" });
@@ -334,9 +336,9 @@ function todayLine() {
     return ((clk.hour * 60 + clk.minute - r.updMin + 1440) % 1440) > STALE_MIN;
   };
   return HStack({ spacing: 6 }, [
-    Text(() => "오늘 $" + (card().today?.cost ?? "")).font(11).weight("semibold").lineLimit(1),
     Spacer(),
-    Text(() => (stale() ? "갱신 " + card().today.upd + " 멈춤" : "")).font(10).monospaced().lineLimit(1).color(SEV.orange),
+    Text(() => (stale() ? "갱신 " + card().today.upd + " 멈춤 · " : "") + "오늘 $" + (card().today?.cost ?? ""))
+      .font(10).monospaced().lineLimit(1).color(() => (stale() ? SEV.orange : "secondary")),
   ]).opacity(() => (card().today ? 1 : 0)).frame(() => ({ maxWidth: "infinity", height: card().today ? 16 : 0 }));
 }
 
