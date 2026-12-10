@@ -223,6 +223,23 @@ running: none" >/dev/null
   [[ "$output" == *'"input_said": "(선택 창) B"'* ]] || false
 }
 
+@test "12-09: a compaction summary is not the user's input; the earlier real order stays the last input and the close passes" {
+  typed 900 "이 PR 리뷰해줘"
+  answered 600 "Reviewed."
+  report ready
+  S="This session is being continued from a previous conversation that ran out of context. Summary: the review."
+  printf '{"type":"user","timestamp":"%s","isCompactSummary":true,"message":{"content":"%s"}}\n' "$(ago -5)" "$S" >> "$T"
+  printf '{"type":"user","timestamp":"%s","message":{"content":[{"type":"text","text":"%s"}]}}\n' "$(ago -6)" "$S" >> "$T"
+  answered -10 "Review posted."
+  run python3 "$BRIEF" sessions
+  [[ "$output" == *'"input_said": "이 PR 리뷰해줘"'* ]] || false
+  [[ "$output" != *"being continued"* ]] || false
+  run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"being continued"* ]] || false
+  closed
+}
+
 @test "a desk-placed session the user never touched still closes on its ready report (no waiting)" {
   : > "$T"
   report ready
