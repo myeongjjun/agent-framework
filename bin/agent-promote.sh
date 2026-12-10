@@ -32,7 +32,7 @@
 #   A changed agents/<name>.md whose <name> has an `evaluate` line in the
 #   committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
 #   is under evaluation: post-merge hooks are skipped as with --no-deploy and
-#   the reason is printed. Deploy after the committee's approve and the user's OK.
+#   the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
 #
 # Risk patterns (warn unless --yes-risk):
 #   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
@@ -76,7 +76,7 @@ No deploy by default:
   A changed agents/<name>.md whose <name> has an `evaluate` line in the
   committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
   is under evaluation: post-merge hooks are skipped as with --no-deploy and
-  the reason is printed. Deploy after the committee's approve and the user's OK.
+  the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
 
 Risk patterns (warn unless --yes-risk):
   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
