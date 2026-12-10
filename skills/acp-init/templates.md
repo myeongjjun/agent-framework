@@ -2,17 +2,20 @@
 
 ## AGENTS.md Template
 
-```markdown
+Every template below is wrapped in a four-backtick fence; copy only the
+text inside it.
+
+````markdown
 # AGENTS.md
 
 > ACP guide for AI agents.
 
-## ⚠️ Critical Rule
+## Critical Rule
 
-**agent-context/ 파일 직접 수정 금지.**
-**반드시 ACP Skills 사용.**
+- An agent MUST NOT edit a file in `agent-context/` directly.
+- An agent MUST use the ACP skills to change `agent-context/`.
 
-위반 시 context 동기화 깨짐.
+A direct edit breaks the context sync.
 
 ---
 
@@ -36,8 +39,31 @@
 
 | Skill | When |
 |-------|------|
-| `/acp-decision` | 아키텍처 결정 |
-| `/acp-constraint` | 제약 추가 |
+| `/acp-decision` | Record an architecture decision |
+| `/acp-constraint` | Add or review a constraint |
+
+### Writing Rule
+
+Agent-facing text is `AGENTS.md`, `agent-context/`, skills and agent
+definitions. Korean text is allowed in four places: a Korean term with
+an English gloss, for example **정체됨 (stale)**, quoted text, output
+examples and trigger phrases.
+
+- A writer MUST write agent-facing prose in English.
+- A requirement sentence MUST contain exactly one uppercase RFC 2119 keyword.
+- A requirement sentence MUST use the form `[If|When <condition>, ]<subject> <keyword> <verb> ...`.
+- A requirement sentence MUST have 20 words or fewer (ASD-STE100).
+- A writer MUST run `req-lint` on changed agent-facing files before a commit.
+
+The keywords are `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT` and `MAY`.
+A `SHOULD` sentence states its exception with `unless` or `except`.
+The full rule is in `req-lint --help`.
+
+```bash
+req-lint --md AGENTS.md agent-context/*/*.md     # requirement sentences
+req-lint --lang AGENTS.md agent-context/*/*.md   # English-only prose
+req-lint --trace                                 # constraint IDs and trace rows
+```
 
 ### Agent Notes
 
@@ -45,13 +71,13 @@
 - **Claude Code**: Reads AGENTS.md natively (v2.1.277+). A project CLAUDE.md / CLAUDE.local.md replaces it unless it imports @AGENTS.md
 
 <!-- ACP:TEMPLATE_END -->
-```
+````
 
 ---
 
 ## decisions/README.md Template
 
-```markdown
+````markdown
 # Architecture Decision Records (ADR)
 
 This directory contains Architecture Decision Records for this project.
@@ -96,13 +122,13 @@ What is the change we're proposing/implementing?
 ## Required Fields
 
 - Date, Status, Context, Decision, Consequences
-```
+````
 
 ---
 
 ## decisions/INDEX.md Template
 
-```markdown
+````markdown
 # Decisions Index
 
 > Last updated: {YYYY-MM-DD}
@@ -120,16 +146,17 @@ _None yet_
 ## Recent
 
 _No decisions recorded yet_
-```
+````
 
 ---
 
 ## constraints/README.md Template
 
-```markdown
+````markdown
 # Project Constraints
 
-This directory contains immutable constraints that must not be violated.
+This directory contains the rules that agents never break.
+Write a new constraint with `/acp-constraint`.
 
 ## File Naming Convention
 
@@ -152,6 +179,8 @@ Categories: security, api, code-style, architecture, other
 
 Clear description of the constraint.
 
+- **R1** One requirement sentence, for example: An agent MUST NOT commit a secret.
+
 ## Scope
 
 - Applies to: `glob pattern`
@@ -161,6 +190,12 @@ Clear description of the constraint.
 
 Why does this constraint exist?
 
+## Trace
+
+| ID | Check |
+|---|---|
+| R1 | `tests/<file>` that contains `<file-stem>.R1`, or manual: how to check |
+
 ## Exceptions
 
 When can this be bypassed?
@@ -168,14 +203,18 @@ When can this be bypassed?
 
 ## Required Fields
 
-- Category, Severity, Description, Scope, Rationale
-```
+- Category, Severity, Description, Scope, Rationale, Trace
+
+Each requirement sentence starts its own list item with a stable ID
+(`**R1**`, `**R2**`, ...) and has a row in `## Trace`. `req-lint --trace`
+checks both. An ID is never renumbered or reused.
+````
 
 ---
 
 ## constraints/INDEX.md Template
 
-```markdown
+````markdown
 # Constraints Index
 
 > Last updated: {YYYY-MM-DD}
@@ -193,7 +232,7 @@ _None yet_
 ### Medium
 
 _None yet_
-```
+````
 
 ---
 

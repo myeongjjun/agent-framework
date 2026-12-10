@@ -1,6 +1,6 @@
 ---
 name: acp-init
-version: 1.5.1
+version: 1.6.0
 description: >
   Initialize or upgrade Agent Context Pack (ACP) structure in the current project.
   Creates AGENTS.md (pure ACP guide), decisions/, constraints/ directories.
@@ -24,6 +24,7 @@ Set up the ACP directory structure in a project so any agent can share context t
 - AGENTS.md is a pure ACP guide, with no project information.
 - `agent-context/` is READ-ONLY; only the ACP skills change it.
 - The `<!-- ACP:TEMPLATE_END -->` marker divides the template part from the custom part.
+- The template carries the writing rule: English prose, RFC 2119 keywords, ASD-STE100 sentences, checked by `req-lint`.
 
 ## What Gets Created
 
@@ -100,7 +101,10 @@ Never modify or delete a real (non-symlink) `CLAUDE.md` file.
 7. **Create agent-context/constraints/README.md** - Constraint format guide
 8. **Create agent-context/constraints/INDEX.md** - Empty index
 9. **Update .gitignore** - Add `.agent/` if not present
-10. **Report completion** - Show created files and next steps
+10. **Check the writing rule** - Run the three `req-lint` commands of the template's Writing Rule section.
+    - A finding in a file this skill wrote is a template defect: report it to the user and do not hand-fix the output.
+    - If `req-lint` is not installed, tell the user that the check did not run.
+11. **Report completion** - Show created files, the `req-lint` result and next steps
 
 ### Upgrade Mode
 
@@ -114,7 +118,10 @@ Never modify or delete a real (non-symlink) `CLAUDE.md` file.
    - `CLAUDE.md` is a real file: never modify or delete it. If it lacks `@AGENTS.md`, warn that `AGENTS.md` is not loaded by Claude Code.
    - No `CLAUDE.md` and team-shared without enforced minimum version: offer to create one containing `@AGENTS.md`.
 7. **Update other ACP files if needed** - check the `decisions/` and `constraints/` directories
-8. **Report changes** - report the completed update
+8. **Check the writing rule** - Run the three `req-lint` commands of the template's Writing Rule section.
+   - The agent MUST NOT rewrite the custom content to clear a finding.
+   - List each finding in the custom content for the user, with its line.
+9. **Report changes** - report the completed update and the `req-lint` result
 
 ## Templates
 
@@ -125,3 +132,4 @@ For detailed templates, see [templates.md](templates.md).
 - AGENTS.md has no project information; that lives in README.md or package.json.
 - The agent MUST NOT edit `agent-context/` directly; it uses the ACP skills.
 - A project MAY add its own content after the marker.
+- `tests/acp-init.bats` renders these templates into a scratch repo and runs `req-lint` on the result.
