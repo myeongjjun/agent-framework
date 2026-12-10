@@ -473,7 +473,10 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
     `오늘 끝난 것` and in the timeline, tell the user in one line with the resume command.
     The tool judges order, not time: a ready report after the user's last order in the pane closes on your review.
     It refuses when the user spoke there after the report, the report after an order is not `ready`,
-    the last answer is a question, or the pane has cmux focus. Relayed messages (pane-msg) are not user input.
+    or the last answer is a question. Relayed messages (pane-msg) are not user input.
+    - Only cmux focus holds → the tool does not refuse: it tells the user in that pane that the desk closes it,
+      and closes it after 60 seconds or when focus leaves. If the user writes there first, the pane stays open.
+      You MUST NOT retry or ask the user to leave the pane: a `close-cancel` event means the session reports again.
     - Refused → keep the pane. The session's next report clears the hold; a quiet pane comes back as `held_open`.
       You MUST NOT promise the user to hold it.
     - The user tells you at the desk to close it → run it again with `--desk-order "<the user's words at the desk>"`.

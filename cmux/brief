@@ -121,7 +121,10 @@
                                     있다). 닫는 근거는 순서다: 사용자가 그 pane 에서 마지막으로 시킨 말(친 글·선택 창 답.
                                     데스크·sib·pane-msg 전달 글 제외) 뒤에 ready(또는 parked) 보고가 왔으면 검토만으로
                                     닫는다. 붙잡는 것(exit 1): 보고 뒤에 사용자가 또 말함, 시킨 뒤의 보고가 ready 가 아님,
-                                    마지막 답이 질문으로 끝남, 그 pane 이 지금 cmux 포커스. 세션이 다시 보고하면 풀린다.
+                                    마지막 답이 질문으로 끝남. 세션이 다시 보고하면 풀린다. 남은 것이 cmux 포커스(사용자가
+                                    그 pane 을 보고 있음) 하나뿐이면 거부하지 않는다: 그 pane 에 닫기를 알리고(exit 0)
+                                    BRIEF_FOCUS_WAIT(60)초 뒤나 포커스가 떠나면 닫는다. 그 사이 사용자가 입력 칸에 글을
+                                    쓰거나 그 pane 에 말하면 닫지 않고 열어 둔다(이벤트 close-notice/close-cancel).
                             --desk-order "<사용자가 데스크에서 한 말>"  사용자가 데스크에서 닫으라고 했을 때 위의 붙잡기를
                                     넘는다: 도구는 그 말이 데스크 대화 기록의 사용자 입력에 있는지 맞춰 보고 닫힘 기록에
                                     남긴다. 입력 칸의 보내지 않은 글은 쓰다 만 글이 아님을 확인했을 때만 --drop-unsent 로
@@ -5865,13 +5868,19 @@ def desk_said(words):
     return 0, "그 말이 데스크 대화 기록의 사용자 입력에 없습니다"
 
 
-def close_gate(s, order=None):
+FOCUS_HOLD = "focus"  # close_gate: 닫지 못하는 까닭이 포커스 하나뿐이다
+FOCUS_WAIT = float(os.environ.get("BRIEF_FOCUS_WAIT", "60"))  # 포커스 예고 뒤 닫기까지 기다리는 초
+FOCUS_TICK = float(os.environ.get("BRIEF_FOCUS_TICK", "3"))
+
+
+def close_gate(s, order=None, focus=True):
     """닫기 관문(모든 세션): 닫으면 안 되는 이유(문자열), 닫아도 되면 None. 시각을 재지 않고 순서만 본다.
     - 사용자가 그 pane 에서 마지막으로 시킨 말(친 글·선택 창 답. 데스크·sib·전달 글 제외) 뒤에 ready 보고가 왔으면
       시킨 일은 끝났다: 데스크의 검토만으로 닫는다(12-08: '적용해봐'·'진행해'·'push (권장)' 뒤 ready 보고가 온 pane 을
       60분 붙잡았다). parked 보고도 같다.
     - 붙잡는 것은 셋: 마지막 보고 뒤에 사용자가 그 pane 에 또 말했다, 사용자가 시킨 뒤의 보고가 ready 가 아니다,
-      마지막 답이 질문으로 끝났다. 그리고 그 pane 이 지금 cmux 포커스다(사용자가 보고 있다). 보고가 하나도 없으면
+      마지막 답이 질문으로 끝났다. 그리고 그 pane 이 지금 cmux 포커스다(사용자가 보고 있다): 이것 하나뿐이면 FOCUS_HOLD 를
+      돌려주고, `done` 은 거부하지 않고 그 pane 에 닫기를 예고한 뒤 기다렸다 닫는다(focus_close). 보고가 하나도 없으면
       (보고 요청이 닿지 않은 세션) 앞의 둘은 보지 않는다: 데스크가 사실과 화면으로 직접 검토한다(orch.md).
     - 데스크에서 사용자가 닫으라고 한 것(order: 사용자가 데스크에서 한 말)은 이 셋을 넘는다. 도구는 그 말이 데스크
       대화 기록의 사용자 입력에 정말 있는지 맞춰 보고, 닫힘 기록에 남긴다. pane 의 말을 인용해 닫는 길은 없다
@@ -5886,14 +5895,55 @@ def close_gate(s, order=None):
     after = rec.get("at", 0) >= int(t)  # at 은 초 단위로 잘린다
     if rec and after and rec.get("state") == "parked":
         return None
-    hold = ("사용자가 지금 그 pane 을 보고 있습니다(cmux 포커스)" if focused_panel() == s["panel"].lower()
-            else f"마지막 보고 뒤 사용자가 {hhmm(t)} 에 '{words[:160]}' 라고 했습니다" if t and rec and not after
+    hold = (f"마지막 보고 뒤 사용자가 {hhmm(t)} 에 '{words[:160]}' 라고 했습니다" if t and rec and not after
             else f"사용자가 시킨 '{words[:160]}' 뒤의 보고가 {rec.get('state')} 입니다" if t and rec and rec.get("state") != "ready"
             else f"마지막 답이 질문으로 끝났습니다: '{tt['question'][:160]}'" if tt["question"] else None)
     if not hold:
-        return None
+        return FOCUS_HOLD if focus and focused_panel() == s["panel"].lower() else None
     return (f"닫지 않음: {who} — {hold}. 세션이 답하고 다시 보고하면 그 보고로 닫힙니다. 사용자가 데스크에서 닫으라고 "
             "했으면 --desk-order \"<사용자가 데스크에서 한 말>\" 를 붙여 다시 부르세요")
+
+
+def focus_close(s, note):
+    """검토는 통과했고 포커스만 남았다: 그 pane 에 닫기를 알리고(알림·깜빡임), 기다렸다 닫는 일꾼을 띄운다.
+    12-10: 거부만 하고 다음 보고를 기다려 끝난 pane 을 두 시간 넘게 붙잡았다(사용자가 그 pane 에 가서 '닫아'라고 친
+    것이 또 포커스와 입력이 됐다). 사용자가 그 사이 그 pane 에 글을 쓰면 닫지 않는다(focus_wait)."""
+    n = int(FOCUS_WAIT)
+    cmux("notify", "--workspace", s["workspace"], "--surface", s["panel"], "--title", "데스크가 이 pane 을 닫습니다",
+         "--body", f"검토를 통과했습니다. {n}초 뒤(또는 다른 pane 으로 옮기면 바로) 닫힙니다. "
+                   "계속 쓰려면 입력 칸에 글을 쓰세요: 그러면 닫지 않습니다.")
+    flash(s)
+    log_event("close-notice", s["panel"], s.get("title", ""), reason="focus", wait=n)
+    subprocess.Popen([os.path.realpath(__file__), "close-wait", s["panel"], "--verified", note, "--since", str(int(time.time()))],
+                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return (f"닫기 예고: {s.get('title') or s['panel']} — 사용자가 그 pane 을 보고 있어(cmux 포커스) 그 pane 에 알림을 띄웠습니다. "
+            f"{n}초 뒤 또는 포커스가 떠나면 닫습니다. 그 사이 사용자가 글을 쓰면 닫지 않고 열어 둡니다(brief closed 로 확인)")
+
+
+def focus_wait(panel, note, since):
+    """focus_close 의 일꾼: 포커스가 떠나거나 FOCUS_WAIT 초가 지나면 닫는다. 사용자가 입력 칸에 글을 쓰고 있거나,
+    예고 뒤에 그 pane 에 말했거나, 세션이 다시 일하면 닫지 않는다(쓰던 글을 잃지 않는다). 결과를 이벤트로 남긴다."""
+    deadline = since + FOCUS_WAIT
+    while True:
+        s = next((x for x in sessions() if x["panel"].lower() == panel.lower()), None)
+        if not s:
+            return "이미 닫혀 있습니다"
+        if s["state"] != "idle":
+            why = f"세션이 {s['state']} 상태입니다"
+        elif input_box(s)[0]:
+            why = "사용자가 입력 칸에 글을 쓰고 있습니다"
+        else:
+            why = close_gate(s, focus=False)
+        if why:
+            cmux("notify", "--workspace", s["workspace"], "--surface", s["panel"], "--title", "닫기 취소",
+                 "--body", "이 pane 에 사용자가 글을 써서 열어 둡니다. 끝나면 세션이 다시 보고합니다.")
+            log_event("close-cancel", s["panel"], s.get("title", ""), reason="focus", why=why[:200])
+            return "닫지 않음: " + why
+        if time.time() >= deadline or focused_panel() != s["panel"].lower():
+            r = close_session(s, False, f"{note} · 포커스 예고 뒤 닫음({hhmm(since)})")
+            log_event("close-after-notice", s["panel"], s.get("title", ""), reason="focus", closed=not r)
+            return r or "세션 닫음: " + (s.get("title") or s["panel"])
+        time.sleep(FOCUS_TICK)
 
 
 def shelf_cmd(argv):
@@ -6119,6 +6169,10 @@ def main(argv):
         if not undo and s and note is not None:  # 사용자가 아직 쓰는 pane 은 닫지 않고, 새 뿌리 세션은 선반 카드가 있어야
             # 닫는다(--now 는 사용자의 탈출구라 건너뛴다. --keep 은 pane 을 닫지 않으니 사용자를 볼 까닭이 없다)
             why = shelf_gate(s) or (None if "--keep" in flags else close_gate(s, order))
+            if why == FOCUS_HOLD:  # 포커스만 남았다: 거부 대신 그 pane 에 예고하고 기다렸다 닫는다
+                print(focus_close(s, note))
+                render()
+                return
             if why:
                 sys.exit(why)
             if order is not None:  # 근거를 닫힘 기록에 남긴다: 사용자가 데스크에서 한 그 말과 시각
@@ -6137,6 +6191,9 @@ def main(argv):
             why = close_session(s, "--force" in flags, note)
             print(why or "세션 닫음: " + title + " (기록·다시 열기: brief closed)")
         render()
+    elif cmd == "close-wait" and len(argv) > 2:  # focus_close 가 띄우는 일꾼(사람이 부르지 않는다)
+        k, j = argv.index("--verified"), argv.index("--since")
+        print(focus_wait(argv[2], argv[k + 1], float(argv[j + 1])))
     elif cmd == "patrol" and "--input" in argv:  # 사용자 입력 신호(UserPromptSubmit)
         input_signal(argv)
     elif cmd == "patrol" and "--input-check" in argv:

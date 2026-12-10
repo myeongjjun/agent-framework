@@ -2,7 +2,8 @@
 # brief done --verified: the close gate for every session. It judges order, not time.
 # A ready report after the user's last order in the pane means the order was carried out: the desk's review alone
 # closes it. The gate holds a pane only when the user spoke there after the report, the report after the user's order
-# is not ready, the last answer is a question, or the pane has cmux focus. A close the user orders at the desk passes
+# is not ready, or the last answer is a question. When cmux focus is the only hold, the close is announced in the pane
+# and done after BRIEF_FOCUS_WAIT seconds or once focus leaves, unless the user writes there. A close the user orders at the desk passes
 # with the user's own line from the desk transcript (--desk-order); words from the pane are never quoted as a finish.
 # Relayed messages (pane-deliver's log) are not user input.
 # Replays the 12-08 cases: five panes whose last input was a work order the ready report completed (held 60 minutes,
@@ -37,7 +38,7 @@ case "$1 $2" in
   "list-workspaces --json") echo '{"workspaces":[]}' ;;
   "rpc workspace.list") echo '{"workspaces":[]}' ;;
   "rpc surface.list") echo '{"surfaces":[{"id":"x"},{"id":"y"}]}' ;;
-  "rpc surface.input_state") echo '{"state":"empty"}' ;;
+  "rpc surface.input_state") cat "$STUB/input.json" 2>/dev/null || echo '{"state":"empty"}' ;;
   read-screen*) cat "$STUB/screen.txt" ;;
   *) : ;;
 esac
@@ -188,12 +189,57 @@ closed() { grep -q close-surface "$STUB/calls" 2>/dev/null; }
   ! closed || false
 }
 
-@test "focus: a pane the user is looking at is held; the user's order at the desk closes it" {
+@test "12-10 focus: the review passed and only focus holds; the pane is told, then closed after the wait" {
   echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
   report ready
+  BRIEF_FOCUS_WAIT=0 run python3 "$BRIEF" done "$A" --verified "report matches"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"닫기 예고"*"포커스"* ]] || false
+  grep -q "cmux notify --workspace W1 --surface $A --title 데스크가 이 pane 을 닫습니다" "$STUB/calls"
+  grep -q "trigger-flash" "$STUB/calls"
+  for _ in $(seq 50); do closed && break; sleep 0.1; done  # the waiter runs detached
+  closed
+  run python3 "$BRIEF" closed --json
+  [[ "$output" == *"포커스 예고 뒤 닫음"* ]] || false
+}
+
+@test "12-10 focus: the waiter closes as soon as focus leaves the pane" {
+  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
+  report ready
+  ( sleep 0.5; echo '{"focused":{"surface_id":"SOME-OTHER-PANEL"}}' > "$STUB/identify.json" ) &
+  BRIEF_FOCUS_WAIT=30 BRIEF_FOCUS_TICK=0.2 run python3 "$BRIEF" close-wait "$A" --verified "report matches" --since "$(date +%s)"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"세션 닫음"* ]] || false
+  closed
+}
+
+@test "12-10 focus: text the user is writing in the pane stops the close and is not lost" {
+  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
+  report ready
+  echo '{"state":"draft"}' > "$STUB/input.json"
+  printf '  ❯ 잠깐 하나만 더\n  ─────\n' > "$STUB/screen.txt"
+  BRIEF_FOCUS_WAIT=0 run python3 "$BRIEF" close-wait "$A" --verified "report matches" --since "$(date +%s)"
+  [[ "$output" == *"닫지 않음"*"입력 칸"* ]] || false
+  ! closed || false
+  grep -q "cmux notify .*--title 닫기 취소" "$STUB/calls"
+}
+
+@test "12-10 focus: the user speaks in the pane after the notice; the waiter keeps it open" {
+  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
+  report ready
+  typed -5 "아직 닫지 마"
+  BRIEF_FOCUS_WAIT=0 run python3 "$BRIEF" close-wait "$A" --verified "report matches" --since "$(date +%s)"
+  [[ "$output" == *"닫지 않음"*"아직 닫지 마"* ]] || false
+  ! closed || false
+}
+
+@test "focus with another hold still refuses; the user's order at the desk closes it" {
+  echo "{\"focused\":{\"surface_id\":\"$A\"}}" > "$STUB/identify.json"
+  report ready
+  typed -5 "내가 결정해?"
   run python3 "$BRIEF" done "$A" --verified "report matches"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"보고 있습니다"*"포커스"* ]] || false
+  ! grep -q "cmux notify" "$STUB/calls" || false
   at_desk 10 "N번 닫아"
   run python3 "$BRIEF" done "$A" --verified "report matches" --desk-order "N번 닫아"
   [ "$status" -eq 0 ]
