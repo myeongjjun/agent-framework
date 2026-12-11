@@ -120,6 +120,20 @@ EOF
   ! woke || false
 }
 
+@test "ask --order: an order wakes the desk at once and reaches it in the patrol row, never typed into its input" {
+  seed '{}'
+  notified 120
+  BRIEF_PATROL_MIN=10 run python3 "$BRIEF" ask --no-session --order "a2ahub read x1 --via orchestrator" \
+    "hub arrival (auto mode)" --option run --recommendation run
+  [ "$status" -eq 0 ]
+  woke
+  ! grep -q '\[send\]' "$STUB/calls" || false
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"decision_changed"'*'"order":"a2ahub read x1 --via orchestrator"'* ]] || false
+  run python3 "$BRIEF" ask --order "x" "session order?" --option a --recommendation a
+  [ "$status" -ne 0 ]
+}
+
 @test "patrol: a pending no-session decision due today wakes after 1 minute, not 10" {
   seed '{"decision:e3":{"event_id":"e3","what":"decision_changed","at":1,"panel":"","title":"q","id":"a3","external":true}}'
   notified 30

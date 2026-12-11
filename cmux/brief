@@ -32,6 +32,8 @@
                             --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
                             기한이 오늘까지인 --no-session 질문(허브 도착 등)은 그 자리에서 순찰을 돌려 데스크를
                             깨운다(10분 간격 대신 1분에 한 번까지).
+                            --order <글> 은 --no-session 과 함께, 데스크가 실행할지 정할 지시를 기록으로 남긴다
+                            (기한 기본 오늘). 순찰 줄(`patrol --read`)에 order 로 실려, 데스크 입력 칸에 치지 않는다.
   brief decisions [--json|--check|--import-doc] [--all|--panel ID]
                             열린 pane 또는 오늘까지 기한이 도래한 질문. 기한이 온 세션 없는 질문이 맨 위(새것부터)다.
                             --check 는 끊긴 문서 연결이 있으면 실패한다.
@@ -1106,6 +1108,8 @@ def decision_event(state: dict, kind: str, item: dict) -> None:
         state["events"][-1]["by_desk"] = True
     elif kind == "decision_changed" and external_due(item):
         state["events"][-1]["external"] = True  # 세션 밖에서 온 오늘 결정: 순찰이 1분 간격으로 깨운다
+    if kind == "decision_changed" and item.get("order"):
+        state["events"][-1]["order"] = item["order"]  # 순찰 줄에 지시 글을 싣는다: 데스크 입력 칸에 치지 않는다
     if kind == "backlog_expired":
         state["events"][-1]["line"] = f"보관 만료: {item['id']} {item['question']} (만료일 {item['expires']})"
 
@@ -1187,6 +1191,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     target = p.add_mutually_exclusive_group()
     target.add_argument("--panel")
     target.add_argument("--no-session", action="store_true")
+    if not backlog:
+        p.add_argument("--order", metavar="TEXT", help="with --no-session: an order the desk may run (due today)")
     if backlog:
         p.add_argument("--expires", type=decision_date)
     else:
@@ -1214,6 +1220,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         return
     if not panel and not (a.no_session or backlog):
         p.error("CMUX_PANEL_ID 가 없습니다. 세션 없는 질문은 --no-session 으로 적으세요")
+    order = getattr(a, "order", None)
+    if order is not None:
+        if not a.no_session or a.json or not order.strip():
+            p.error("--order 는 --no-session 질문 하나에 비어 있지 않은 글로 씁니다")
+        a.due = a.due or datetime.date.today().isoformat()  # 지시는 지금 할 일이다
     if backlog and a.panel:
         p.error("보관 항목은 pane 없이 추가합니다")
     try:
@@ -1233,6 +1244,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         for r in records:
             if a.key is not None:
                 r["key"] = a.key
+            if order is not None:
+                r["order"] = order.strip()
             r["expiry_kind"] = "explicit" if expiry else ""
             if not panel and not r["expires"]:
                 r["expires"] = decision_expiry(r["due"])
@@ -2396,7 +2409,7 @@ def _patrol(read, inp=None):
                 row.update(check=ev.get("check"), verified=ev.get("verified"))
             elif x:
                 row.update(fx.get(ev["panel"].lower(), {}))
-            for key in ("id", "reason", "held", "line", "diagnostic"):
+            for key in ("id", "reason", "held", "line", "diagnostic", "order"):
                 if key in ev:
                     row[key] = ev[key]
             out.append({k: v for k, v in row.items() if v is not None})

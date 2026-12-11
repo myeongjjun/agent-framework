@@ -241,6 +241,7 @@ On receiving it:
    - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
    - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
    - `backlog_expired` → copy its `line` into the timeline.
+   - `decision_changed` with `order` → decide whether to run the order; the tool only delivers it.
    - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.
      If `check` shows uncommitted or unpushed work, or the session had an open TODO, reopen it with the
