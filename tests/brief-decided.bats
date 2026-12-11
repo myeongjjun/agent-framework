@@ -151,3 +151,21 @@ assert len(p) <= 60000 + 200 and "스킬 description 은 영어로" in p
   [ "$status" -eq 0 ]
   grep -q "| answer | by:user | 직접 정한 것 | ref:title-lint$" "$BRIEF_AREAS"
 }
+
+@test "a decision from a folder outside the area's Scope stays out of its log, even with --area or a lead call" {
+  mkdir -p "$T/elsewhere"
+  cd "$T/elsewhere"
+  run "$DECIDED" "다른 저장소의 결정" --said "응 삭제해" --area "A. 에이전트 도구"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Covers 밖"* ]] || false
+  echo '{"at": '"$(date +%s)"', "panel": "PANE-1", "area": "A. 에이전트 도구", "kind": "rules", "verdict": "escalate", "question": "q"}' >"$BRIEF_LEAD_CALLS"
+  run "$DECIDED" "lead 를 거친 다른 저장소의 결정"
+  [ "$status" -eq 1 ]
+  W="$T/elsewhere" dialog tu7 2026-12-02T05:00:00Z "다른 곳 선택?" "보류" >"$T/tr.jsonl"
+  run "$DECIDED" harvest --transcript "$T/tr.jsonl" --area A
+  ! grep -q "다른 저장소\|다른 곳 선택" "$BRIEF_AREAS" || false
+  cd "$W"
+  run "$DECIDED" "범위 안의 결정" --area A
+  [ "$status" -eq 0 ]
+  grep -q "범위 안의 결정" "$BRIEF_AREAS"
+}
