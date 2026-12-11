@@ -96,7 +96,7 @@ PY
   run python3 "$BRIEF" decisions --json
   python3 - "$output" <<'PY'
 import json,sys
-v=json.loads(sys.argv[1]); linked,due=v["decisions"]
+v=json.loads(sys.argv[1]); due,linked=v["decisions"]  # a no-session row due today comes first
 assert linked["panel"]=="pane-a" and linked["n"]==2, v
 assert due["panel"]=="" and due["n"]==0 and v["backlog"]==1, v
 PY
@@ -219,4 +219,20 @@ PY
   run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][0]["question"])' "$BRIEF_DECISIONS"
   [ "$status" -eq 0 ]
   [[ "$output" == *"«한» cut"* ]]
+}
+
+@test "decisions: a no-session row due today is listed above older rows, newest first" {
+  ask 'Old session?' >/dev/null
+  ask 'Old hub?' --no-session --due "$today" >/dev/null
+  ask 'Newer session?' >/dev/null
+  sleep 0.01
+  ask 'New hub?' --no-session --due "$today" >/dev/null
+  run python3 "$BRIEF" decisions --json
+  python3 - "$output" <<'PY'
+import json,sys
+q=[r["question"] for r in json.loads(sys.argv[1])["rows"]]
+assert q==["New hub?","Old hub?","Old session?","Newer session?"], q
+PY
+  run python3 "$BRIEF" decisions
+  [[ "${lines[1]}" == *'New hub?'* ]]
 }

@@ -30,8 +30,11 @@
   brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
                             --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
+                            기한이 오늘까지인 --no-session 질문(허브 도착 등)은 그 자리에서 순찰을 돌려 데스크를
+                            깨운다(10분 간격 대신 1분에 한 번까지).
   brief decisions [--json|--check|--import-doc] [--all|--panel ID]
-                            열린 pane 또는 오늘까지 기한이 도래한 질문. --check 는 끊긴 문서 연결이 있으면 실패한다.
+                            열린 pane 또는 오늘까지 기한이 도래한 질문. 기한이 온 세션 없는 질문이 맨 위(새것부터)다.
+                            --check 는 끊긴 문서 연결이 있으면 실패한다.
                             --import-doc 은 기존 문서 질문을 한 번만 가져온다. 조회는 기록을 바꾸지 않는다.
   brief backlog [list|add|promote <ID>|drop <ID>]
                             나머지 질문 보관. add 는 ask 와 같은 필드, --expires YYYY-MM-DD 로 만료일을 지정한다.
@@ -1101,8 +1104,16 @@ def decision_event(state: dict, kind: str, item: dict) -> None:
                             "panel": item["panel"], "title": item["question"], "id": item["id"]})
     if caller_is_desk():  # 데스크가 쓴 변화: 데스크를 다시 깨우지 않는다(순찰의 조용한 줄)
         state["events"][-1]["by_desk"] = True
+    elif kind == "decision_changed" and external_due(item):
+        state["events"][-1]["external"] = True  # 세션 밖에서 온 오늘 결정: 순찰이 1분 간격으로 깨운다
     if kind == "backlog_expired":
         state["events"][-1]["line"] = f"보관 만료: {item['id']} {item['question']} (만료일 {item['expires']})"
+
+
+def external_due(r: dict) -> bool:
+    """A decision with no session (e.g. a hub arrival) that is due today or earlier."""
+    return not r["panel"] and not r["id"].startswith("legacy:") and bool(r.get("due")) \
+        and r["due"] <= datetime.date.today().isoformat()
 
 
 def decision_id(state: dict) -> str:
@@ -1246,6 +1257,10 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
             decision_event(state, "decision_changed", old)
             saved.append(dict(old))
     print(json.dumps(saved, ensure_ascii=False, indent=2))
+    if not backlog and any(external_due(r) for r in saved) and not caller_is_desk():
+        sys.stdout.flush()
+        with contextlib.suppress(Exception):  # 기록은 이미 남았다: 깨우기 실패는 다음 순찰이 잇는다
+            patrol(False)
 
 
 DECISION_MARK = re.compile(r"<!-- brief-decision:(a[0-9]+|[a-f0-9]+) panel:([A-Za-z0-9_-]*) -->")
@@ -1403,6 +1418,8 @@ def decision_view(data: dict | None = None) -> dict:
         r["answered_at"] = hhmm(t) if t > r.get("raised", r["created"]) else ""
         r["text"] = decision_line(r)
         (active if panel or (r["due"] and r["due"] <= today) else backlog).append(r)
+    # 세션 밖에서 온 오늘 결정은 맨 위에, 새것부터: pane 화살표가 없어 아래에 묻히면 아무도 못 본다
+    active.sort(key=lambda r: (0, -r.get("created", 0)) if external_due(r) else (1, 0))
     ids = {r["id"] for r in active}
     for text, _ in doc_rows:
         ident, panel, valid = decision_binding(text, plan)
@@ -2342,14 +2359,15 @@ def _patrol(read, inp=None):
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
     decision_events = reconcile_decisions(st, data, ss, now, read)
-    urgent = False
+    urgent = any(e.get("external") for e in st["pending"].values())  # 세션 밖에서 온 오늘 결정
     if inp and not first:  # 사용자 입력 신호: 데스크·sib 가 넣은 글이 아니라 사용자 입력일 때만 변화로 쌓는다
         panel, at = inp
         x = next((y for y in ss if y["panel"].lower() == panel.lower()), None)
         if x and panel.lower() != desk and turns(x)["input"] >= at - 30:
-            urgent = panel.lower() in decision_panels()
+            held = panel.lower() in decision_panels()
+            urgent = urgent or held
             ev = {"panel": x["panel"], "title": x["title"], "what": "input", "at": now}
-            if urgent:
+            if held:
                 ev["decision"] = True
             st["pending"][x["panel"] + ":input"] = ev
             log_event("input", x["panel"], x["title"])

@@ -93,6 +93,43 @@ woke() { grep -qi "\[agent\] \[message\] \[$DESK\] \[--from\] \[orch-patrol\]" "
   [ "$(grep -o '"by_desk": true' "$HOME/.local/share/cmux/decisions.json" | wc -l)" -eq 1 ]
 }
 
+notified() {  # the desk was last woken $1 seconds ago
+  python3 - "$HOME/.cache/cmux/brief-patrol.json" "$1" <<'EOF'
+import json, sys, time
+st = json.load(open(sys.argv[1])); st["notified"] = int(time.time()) - int(sys.argv[2])
+json.dump(st, open(sys.argv[1], "w"))
+EOF
+}
+
+@test "ask: a no-session decision due today wakes the desk at once, inside the 10-minute limit" {
+  seed '{}'
+  notified 120
+  BRIEF_PATROL_MIN=10 run python3 "$BRIEF" ask --no-session "hub mail: approve?" --option yes --option no \
+    --recommendation yes --due "$(date +%F)"
+  [ "$status" -eq 0 ]
+  woke
+}
+
+@test "ask: a session question keeps the 10-minute pacing; a no-session one without a due date does not wake" {
+  seed '{}'
+  notified 120
+  CMUX_PANEL_ID="$A" BRIEF_PATROL_MIN=10 python3 "$BRIEF" ask "session q?" --option a --recommendation a >/dev/null
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" ask --no-session "later?" --option a --recommendation a >/dev/null
+  ! woke || false
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" patrol
+  ! woke || false
+}
+
+@test "patrol: a pending no-session decision due today wakes after 1 minute, not 10" {
+  seed '{"decision:e3":{"event_id":"e3","what":"decision_changed","at":1,"panel":"","title":"q","id":"a3","external":true}}'
+  notified 30
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" patrol
+  ! woke || false
+  notified 61
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" patrol
+  woke
+}
+
 @test "patrol: closing the previous desk's pane is quiet" {
   python3 - "$A" "$HOME" <<'EOF'
 import json, os, sys
