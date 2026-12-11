@@ -211,3 +211,12 @@ r=json.load(open(sys.argv[1]))["items"]
 assert len(r)==8 and len({x["id"] for x in r})==8
 PY
 }
+
+@test "ask: a question cut inside a UTF-8 character is stored, not an encode error" {
+  run python3 "$BRIEF" ask "$(printf 'Subject: \xc2\xab\xed\x95\x9c\xc2\xbb cut \xed\x95')" --no-session --option A --recommendation A
+  [ "$status" -eq 0 ]
+  [[ "$output" != *UnicodeEncodeError* ]] || false
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][0]["question"])' "$BRIEF_DECISIONS"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"«한» cut"* ]]
+}
