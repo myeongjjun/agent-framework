@@ -123,13 +123,13 @@ EOF
 @test "ask --order: an order wakes the desk at once and reaches it in the patrol row, never typed into its input" {
   seed '{}'
   notified 120
-  BRIEF_PATROL_MIN=10 run python3 "$BRIEF" ask --no-session --order "a2ahub read x1 --via orchestrator" \
+  BRIEF_PATROL_MIN=10 run python3 "$BRIEF" ask --no-session --order "widgethub read x1" \
     "hub arrival (auto mode)" --option run --recommendation run
   [ "$status" -eq 0 ]
   woke
   ! grep -q '\[send\]' "$STUB/calls" || false
   run python3 "$BRIEF" patrol --read
-  [[ "$output" == *'"ev":"decision_changed"'*'"order":"a2ahub read x1 --via orchestrator"'* ]] || false
+  [[ "$output" == *'"ev":"decision_changed"'*'"order":"widgethub read x1"'* ]] || false
   run python3 "$BRIEF" ask --order "x" "session order?" --option a --recommendation a
   [ "$status" -ne 0 ]
 }
