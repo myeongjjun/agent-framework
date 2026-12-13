@@ -5,7 +5,7 @@
 - **Status**: Active
 - **Scope**: `agent-framework` (L1, public) — every tracked file and every commit message
 - **Created**: 2026-11-24
-- **Last Verified**: 2026-11-25
+- **Last Verified**: 2026-12-14
 
 ## Description
 
@@ -21,8 +21,8 @@ Knowledge that must last is kept as code and tests (behaviour) and as ACP
 decisions and constraints (rules). Commit messages and long design notes
 are not where it lives.
 
-Agents follow the same layers. L1 defines agents every machine can use (the desk, the committee, its
-members); an agent for one job or one environment is defined in L2 or L3, and L1 reaches it only through
+Agents follow the same layers. L1 defines agents every machine can use (the desk and the agent-scout
+seats, ADR-013); an agent for one job or one environment is defined in L2 or L3, and L1 reaches it only through
 the local profile.
 
 The test for one sentence: would it still be true and useful on another

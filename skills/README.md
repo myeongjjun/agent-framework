@@ -13,7 +13,7 @@ directory owned by another layer is preserved.
 | `codex` | Codex delegation in a visible sib pane | `sib` + `cmux` + `codex` |
 | `dispatch` | Single-agent sibling launch via sib, placed in the workspace matching the task's workdir | `sib` + `cmux` |
 | `collab` | Dual-agent same-task cross-review in sib worktrees, merge via `agent-promote.sh` | `sib` + `cmux` + `git` |
-| `agent-scout` | Committee discovery by quorum or evaluation of user-made drafts; form selection, trials, user-approved installation and role measurement (`bin/agent-scout`) | Python 3 + `sib` + `cmux`, `claude`, `codex` |
+| `agent-scout` | Weekly proposal by one seat or scene evaluation of user-made drafts; form selection, trials, user-approved installation and role measurement (`bin/agent-scout`) | Python 3 + `sib` + `cmux`, `claude`, `codex` |
 | `pane-msg` | Deterministic message delivery to an already-open cmux pane (resolve → gate → verified send); placement reuse-or-create verdicts | `cmux` + `jq` |
 
 ## What's NOT here

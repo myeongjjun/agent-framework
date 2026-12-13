@@ -108,7 +108,7 @@ flat() { tr '\n' ' ' | tr -s ' '; }   # one line, so a sentence can be matched a
   one=$(flat <<<"$output")
   [[ "$one" == *"lower layers (L2 persona, L3 domain pack) may hold same-named hooks, skills, scripts or agents"* ]] || false
   [[ "$one" == *"layer drift is possible"* ]] || false
-  [[ "$one" == *'If no entry that is on covers layer drift, add one line to `결정 필요`: propose a drift-check agent through `/agent-scout`, with this session as evidence.'* ]] || false
+  [[ "$one" == *'If no entry that is on covers layer drift, add one line to `결정 필요`: propose a drift-check agent, with this session as evidence.'* ]] || false
 }
 
 @test "orch-local seed: the two migrated entries, in the new format, off until a text is filled in" {

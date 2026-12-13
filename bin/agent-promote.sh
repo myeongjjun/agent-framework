@@ -30,7 +30,7 @@
 #
 # No deploy by default for an agent under evaluation:
 #   A changed agents/<name>.md whose <name> has an `evaluate` line in the
-#   committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
+#   agent roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
 #   is under evaluation: post-merge hooks are skipped as with --no-deploy and
 #   the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
 #
@@ -74,7 +74,7 @@ Refuses:
 
 No deploy by default:
   A changed agents/<name>.md whose <name> has an `evaluate` line in the
-  committee roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
+  agent roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
   is under evaluation: post-merge hooks are skipped as with --no-deploy and
   the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
 
@@ -247,7 +247,7 @@ RISKS="$(scan_risks)"
 ROSTER="${AGENT_PROMOTE_ROSTER:-$HOME/.config/cmux/orch-roster.md}"
 
 # Prints "<path> (last evaluate: <verdict>, <ref>)" for each changed agent
-# definition that the committee roster has evaluated.
+# definition that the agent roster has evaluated.
 under_evaluation() {
   local f name last
   [[ -f "$ROSTER" ]] || return 0
@@ -304,7 +304,7 @@ EOF
 
 if [[ -n "$EVALUATED" ]]; then
   echo ""
-  echo "Agent definitions under committee evaluation (roster: ${ROSTER}):"
+  echo "Agent definitions under evaluation (roster: ${ROSTER}):"
   printf '%s\n' "$EVALUATED"
   if (( FORCE_DEPLOY )); then
     echo "  --deploy given: post-merge hooks will run (the user approved this deployment)"
@@ -437,7 +437,7 @@ echo "  new commit:    ${NEW_SHA}"
 echo "  files merged:  ${CHANGED_FILE_COUNT}"
 echo "  wips squashed: ${WIP_COUNT}"
 if [[ -n "$EVALUATED" ]] && (( NO_DEPLOY )); then
-  info "Deploy skipped: an agent definition under committee evaluation changed. Deploy after approve and the user's OK."
+  info "Deploy skipped: an agent definition under evaluation changed. Deploy after its scenes pass and the user's OK."
 elif (( NO_DEPLOY )); then
   info "Deploy skipped (--no-deploy). Run deployment after approval."
 fi

@@ -321,27 +321,16 @@ if [[ -d "${CMUX_SRC}" ]]; then
   done
   [[ -d "${ORCH_DATA}/.git" ]] || run git -C "${ORCH_DATA}" init -q
 
-  # Committee member panes (agent-scout) run unattended in folders under the
-  # pane root. sib pre-trusts a folder for Claude and Codex only when it is
-  # under $HOME and matches its allowlist, so list `<root>/*` there.
-  PANE_ROOT_OLD="/private/tmp/agent-scout"     # pre-2026-11 default: outside $HOME, never trusted
+  # agent-scout seat panes run unattended in folders under the pane root. sib
+  # pre-trusts a folder for Claude and Codex only when it is under $HOME and
+  # matches its allowlist, so list `<root>/*` there.
   # shellcheck disable=SC2088  # a literal `~/` pattern: sib expands it
   PANE_ROOT_PAT="~/.local/share/cmux/hr/panes/*"
   SIB_TRUST="${XDG_CONFIG_HOME:-${HOME}/.config}/sib/trusted-dirs"
-  committee="${ORCH_DATA}/agent-committee.md"
-  if [[ -f "${committee}" ]] && grep -qE "^- root: ${PANE_ROOT_OLD}([[:space:]]|$)" "${committee}"; then
-    if (( DRY_RUN == 1 )); then
-      printf '  [dry-run] committee pane root %s → %s\n' "${PANE_ROOT_OLD}" "${PANE_ROOT_PAT%/\*}"
-    else
-      sed "s#^- root: ${PANE_ROOT_OLD}\$#- root: ${PANE_ROOT_PAT%/\*}#; s#^- root: ${PANE_ROOT_OLD}[[:space:]].*#- root: ${PANE_ROOT_PAT%/\*}#" \
-        "${committee}" > "${committee}.tmp" && mv -f "${committee}.tmp" "${committee}"
-      ok "committee pane root ${PANE_ROOT_OLD} → ${PANE_ROOT_PAT%/\*} (sib cannot pre-trust outside \$HOME)"
-    fi
-  fi
   # The office (brief) hands role art to one Codex pane at a time, in a job
   # folder under ~/.local/share/cmux/office-art/jobs; it is unattended too.
   # shellcheck disable=SC2088  # literal `~/` patterns: sib expands them
-  for entry in "${PANE_ROOT_PAT}|agent-scout committee member panes" \
+  for entry in "${PANE_ROOT_PAT}|agent-scout seat panes" \
                "~/.local/share/cmux/office-art/jobs/*|brief office art panes"; do
     pat="${entry%%|*}" what="${entry#*|}"
     pat_re="$(printf '%s' "${pat}" | sed 's/[.*]/\\&/g')"

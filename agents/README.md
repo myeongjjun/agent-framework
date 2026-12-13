@@ -12,9 +12,9 @@ restricted tools, and (optionally) a specific model. They can be:
 2. **Invoked as a subagent** via the `Agent` tool with
    `subagent_type=<name>` from another claude session
 
-`orch` is a dedicated main-session identity, not a subagent. Committee members
-run on sib panes; Codex members receive the definition in their brief because
-Codex has no `--agent` option. Runner and model assignments come from the committee config.
+`orch` is a dedicated main-session identity, not a subagent. The agent-scout seats
+run on sib panes; a Codex seat receives the definition in its brief because
+Codex has no `--agent` option. Runner and model assignments come from `~/.config/cmux/agent-scout.md`.
 
 Source format follows the official spec:
 <https://code.claude.com/docs/en/sub-agents>
@@ -46,17 +46,12 @@ Each file MUST sit at the top level of `agents/`, not in a subdirectory.
 | Agent | Purpose |
 |---|---|
 | `orch` | cmux session desk, launched through `sib spawn --agent orch` by `cmux/morning-brief.sh`. |
-| `scout-pstack`, `scout-jobs`, `scout-portfolio` | The agent scouting committee (`skills/agent-scout`, `agent-scout convene`): members on different models with different approaches (pstack mining, jobs-to-be-done, portfolio gap). A candidate passes by quorum; a non-member judge grades blind; members are reviewed from the records. These three sit in convene only. |
-| `scout-form`, `scout-replay`, `scout-safety` | The three seats of `agent-scout evaluate`, one round per draft, all reading the user's own words: form (the smallest form and what to delete), replay (plays the draft on the desk's scenes; code grades pass/fail), safety (only for a draft that can write). |
+| `scout-pstack` | The propose seat of `agent-scout propose`: once a week it names at most 3 candidates from the work history; the user picks. |
+| `scout-replay` | The replay seat of `agent-scout evaluate`: plays a draft on the desk's scenes; code grades pass/fail. |
 
-Retired definitions are deleted, not archived; git history keeps them.
-`scout-redteam` was replaced by `scout-safety` in f8bfbd2 and its file
-removed afterwards (`git log -- agents/scout-redteam.md`).
-`scout-craft` (reader test) was merged into `scout-form` when evaluate became one
-round; its file is in git history (`git log -- agents/scout-craft.md`).
-
-The members, their models and rounds are set in `~/.config/cmux/agent-committee.md`
-(seed: `cmux/seeds/agent-committee.md`).
+Retired definitions are deleted, not archived; git history keeps them
+(`git log --diff-filter=D -- 'agents/scout-*.md'`). The seats and their models are set in
+`~/.config/cmux/agent-scout.md` (seed: `cmux/seeds/agent-scout.md`).
 
 Agents that `agent-scout` makes from local history are not here. They start as drafts in
 `~/.local/share/cmux/hr/agents/` (local, may hold company context; pre-install drafts only).

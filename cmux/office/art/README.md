@@ -23,7 +23,7 @@ Token use is shown as light: each worker's bulb is drawn by the page; the power 
 Batteries: battery-0.svg through battery-4.svg (32×16), empty red tip to four green cells — what is left of a plan's limit.
 
 ## Role props
-A worker that runs as an agent definition (a committee member pane, or `claude --agent X`) gets a 40×40 prop on its desk.
+A worker that runs as an agent definition (an agent-scout pane, or `claude --agent X`) gets a 40×40 prop on its desk.
 Props are not in this repo: the office server asks Codex for missing ones (`art_step` in `cmux/brief`, one `sib spawn --codex` pane at a time, each role at most once a day).
 The pane gets `task.md` with this style and the role's description, writes `<role>.svg`, and is closed once every file passes the check.
 Check: SVG XML with a viewBox, 4 KB or less, no text, image, style, script, foreignObject, external URL or event attribute.

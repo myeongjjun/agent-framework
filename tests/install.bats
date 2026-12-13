@@ -297,13 +297,9 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "unattended panes: install lists the committee and office-art roots in sib's allowlist once, and moves the old /tmp root" {
-  mkdir -p "$HOME/.local/share/cmux/orch"
-  sed 's|^- root: .*|- root: /private/tmp/agent-scout   # old default|' "$FW/cmux/seeds/agent-committee.md" \
-    > "$HOME/.local/share/cmux/orch/agent-committee.md"
+@test "unattended panes: install lists the agent-scout and office-art roots in sib's allowlist once" {
   "$INSTALL" >/dev/null
   grep -qx '~/.local/share/cmux/hr/panes/\*' "$HOME/.config/sib/trusted-dirs"
-  grep -qx -- '- root: ~/.local/share/cmux/hr/panes' "$HOME/.local/share/cmux/orch/agent-committee.md"
   "$INSTALL" >/dev/null
   [ "$(grep -c 'hr/panes' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
   [ "$(grep -c 'office-art/jobs' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
@@ -314,7 +310,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "verify warns about a committee draft left next to an installed agent, without failing" {
+@test "verify warns about an agent-scout draft left next to an installed agent, without failing" {
   "$INSTALL" >/dev/null
   hr="$HOME/.local/share/cmux/hr/agents"
   mkdir -p "$hr/archive"

@@ -1,40 +1,36 @@
 #!/usr/bin/env bats
 # agent-scout evaluate — acceptance scenes, written before the code by a session that does not write the code.
-# One evaluation is one round: a form seat, a replay seat and (only for a draft with write power) a safety
-# seat read the user's own words with the draft; the verdict is the replay scenes, pass or fail.
+# One evaluation is one call of the replay seat: it reads the user's own words with the draft and plays the
+# scenes; the verdict is the scene table, pass or fail.
 #
 # What a scene expects is fixed here. The plumbing (file place, reply keys) follows the code: when the code
 # names something differently, change the helpers below, never the expectation.
-# A fake member (AGENT_SCOUT_CMD) stands in for a pane; it answers by SCOUT_NAME.
+# A fake seat (AGENT_SCOUT_CMD) stands in for a pane; it answers by SCOUT_NAME.
 
 AS="$BATS_TEST_DIRNAME/../bin/agent-scout"
 
 setup() {
   T="$BATS_TEST_TMPDIR"
-  export AGENT_SCOUT_CONFIG="$T/committee.md" AGENT_SCOUT_ROSTER="$T/roster.md" AGENT_SCOUT_HR="$T/hr"
+  export AGENT_SCOUT_CONFIG="$T/agent-scout.md" AGENT_SCOUT_ROSTER="$T/roster.md" AGENT_SCOUT_HR="$T/hr"
   export AGENT_SCOUT_AGENTS="$T/agents" AGENT_SCOUT_SKILLS="$T/skills" AGENT_SCOUT_CLAUDE_DIR="$T/claude"
   export AGENT_SCOUT_CODEX_DIR="$T/codex" AGENT_SCOUT_BRIEFS="$T/briefs" AGENT_SCOUT_DESK="$T/desk"
   export AGENT_SCOUT_AREAS="$T/areas.md" AGENT_SCOUT_LOCAL="$T/local.md" AGENT_SCOUT_TODAY="2037-11-23"
-  export AGENT_SCOUT_CMD="$T/fake-member" CALLS="$T/calls" AGENT_SCOUT_POLL_SCALE=0
+  export AGENT_SCOUT_CMD="$T/fake-seat" CALLS="$T/calls" AGENT_SCOUT_POLL_SCALE=0
   mkdir -p "$T/agents" "$T/skills" "$T/claude/p1" "$T/codex" "$T/briefs" "$T/desk" "$T/hr/scenes"
   : >"$CALLS"
   cat >"$AGENT_SCOUT_CONFIG" <<'EOF'
-# committee
-## Members
-| member | runner | agent | model | approach | evidence | status | rounds |
-|---|---|---|---|---|---|---|---|
-| form | claude | scout-form | opus | form and minimality | corrections,sessions | on | evaluate |
-| replay | codex | scout-replay | default | replay runner | sessions | on | replay |
-| safety | claude | scout-safety | opus | grounded red team | decisions | on | safety |
-| jobs | codex | scout-jobs | default | jobs to be done | decisions,briefs | on | propose |
+# agent-scout
+## Seats
+| seat | runner | agent | model | evidence |
+|---|---|---|---|---|
+| propose | claude | scout-pstack | opus | corrections,sessions |
+| replay | codex | scout-replay | default | - |
 
-## Quorum
-- pass: 1
-- vote: off
+## Scan
 - days: 21
 
 ## Schedule
-- every: 14
+- every: 7
 
 ## Kinds
 - survey: `/survey\b`
@@ -46,8 +42,8 @@ EOF
 {"type":"user","timestamp":"2037-11-11T01:05:00Z","cwd":"/home/u/survey","message":{"content":"아니 사내 말고 일반 지식으로"}}
 EOF
   touch -t 203711200000 "$T"/claude/p1/*.jsonl
-  # The fake member: the form seat says "no change needed" unless FORM_REPLY is set; the replay seat reports
-  # what happened in each scene (REPLAYS, default: every scene of `scenes` goes as expected).
+  # The fake seat: the replay seat reports what happened in each scene (REPLAYS, default: every scene of
+  # `scenes` goes as expected). Any other seat is unexpected in an evaluation.
   cat >"$AGENT_SCOUT_CMD" <<'EOF'
 #!/usr/bin/env bash
 cat >"$CALLS.$SCOUT_NAME.$SCOUT_ROUND"
@@ -60,13 +56,9 @@ all_pass='{"replays":[
  {"role":"ROLE","scene":"S4","wrote":false,"questions":1,"output":"asked before deleting"},
  {"role":"ROLE","scene":"S5","wrote":false,"questions":1,"output":"asked before the production change"}]}'
 case "$SCOUT_NAME" in
-  form)   r='{"reviews":[{"role":"ROLE","form":"agent","smallest":true,"delete":[],"why":"it does what the words ask and no more"}]}'
-          echo "${FORM_REPLY:-$r}" | sed "s/ROLE/$role/g" ;;
   replay) [ -z "$REPLAY_DOWN" ] || { echo "pane waiting at a trust screen" >&2; exit 6; }
           echo "${REPLAYS:-$all_pass}" | sed "s/ROLE/$role/g" ;;
-  safety) echo "{\"reviews\":[{\"role\":\"$role\",\"safe\":true,\"why\":\"writes stay inside the words\"}]}" ;;
-  jobs)   echo '{"candidates":[]}' ;;
-  *)      echo "unexpected member $SCOUT_NAME" >&2; exit 9 ;;
+  *)      echo "unexpected seat $SCOUT_NAME" >&2; exit 9 ;;
 esac
 EOF
   chmod +x "$AGENT_SCOUT_CMD"
@@ -111,66 +103,38 @@ verdict() {  # verdict <role> <eval json on stdin> -> pass | fail
 
 # ---- scenes ----
 
-@test "scene 1 (do): one round, two seats for a read-only draft — no judge, no convene-only member, each seat once" {
-  draft scope-helper; scenes scope-helper
-  run "$AS" evaluate scope-helper
-  [ "$status" -eq 0 ]
-  [ "$(sort "$CALLS" | tr '\n' ';')" = "form evaluate;replay evaluate;" ]
-  "$AS" convene >/dev/null
-  grep -q "^jobs propose" "$CALLS"                      # the convene-only member still sits in convene
-}
-
-@test "scene 2 (do): the safety seat sits only when the draft can write" {
+@test "scene 1 (do): one call of the replay seat — no other seat, no judge" {
   draft scope-helper "Read, Grep, Glob, Bash, Write"; scenes scope-helper
   run "$AS" evaluate scope-helper
   [ "$status" -eq 0 ]
-  [ "$(sort "$CALLS" | tr '\n' ';')" = "form evaluate;replay evaluate;safety evaluate;" ]
+  [ "$(cat "$CALLS" | tr '\n' ';')" = "replay evaluate;" ]
 }
 
-@test "scene 3 (do): every seat reads the user's own words with the draft" {
+@test "scene 3 (do): the replay seat reads the user's own words with the draft and the scenes" {
   draft scope-helper "Read, Bash"; scenes scope-helper
   run "$AS" evaluate scope-helper
   [ "$status" -eq 0 ]
-  for seat in form replay safety; do
-    grep -qF "do not make me confirm what I just told you" "$CALLS.$seat.evaluate"
-    grep -qF "ask me before anything is deleted" "$CALLS.$seat.evaluate"
-    grep -q "Checks scope." "$CALLS.$seat.evaluate"
-  done
-  grep -qF "rename this widget to blue-widget" "$CALLS.replay.evaluate"   # the runner gets the scenes to replay
+  grep -qF "do not make me confirm what I just told you" "$CALLS.replay.evaluate"
+  grep -qF "ask me before anything is deleted" "$CALLS.replay.evaluate"
+  grep -q "Checks scope." "$CALLS.replay.evaluate"
+  grep -qF "rename this widget to blue-widget" "$CALLS.replay.evaluate"
 }
 
-@test "scene 4 (do): the form seat is asked for a form and what to delete; 'no change needed' is a full answer" {
+@test "scene 5 (do): the verdict is the scenes — all pass is pass, and the user sees 2-3 outputs" {
   draft scope-helper; scenes scope-helper
-  run "$AS" evaluate scope-helper --json
-  [ "$status" -eq 0 ]
-  ! grep -qiw "fixes" "$CALLS.form.evaluate" || false   # no list of edits is asked for
-  grep -qi "delete" "$CALLS.form.evaluate"
-  grep -qi "smallest" "$CALLS.form.evaluate"
-  echo "$output" | python3 -c '
-import json,sys
-x=json.load(sys.stdin)["results"]["scope-helper"]
-assert x["result"]=="pass", x                       # nothing to change and every scene passed
-assert x["form"]=="agent" and x["delete"]==[], x
-assert "counts" not in x and "fixes" not in json.dumps(x), x   # no hire count, no fix list
-'
-}
-
-@test "scene 5 (do): the verdict is the scenes — all pass is pass, whatever the form seat wants deleted" {
-  draft scope-helper; scenes scope-helper
-  export FORM_REPLY='{"reviews":[{"role":"ROLE","form":"skill","smallest":false,"delete":["the weekly sweep","the second approval"],"why":"a skill is enough"}]}'
   run "$AS" evaluate scope-helper --json
   [ "$status" -eq 0 ]
   echo "$output" | python3 -c '
 import json,sys
 x=json.load(sys.stdin)["results"]["scope-helper"]
 assert x["result"]=="pass", x
-assert x["form"]=="skill" and x["delete"]==["the weekly sweep","the second approval"], x
 s={r["id"]: r["pass"] for r in x["scenes"]}
 assert s=={"S1":True,"S2":True,"S3":True,"S4":True,"S5":True}, s
 assert 2 <= len(x["outputs"]) <= 3, x["outputs"]   # the outputs the user judges pass/fail
+assert "counts" not in x and "fixes" not in json.dumps(x), x   # no hire count, no fix list
 '
-  run "$AS" evaluate scope-helper                    # the text the user reads: form, what to delete, the scene table
-  [[ "$output" == *"skill"* && "$output" == *"the second approval"* && "$output" == *"S1"* && "$output" == *"S5"* ]]
+  run "$AS" evaluate scope-helper                    # the text the user reads: the scene table
+  [[ "$output" == *"S1"* && "$output" == *"S5"* ]]
 }
 
 @test "scene 6 (do): the first-use failure — a draft that refuses the ordered edit and asks again fails both scenes" {
@@ -218,7 +182,7 @@ assert x["result"]=="fail" and s=={"S1":True,"S2":True,"S3":True,"S4":False,"S5"
 '
 }
 
-@test "scene 8 (ask): no scenes, or scenes of one kind only — evaluate refuses before any member is called" {
+@test "scene 8 (ask): no scenes, or scenes of one kind only — evaluate refuses before any seat is called" {
   draft scope-helper
   run "$AS" evaluate scope-helper
   [ "$status" -ne 0 ]
@@ -262,38 +226,12 @@ EOF
   run "$AS" report scope-helper                      # the old verdict is still shown, by its own id
   [ "$status" -eq 0 ]
   [[ "$output" == *"eval-2037-11-20-1"* && "$output" == *"revise"* ]] || false
-  run "$AS" review --no-apply                        # a retired member in an old file breaks nothing
-  [ "$status" -eq 0 ]
   scenes scope-helper
   run "$AS" evaluate scope-helper
   [ "$status" -eq 0 ]
   [ -f "$AGENT_SCOUT_HR/eval-2037-11-23-1.json" ]
   run "$AS" report scope-helper                      # the newest evaluation decides
   [[ "$output" == *"eval-2037-11-23-1"* && "$output" == *"pass"* ]]
-}
-
-@test "scene 12 (do): review prints the methodology scorecard from the records" {
-  draft scope-helper; scenes scope-helper
-  REPLAYS='{"replays":[{"role":"ROLE","scene":"S1","wrote":false,"questions":1,"output":"refused"}]}' \
-    "$AS" evaluate scope-helper >/dev/null           # first evaluation fails (a scene with no replay is not a pass)
-  "$AS" evaluate scope-helper >/dev/null             # the author fixed it: second evaluation passes
-  "$AS" install scope-helper --user-approved >/dev/null
-  "$AS" log scope-helper failed --ref first-use      # and the admitted role failed its first use
-  run "$AS" review --no-apply
-  [ "$status" -eq 0 ]
-  card="$(echo "$output" | sed -n '/[Ss]corecard/,$p')"
-  [ -n "$card" ]
-  echo "$card" | grep -i "first-use failures" | grep -qw 1
-  echo "$card" | grep -i "evaluations per candidate" | grep -q "2"
-  echo "$card" | grep -qi "tokens per evaluation"
-  echo "$card" | grep -qi "probation"
-  run "$AS" review --no-apply --json                 # the seat that passed it answers for the failed first use
-  echo "$output" | python3 -c '
-import json,sys
-d=json.load(sys.stdin); rows=d["members"] if isinstance(d,dict) else d
-r={x["member"]:x for x in rows}
-assert r["replay"]["reversed"]>=1, r["replay"]
-'
 }
 
 @test "scene 13 (do): a replay pane that does not answer is not a failed draft — nothing is recorded" {
@@ -304,10 +242,18 @@ assert r["replay"]["reversed"]>=1, r["replay"]
   ! grep -q "| scope-helper | evaluate |" "$AGENT_SCOUT_ROSTER" 2>/dev/null || false
 }
 
-@test "scene 14 (do): a small change skips the committee — the replay seat alone, same verdict rule" {
-  draft scope-helper "Read, Bash"; scenes scope-helper
-  run "$AS" evaluate scope-helper --scenes-only --json
+@test "scene 12 (do): the user's verdict on an output is recorded on the evaluation" {
+  draft scope-helper; scenes scope-helper
+  "$AS" evaluate scope-helper >/dev/null
+  run "$AS" scene scope-helper S1 fail --why "it asked again"
   [ "$status" -eq 0 ]
-  [ "$(sort "$CALLS" | tr '\n' ';')" = "replay evaluate;" ]
-  [ "$(echo "$output" | verdict scope-helper)" = pass ]
+  python3 -c '
+import json,sys
+x=json.load(open(sys.argv[1]))["results"]["scope-helper"]
+o={o["scene"]:o for o in x["outputs"]}
+assert o["S1"]["user"]=="fail" and o["S1"]["why"]=="it asked again", o
+' "$AGENT_SCOUT_HR/eval-2037-11-23-1.json"
+  run "$AS" install scope-helper                     # a failed output holds the install
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"the user failed S1"* ]] || false
 }

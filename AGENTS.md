@@ -55,7 +55,7 @@ override what an upper layer installs.
 | `~/.local/bin/req-lint` | requirement-sentence checker (RFC 2119 + ASD-STE100) |
 | `~/.local/bin/sib` | cmux sibling-agent launcher (git-worktree opt-in via `--worktree`) |
 | `~/.local/bin/agent-promote.sh` | squash-merge a sib worker branch into the base session's branch |
-| `~/.local/bin/agent-scout` | agent scouting committee: find, define and install the agents this machine needs |
+| `~/.local/bin/agent-scout` | weekly agent proposal, scene test and user-approved install of the agents this machine needs |
 | `~/.local/bin/cmux-automations-merge` | merge a layer's cmux automation rules into `~/.cmuxterm/automations.json` by rule id |
 | `~/.local/bin/l1-leak-check` | find this machine's own words in L1 before they go public |
 | `~/.local/bin/launchd-job` | register a per-user launchd job under a name macOS can show |
@@ -74,7 +74,7 @@ override what an upper layer installs.
 | `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
 | `~/.config/cmux/morning-brief.d/desk-usage.sh` | morning check: records each finished day's `brief desk-usage` in `~/.local/share/cmux/desk-usage/days.jsonl` and hands the desk one line about yesterday (cost against the earlier median, 3-day trend, largest part, flags) |
 | `~/.local/bin/outside-material`, `~/.config/cmux/morning-brief.d/outside-material.sh` | outside reading on a schedule: a daily list of every new first-party post (sources seeded from `cmux/seeds/outside-sources.md`) and a weekly topic search over the local scope (`outside-scope.md`), both into the "observe" ring of `~/.local/share/cmux/outside-material/observations.md`. The tool says what is due or stalled and prints the one-shot session brief (`cmux/outside-material-{daily,weekly}.md`); the morning check hands the desk one line. It fetches nothing itself |
-| `~/.claude/agents/{orch,scout-form,scout-jobs,scout-portfolio,scout-pstack,scout-replay,scout-safety}.md` | agent definitions (copied): the desk and the agent-scout committee members |
+| `~/.claude/agents/{orch,scout-pstack,scout-replay}.md` | agent definitions (copied): the desk and the two agent-scout seats (propose, replay) |
 | `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); `~/.config/cmux/` files are symlinks, `brief` is a copy of the committed `cmux/brief` (an edit reaches the desk after commit + install) |
 | `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |
 | `~/.config/sib/trusted-dirs` | appended patterns for unattended agent-scout and office-art pane folders |

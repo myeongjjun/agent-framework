@@ -117,7 +117,7 @@ tail_text="$(screen_tail)"
 
 # Codex start screens that are not its input box. Their option list uses the
 # input box's '›', and any key picks an option: Enter on the update screen
-# runs `brew upgrade` and ends the pane (11-24: three committee members never
+# runs `brew upgrade` and ends the pane (11-24: three agent panes never
 # got their task); on the hooks-review screen it may trust hooks. Never type
 # into them — the user answers them.
 start_screen=""

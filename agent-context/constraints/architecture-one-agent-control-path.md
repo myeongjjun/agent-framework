@@ -3,16 +3,16 @@
 - **Category**: architecture
 - **Severity**: High
 - **Status**: Active
-- **Scope**: All personas, every model (Codex, Claude, later ones), every use (solo, collab, committee)
+- **Scope**: All personas, every model (Codex, Claude, later ones), every use (solo, collab, agent-scout seats)
 - **Created**: 2026-11-23
-- **Last Verified**: 2026-11-25
+- **Last Verified**: 2026-12-14
 
 ## Description
 
 Agents on this machine are controlled in exactly one way. "Control" is the
 whole loop around an agent: start it, see it, send it work, stop it, and
 receive its report. The model (Codex or Claude) and the use (one worker,
-a `/collab` pair, a committee) do not get their own way. They only differ
+a `/collab` pair, the agent-scout seats) do not get their own way. They only differ
 in what is sent through the one way.
 
 Today the one way is `sib` on cmux panes: `sib spawn` (start),
@@ -80,13 +80,13 @@ Manual review checklist:
 |---|---|
 | R1 | manual: grep above; classify each path by the kinds in `docs/agent-control-one-path.md` §3 |
 | R2 | manual: each path kind in the doc §3 table names its start/watch/message/stop/report |
-| R3 | manual: same-group members (committee, `/collab`) start through the same command |
+| R3 | manual: same-group members (agent-scout seats, `/collab`) start through the same command |
 | R4 | manual: review of any new launcher, skill or script that runs a model |
 | R5 | manual: migration plan when the control tool changes |
 | R6 | manual: `hooks/general/guard-codex-exec.sh` blocks the Codex case; other cases manual |
 | R7 | manual: each `claude -p` site meets the Exceptions conditions |
 | R8 | manual: subagents are visible in the parent pane and stopped with it |
-| R9 | manual: committee and `/collab` members start through the same command |
+| R9 | manual: agent-scout seats and `/collab` members start through the same command |
 | R10 | manual: each measurement site runs in the OS sandbox with stub CLIs and a temp workdir |
 | R11 | manual: the table in "Review of the exceptions" has a row for every exception |
 | R12 | manual: weekly measure (plan step 1a) reports a fired trigger as a `brief note` |

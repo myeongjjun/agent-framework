@@ -197,7 +197,7 @@ EOF
 # boundary case: a background mention (MCP), an exclusion (WidgetDB 가 아닌 / 밖), a negation
 # ("push 는 하지 않음") and a word inside a file name (doc-scope-checker → scope).
 Q_MCP="측정 샌드박스(scripts/probe.py:10)가 claude -p 를 --setting-sources project 와 --strict-mcp-config 로 부르는데, MCP 는 막히지만 플러그인의 SessionStart·Stop 훅은 여전히 뜬다. 이 측정 호출에서 플러그인 훅도 뜨지 않게 고쳐야 하는가, 그대로 두는가? 고친다면 새 세션에 배치한다."
-Q_CH="에이전트 발굴 도구 세션이 묻습니다: 오늘 위원회에서 WidgetDB 가 아닌 통과 후보가 없습니다. drift-checker 는 위원 2명이 지지했지만 심판이 '반복되는 필요가 아니다'라며 적합 0점을 줘 보류입니다. 끝까지 만들어 설치하고 한 번 불러 볼 WidgetDB 밖 후보를 무엇으로 할까요? 선택지: 1) 범위 확인자(세션 권장) 2) drift-checker(심판 보류를 풀고 설치, 수습 7일) 3) 둘 다 하지 않음(WidgetDB 초안과 위원 평가만)"
+Q_CH="에이전트 발굴 도구 세션이 묻습니다: 오늘 발굴에서 WidgetDB 가 아닌 통과 후보가 없습니다. drift-checker 는 제안 2건이 지지했지만 검토자가 '반복되는 필요가 아니다'라며 적합 0점을 줘 보류입니다. 끝까지 만들어 설치하고 한 번 불러 볼 WidgetDB 밖 후보를 무엇으로 할까요? 선택지: 1) 범위 확인자(세션 권장) 2) drift-checker(검토 보류를 풀고 설치, 수습 7일) 3) 둘 다 하지 않음(WidgetDB 초안과 초안 평가만)"
 Q_PUSH="에이전트 발굴 도구 세션이 묻습니다: L2 저장소 ~/persona 에 새 에이전트 정의 2개(agents/doc-scope-checker.md, agents/drift-checker.md)가 커밋되지 않은 채 있습니다. 그 저장소에는 git 규칙 제약이 없습니다. 선택지: 1) 두 파일만 main 에 로컬 커밋하고 push 는 하지 않음. 이 규칙을 /acp-constraint 로 그 저장소에 남겨 다음부터 묻지 않게 함(세션 권장) 2) 커밋하지 않고 파일만 둠(커밋은 사용자가)"
 
 @test "keyword-only hand-offs: the three now reach the model and get a decision" {

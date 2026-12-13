@@ -30,7 +30,7 @@ canvas{display:block;position:fixed;inset:0}
  padding:7px 10px;font-size:12px;max-width:420px;pointer-events:none}
 #tip .m{color:var(--muted)}
 #toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);display:none;background:#2a2520;color:#fffdf7;border-radius:999px;padding:5px 14px;font-weight:700;font-size:13px;box-shadow:0 3px 0 #000}
-#orgBtn{position:fixed;right:160px;bottom:14px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);
+#orgBtn{position:fixed;right:16px;bottom:14px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);
  padding:6px 12px;font:800 14px -apple-system,"Apple SD Gothic Neo",sans-serif;cursor:pointer;color:var(--ink)}
 #orgBtn:hover{background:#fff3d6}
 #org{position:fixed;left:16px;right:16px;top:12px;bottom:66px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;
@@ -44,7 +44,7 @@ canvas{display:block;position:fixed;inset:0}
 #orgTree .wire{width:2px;height:16px;background:var(--ink);margin:0 auto 6px}
 #orgTree .depts{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap;justify-content:center}
 #orgTree .dept{border:2px solid var(--ink);border-radius:12px;padding:8px;min-width:210px;background:#f1e9da}
-#orgTree .dept.ask{background:#ffd0cb} #orgTree .dept.com{background:#e6dcff} #orgTree .dept.wait{background:#fff3d6}
+#orgTree .dept.ask{background:#ffd0cb} #orgTree .dept.wait{background:#fff3d6}
 #orgTree .dept.gone{background:#ebe7e0;opacity:.85} #orgTree .dept.def{background:#e4e9e1}
 #orgTree .dh{font-weight:800;font-size:13px;margin-bottom:6px}
 #orgTree .dh small{font-weight:600;color:var(--muted)}
@@ -60,37 +60,15 @@ canvas{display:block;position:fixed;inset:0}
 #orgSide ul{margin:2px 0;padding-left:16px} #orgSide li{margin:2px 0} #orgSide .m{color:var(--muted)}
 #orgSide .why{background:#f7f1e4;border-radius:8px;padding:6px 8px;margin:3px 0}
 .off{position:fixed;right:16px;top:14px;color:var(--red);font-weight:700;display:none}
-#arcBtn{position:fixed;right:16px;bottom:14px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);
- padding:6px 12px;font:800 14px -apple-system,"Apple SD Gothic Neo",sans-serif;cursor:pointer;color:var(--ink)}
-#arcBtn:hover{background:#fff3d6}
-#arc{position:fixed;right:16px;top:58px;bottom:66px;width:min(560px,calc(100vw - 32px));background:var(--paper);border:3px solid var(--ink);border-radius:14px;
- box-shadow:0 4px 0 var(--ink);display:none;flex-direction:column;z-index:5}
-#arc header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:2px dashed #d9ccb6}
-#arc header b{font-size:16px} #arc header button{border:2px solid var(--ink);border-radius:8px;background:var(--paper);font-weight:800;cursor:pointer}
-#arcList{overflow:auto;padding:6px 12px 12px}
-#arcList details{border-bottom:1px dashed #d9ccb6;padding:6px 0}
-#arcList summary{cursor:pointer;font-size:13px;list-style:none}
-#arcList summary::-webkit-details-marker{display:none}
-#arcList summary .t{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:6px}
-#arcList summary .k{font-weight:800} #arcList .fail{color:var(--red)}
-#arcList .tp{color:var(--purple);font-weight:700}
-#arcList table{width:100%;border-collapse:collapse;font-size:12px;margin:6px 0}
-#arcList td{padding:2px 4px;border-top:1px solid #efe5d3;vertical-align:top}
-#arcList .r{font-weight:800;white-space:nowrap} #arcList .m{color:var(--muted)}
-#arcList pre{white-space:pre-wrap;font-size:11px;background:#f7f1e4;border-radius:8px;padding:8px;max-height:320px;overflow:auto}
-#arc .tabs button{margin-left:6px;font-size:12px} #arc .tabs button.on{background:var(--ink);color:var(--paper)}
-#arcList .sec{font-weight:800;font-size:12px;margin-top:8px} #arcList .kv{font-size:12px;display:grid;grid-template-columns:96px 1fr;gap:1px 8px}
-#arcList .kv .m{white-space:nowrap} #arcList ul{margin:2px 0 4px 16px;padding:0;font-size:12px}
-#arcList .raw{border:1px solid var(--ink);border-radius:6px;background:var(--paper);font-size:11px;cursor:pointer}
 </style></head><body>
 <canvas id="c"></canvas>
 <div class="top"><h1>🏢 에이전트 사무실</h1><span class="pill" id="clock">--:--:--</span><span class="pill" id="n">직원 0</span>
 <span class="pill g" id="w">⚙ 일하는 중 0</span><span class="pill r" id="u">! 나를 기다림 0</span><span class="pill a" id="d">? 데스크를 기다림 0</span></div>
-<div class="power" id="power"></div><div class="log" id="log"><b class="h">사무실 소식</b></div><div id="tip"></div><div id="toast"></div><button id="orgBtn" title="지금 일하는 에이전트 전체">🏢 조직도</button><div id="org"><header><b>🏢 에이전트 조직도</b><span class="m" style="font-size:12px;color:var(--muted)">칸을 누르면 계약·지표·현재 상황·시작/은퇴 근거·이력</span><button id="orgX">닫기</button></header><div class="body"><div id="orgTree">불러오는 중…</div><div id="orgSide"><div class="m">왼쪽에서 에이전트를 고르세요.</div></div></div></div><button id="arcBtn" title="끝난 위원회 회의와 투입·정리 기록">🗄 기록 보관소</button><div id="arc"><header><b>🗄 기록 보관소</b> <span style="font-size:12px;color:var(--muted)">회의 · 투입 · 정리</span><button id="arcX">닫기</button></header><div id="arcList">불러오는 중…</div></div><div class="off" id="off">서버 연결 끊김 — brief tree --popup 으로 다시 여세요</div>
+<div class="power" id="power"></div><div class="log" id="log"><b class="h">사무실 소식</b></div><div id="tip"></div><div id="toast"></div><button id="orgBtn" title="지금 일하는 에이전트 전체">🏢 조직도</button><div id="org"><header><b>🏢 에이전트 조직도</b><span class="m" style="font-size:12px;color:var(--muted)">칸을 누르면 계약·지표·현재 상황·시작/은퇴 근거·이력</span><button id="orgX">닫기</button></header><div class="body"><div id="orgTree">불러오는 중…</div><div id="orgSide"><div class="m">왼쪽에서 에이전트를 고르세요.</div></div></div></div><div class="off" id="off">서버 연결 끊김 — brief tree --popup 으로 다시 여세요</div>
 <script>
 const cv=document.getElementById("c"), g=cv.getContext("2d"), tipEl=document.getElementById("tip");
 const INK="#2a2520",PAPER="#fffdf7",MUTED="#7a6f62",DESK="#b98a5e",DESKD="#8f6440",RED="#d6453d",GREEN="#2f9e5b",BLUE="#3a6fd8",AMBER="#e0a020",PURPLE="#7c4dcc";
-const ROOM={ask:"#ffd0cb",profile:"#cfe0ff",meeting:"#e6dcff",none:"#f1e9da",out:"#e4e9e1"};
+const ROOM={ask:"#ffd0cb",profile:"#cfe0ff",none:"#f1e9da",out:"#e4e9e1"};
 const RART={}; // role props drawn by Codex on request (server: art_step), loaded as they arrive
 const ART={}; for(const n of ["battery-0","battery-1","battery-2","battery-3","battery-4","claude-working","claude-idle","codex-working","codex-idle","desk-agent","user","note-msg","note-report","note-input","note-new","badge-user","badge-desk"]){const i=new Image();i.src="art/"+n+".svg";ART[n]=i}
 const drawn=(n,x,y,w,h)=>{const i=ART[n];if(i&&i.complete&&i.naturalWidth){g.drawImage(i,x,y,w,h);return true}return false};
@@ -103,7 +81,6 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 let W,H,DPR,S=1,OX=0,OY=0,WW=1200,WH=800;
 function fit(){DPR=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*DPR;cv.height=H*DPR;cv.style.width=W+"px";cv.style.height=H+"px";layout()}
 addEventListener("resize",fit);
-const MEET=new Set(); ICON.meeting="🏛"; LABEL.meeting="위원회 회의";
 let A=new Map(), rooms=[], fly=[], puffs=[], floats=[], seen=new Set(), first=true, deskId=null;
 const CW=124, CH=118; // one workstation cell (world units)
 
@@ -122,11 +99,7 @@ function update(d){
   deskId=t.desk?t.desk.panel.toLowerCase():null;
   if(deskId){alive.add(deskId);actor(deskId,{kind:"desk",panel:t.desk.panel,name:"데스크",working:t.desk.state==="working",
     info:`<b>☀ 데스크</b> (orch)<br><span class="m">${esc(t.desk.title||"")} · ${esc(t.desk.state)}</span>`})}
-  rooms=t.areas.filter(a=>a.sessions.length||a.kind==="profile").map(a=>({name:a.name,kind:a.kind,decides:a.decides,topic:a.topic||"",m:[]}));
-  for(const m of [...MEET]) if(!rooms.some(r=>r.kind==="meeting"&&r.name===m)){MEET.delete(m);  // a meeting ends: its record goes to the archive
-    logLine({at:d.now,what:"meeting",title:`${m} 끝 — 🗄 기록 보관소에 남음`},true)}
-  for(const r of rooms) if(r.kind==="meeting"&&!MEET.has(r.name)){MEET.add(r.name);  // a meeting opens: say what it is about
-    if(!first) logLine({at:d.now,what:"meeting",title:`${r.name} 시작 — ${r.topic||"주제 확인 중"}`,text:r.decides},true)}
+  rooms=t.areas.filter(a=>a.sessions.length||a.kind==="profile").map(a=>({name:a.name,kind:a.kind,decides:a.decidesm:[]}));
   const walk=(n,room,parent)=>{const id=n.panel.toLowerCase();alive.add(id);
     room.m.push(actor(id,{kind:"s",panel:n.panel,session:n.session,name:n.name||n.title||id.slice(0,8),agent:n.agent,role:n.role,working:n.state==="working",who:n.waiting.who,parent,
       spawner:n.spawned_by.kind==="desk"?deskId:(n.spawned_by.panel||"").toLowerCase()||null,
@@ -155,13 +128,12 @@ function layout(){
   const maxRow=Math.max(900,W/Math.max(.6,Math.min(1,W/1500))-40);
   let x=0,y=250,rowH=0,rowsArr=[[]];
   for(const r of rooms){const n=r.m.length, cols=Math.max(2,Math.ceil(Math.sqrt(n*1.7))), rws=Math.ceil(n/cols);
-    r.top=r.topic?26:0;  // a meeting room's topic line sits under its header
-    r.w=cols*CW+36; r.h=rws*CH+60+r.top;
+    r.w=cols*CW+36; r.h=rws*CH+60;
     if(x>0&&x+r.w>maxRow){x=0;y+=rowH+40;rowH=0;rowsArr.push([])}
     r.x=x;r.y=y;x+=r.w+34;rowH=Math.max(rowH,r.h);rowsArr[rowsArr.length-1].push(r)}
   WW=Math.max(900,...rowsArr.map(rw=>rw.length?rw[rw.length-1].x+rw[rw.length-1].w:0)); WH=y+rowH+10;
   for(const rw of rowsArr){const w=rw.length?rw[rw.length-1].x+rw[rw.length-1].w:0, off=(WW-w)/2; rw.forEach(r=>r.x+=off)}
-  for(const r of rooms){const cols=Math.round((r.w-36)/CW); r.m.forEach((a,j)=>{a.tx=r.x+18+CW*(j%cols)+CW/2; a.ty=r.y+46+r.top+CH*Math.floor(j/cols)+CH/2+6})}
+  for(const r of rooms){const cols=Math.round((r.w-36)/CW); r.m.forEach((a,j)=>{a.tx=r.x+18+CW*(j%cols)+CW/2; a.ty=r.y+46+CH*Math.floor(j/cols)+CH/2+6})}
   const k={}; for(const a of A.values()) if(a.kind==="h"&&a.host){const h=A.get(a.host);if(!h)continue;const i=k[a.host]=(k[a.host]||0)+1;
     a.tx=h.tx-62;a.ty=h.ty-30-Math.min(i-1,2)*30}  // stack upward in the gap left of the desk, never over the name tag
   const U=A.get("user"); if(U){U.tx=WW/2-150;U.ty=118}
@@ -178,7 +150,7 @@ function layout(){
     const top=rooms.reduce((m,r)=>Math.min(m,r.y),1e9);
     for(let i=0;i<3;i++){OY=Math.max(60,pw.bottom+8-top*S);S=Math.min(1.25,(W-40)/WW,(H-OY-logH)/WH);OX=(W-WW*S)/2;
       OY=Math.max(60,pw.bottom+8-top*S)}
-    for(const r of rooms){const cols=Math.round((r.w-36)/CW); r.m.forEach((a,j)=>{a.tx=r.x+18+CW*(j%cols)+CW/2; a.ty=r.y+46+r.top+CH*Math.floor(j/cols)+CH/2+6})}}
+    for(const r of rooms){const cols=Math.round((r.w-36)/CW); r.m.forEach((a,j)=>{a.tx=r.x+18+CW*(j%cols)+CW/2; a.ty=r.y+46+CH*Math.floor(j/cols)+CH/2+6})}}
   for(const a of A.values()) if(a.fresh){a.x=a.tx;a.y=a.ty;a.fresh=false}
 }
 const at=id=>{const a=id&&A.get(id);return a&&!a.gone?a:null};
@@ -300,7 +272,7 @@ function draw(now){
       rr(D.x-80,D.y+4,160,18,5,DESK,INK,2,0);text("☀",D.x+40,D.y-8,22)}}
   if(U&&D){g.setLineDash([6,8]);g.lineDashOffset=-now/50;g.strokeStyle="#2a252055";g.lineWidth=2;g.beginPath();g.moveTo(U.x+90,U.y-10);g.lineTo(D.x-150,D.y-20);g.stroke();g.setLineDash([])}
   for(const r of rooms){rr(r.x,r.y,r.w,r.h,18,ROOM[r.kind]||ROOM.none);
-    const title=fitText(({ask:"🛑 ",profile:"🗂 ",meeting:"🏛 ",out:"🛰 "}[r.kind]||"📦 ")+r.name+(r.kind==="ask"?" · 먼저 묻는 방":""),r.w-60,F13);
+    const title=fitText(({ask:"🛑 ",profile:"🗂 ",out:"🛰 "}[r.kind]||"📦 ")+r.name+(r.kind==="ask"?" · 먼저 묻는 방":""),r.w-60,F13);
     tag(title,r.x+16,r.y+20,PAPER,INK,true);
     const room=r.w-tagW(title)-(r.kind==="profile"?72:40);  // what is left of the header line for the room's rule
     if(r.kind==="profile"){ // the area lead: not a resident agent — an on-call seat run by its profile
@@ -308,7 +280,6 @@ function draw(now){
       text("담당",px,py+4,9,MUTED,800);if(room>60)text(fitText("영역 담당 · 호출형 · "+(r.decides||""),room,F12),px-18,py+5,12,MUTED,600,"right");
       if(!r.m.length) text("(열린 세션 없음)",r.x+r.w/2,r.y+r.h/2+10,12,MUTED,600)}
     else if(room>60) text(fitText(r.decides||"",room,F12),r.x+r.w-14,r.y+25,12,MUTED,600,"right");
-    if(r.topic){const F14=`800 14px -apple-system,"Apple SD Gothic Neo",sans-serif`;text(fitText("주제 · "+r.topic,r.w-32,F14),r.x+18,r.y+54,14,PURPLE,800,"left")}
     g.fillStyle=ROOM[r.kind]||ROOM.none;g.fillRect(r.x+r.w/2-26,r.y+r.h-3,52,6)}  // door gap
   // who-sent-whom: faint dotted threads from the spawner
   g.setLineDash([2,7]);g.lineWidth=1.5;g.strokeStyle="#2a25202a";
@@ -346,63 +317,40 @@ cv.addEventListener("mousemove",ev=>{const hit=hitAt(ev);cv.style.cursor=goPanel
 async function tick(){const off=document.getElementById("off");
   try{const r=await fetch("data",{cache:"no-store"});update(await r.json());off.style.display="none"}catch(e){off.style.display="block"}
   setTimeout(tick,1000)}
-// 기록 보관소: 회의실은 회의가 끝나면 사라지지만, 끝난 회의(발굴·심사, 실패 포함)와 그 뒤 각 역할이 어떻게 됐는지는 여기 남는다
-const RC={통과:GREEN,승인:GREEN,수정:AMBER,보류:AMBER,관찰:MUTED,거절:RED,탈락:RED};
-async function openArchive(){const box=document.getElementById("arc"),L=document.getElementById("arcList");box.style.display="flex";
-  try{const ms=await (await fetch("archive",{cache:"no-store"})).json();
-    if(!ms.length){L.textContent="아직 끝난 회의가 없습니다.";return}
-    L.innerHTML=ms.map(m=>{const t=m.record&&!m.time_known?`${+LT(m.at*1000,{month:"numeric"})}/${+LT(m.at*1000,{day:"numeric"})} <span title="명부에는 날짜만 있고 시각 기록이 없음">--:--</span>`:kMDHM(m.at*1000);
-      if(m.record){const i=m.items[0];return `<details><summary><span class="t">${t}</span><span class="k">${m.what==="투입"?"📌":"📦"} ${esc(m.what)}</span> · <span class="tp">${esc(m.topic)}</span>${i.fate&&i.fate!==m.what?` <span class="m">· 지금 ${esc(cut(i.fate,30))}</span>`:""}</summary>
-        <div class="m" style="font-size:12px;margin-top:4px">명부 기록: ${esc(i.detail)}</div></details>`}
-      const rows=m.items.map(i=>`<tr><td>${esc(i.role)}</td><td class="r" style="color:${RC[i.result]||INK}">${esc(i.result)}</td><td class="m">${esc(i.detail)}</td><td>${esc(i.fate||"—")}</td></tr>`).join("");
-      const mem=m.members.map(x=>esc(x.name)+(x.model?`<span class="m">(${esc(x.model)})</span>`:"")+(x.error?` <span class="fail" title="${esc(x.error)}">✗</span>`:"")).join(" · ");
-      return `<details><summary><span class="t">${t}</span><span class="k ${m.failed?"fail":""}">🏛 ${esc(m.what)}</span> · <span class="tp">${esc(m.topic)}</span> <span class="m">· ${m.items.length}건</span></summary>
-        <div class="m" style="font-size:12px;margin-top:4px">위원: ${mem||"—"}</div>
-        ${rows?`<table><tr class="m"><td>역할</td><td>결과</td><td>근거</td><td>그 뒤</td></tr>${rows}</table>`:`<div class="m" style="font-size:12px">결과 없음${m.failed?" — 위원이 답하지 못한 회의":""}</div>`}
-        ${m.md?`<button class="raw" data-md="${esc(m.md)}">회의록 원문 보기</button>`:""}</details>`}).join("")}
-  catch(e){L.textContent="기록을 못 불러옴: 서버 연결 끊김"}}
-document.getElementById("arcBtn").onclick=()=>{const b=document.getElementById("arc");if(b.style.display==="flex"){b.style.display="none";return}document.getElementById("org").style.display="none";openArchive()};
-document.getElementById("arcX").onclick=()=>document.getElementById("arc").style.display="none";
-document.getElementById("arcList").addEventListener("click",async ev=>{const b=ev.target.closest(".raw");if(!b)return;
-  const pre=b.nextElementSibling&&b.nextElementSibling.tagName==="PRE"?b.nextElementSibling:null;if(pre){pre.remove();b.textContent="회의록 원문 보기";return}
-  const p=document.createElement("pre");p.textContent="불러오는 중…";b.after(p);b.textContent="원문 닫기";
-  try{const r=await fetch("archive/"+encodeURIComponent(b.dataset.md));p.textContent=r.ok?await r.text():"원문 없음"}catch(e){p.textContent="못 불러옴"}});
-
-// 조직도: 위원회 위원도 에이전트 하나 — 부서만 가른다. 칸마다 계약(기간)·지표·현재 상황·시작/은퇴 근거·이력
+// 조직도: 칸마다 계약(기간)·지표·현재 상황·시작/은퇴 근거·이력
 let ORG=null;
 const badge=st=>{const k=/수습/.test(st)?"수습":/계약/.test(st)?"계약":/시험/.test(st)?"시험":/은퇴|합쳐|퇴출|벤치|빠짐/.test(st)?"은퇴":"";return st?`<span class="badge b-${k}">${esc(cut(st,14))}</span>`:""};
 const ndHTML=n=>{const c=n.contract||{};return `<div class="nd${n.head?" head":""}" data-n="${esc(n.name)}"><b>${esc(n.name)}</b>${badge(n.status)}<br><span class="m">${esc(n.kind)}${n.model?" · "+esc(cut(n.model,26)):""}</span>${c.start?`<br><span class="m">계약 ${esc(c.start)} → ${esc(cut(c.probation||c.cycle||"",22))}</span>`:""}</div>`};
 async function openOrg(){const T=document.getElementById("orgTree");T.textContent="불러오는 중… (지표를 모으는 데 몇 초 걸림)";
   try{const OJ=await (await fetch("org",{cache:"no-store"})).json();ORG=OJ.nodes;const ASK=new Set(OJ.ask||[]);
     const by=d=>ORG.filter(n=>n.dept===d), desk=ORG.find(n=>n.name==="desk");
-    const special=["데스크","위원회","투입 전 초안","명부에 없는 정의","은퇴"];
+    const special=["데스크","투입 전 초안","명부에 없는 정의","은퇴"];
     const areas=[...new Set(ORG.map(n=>n.dept).filter(d=>!special.includes(d)))].sort();
     const dept=(d,cls,note)=>{const ns=by(d);if(!ns.length)return "";const h=ns.filter(n=>n.head),r=ns.filter(n=>!n.head);
       return `<div class="dept ${cls}"><div class="dh">${esc(d)} <small>${note||""} · ${ns.length}</small></div>${h.map(ndHTML).join("")}${h.length&&r.length?'<div class="wire" style="height:8px"></div>':""}${r.map(ndHTML).join("")}</div>`};
     T.innerHTML=`<div class="lvl"><div class="nd head" style="cursor:default"><b>👤 사용자</b><br><span class="m">모든 투입·퇴출 판정자</span></div></div><div class="wire"></div>
       <div class="lvl">${desk?ndHTML(desk).replace('<b>desk</b>','<b>☀ 데스크 (desk)</b>'):""}</div><div class="wire"></div>
-      <div class="depts">${areas.map(a=>dept(a,ASK.has(a)?"ask":"",ASK.has(a)?"먼저 묻는 영역":"영역")).join("")}${dept("위원회","com","에이전트를 발굴·심사")}</div>
+      <div class="depts">${areas.map(a=>dept(a,ASK.has(a)?"ask":"",ASK.has(a)?"먼저 묻는 영역":"영역")).join("")}</div>
       <div class="wire" style="background:transparent"></div>
-      <div class="depts">${dept("투입 전 초안","wait","사용자 확인 대기")}${dept("명부에 없는 정의","def","계약 줄 없음")}${dept("은퇴","gone","합쳐짐·퇴출·예전 위원")}</div>`}
+      <div class="depts">${dept("투입 전 초안","wait","사용자 확인 대기")}${dept("명부에 없는 정의","def","계약 줄 없음")}${dept("은퇴","gone","합쳐짐·퇴출")}</div>`}
   catch(e){T.textContent="조직도를 못 불러옴: 서버 연결 끊김"}}
 function orgSide(name){const n=ORG&&ORG.find(x=>x.name===name);if(!n)return;
   document.querySelectorAll("#orgTree .nd").forEach(x=>x.classList.toggle("sel",x.dataset.n===name));
   const kv=(k,v)=>v?`<span class="m">${k}</span><span>${v}</span>`:"",c=n.contract||{};
   const act=(n.activity||[]).map(a=>`<li><span class="m">${esc(a.day)} · ${esc(a.what)}</span> ${esc(a.text)}</li>`).join("");
   document.getElementById("orgSide").innerHTML=`<h3>${esc(n.name)} ${badge(n.status)}</h3><div class="m">${esc(n.dept)} · ${esc(n.kind)}</div>
-    <div class="sec">이력</div><div class="kv">${kv("모델",esc(n.model)+(n.file_model&&!String(n.model).endsWith(n.file_model)?` <span class="m">(정의 파일은 ${esc(n.file_model)}, 실행은 위원회 설정을 따름)</span>`:""))}${kv("층",esc(n.layer))}${kv("도구",esc(n.tools))}${kv("접근",esc(n.approach))}${kv("보는 근거",esc(n.evidence))}${kv("맡는 회의",esc(n.rounds))}${kv("원본",esc(n.source))}</div>
+    <div class="sec">이력</div><div class="kv">${kv("모델",esc(n.model))}${kv("층",esc(n.layer))}${kv("도구",esc(n.tools))}${kv("원본",esc(n.source))}</div>
     ${n.about?`<div class="why">${esc(n.about)}</div>`:""}
     <div class="sec">계약</div><div class="kv">${kv("시작",esc(c.start))}${kv("수습 판정",esc(c.probation))}${kv("연장 시",esc(c.extend))}${kv("계약 뒤 판정",esc(c.cycle))}${kv("교체선",esc(c.line))}${kv("판정자",esc(c.decider||n.decider))}</div>${c.start?"":'<div class="m">계약 줄 없음</div>'}
-    <div class="sec">현재 상황</div><div>${esc(n.status||"-")}${n.agree?` · 최종 판정과 일치 ${esc(n.agree)}`:""}</div>
+    <div class="sec">현재 상황</div><div>${esc(n.status||"-")}</div>
     ${n.metrics?`<div class="sec">평가 지표 <span class="m">(${esc(n.metric_cmd||"agent-scout measure")})</span></div><pre>${esc(n.metrics)}</pre>`:""}
     <div class="sec">시작 근거</div><div class="why">${esc(n.hired_why||"기록 없음")}</div>${(n.hired_fix||[]).map(x=>`<div class="why m">정정: ${esc(x)}</div>`).join("")}
     ${n.retired_why?`<div class="sec">은퇴 근거</div><div class="why">${esc(n.retired_why)}</div>`:""}
-    <div class="sec">이력 · ${(n.activity||[]).length}건 <span class="m">(심사·고용·사용·판정·정정, 오래된 것부터)</span></div><ul>${act||"<li>없음</li>"}</ul>`}
+    <div class="sec">이력 · ${(n.activity||[]).length}건 <span class="m">(평가·고용·사용·판정·정정, 오래된 것부터)</span></div><ul>${act||"<li>없음</li>"}</ul>`}
 document.getElementById("orgTree").addEventListener("click",ev=>{const d=ev.target.closest(".nd[data-n]");if(d)orgSide(d.dataset.n)});
 document.getElementById("orgBtn").onclick=()=>{const o=document.getElementById("org");if(o.style.display==="flex"){o.style.display="none";return}
-  document.getElementById("arc").style.display="none";o.style.display="flex";openOrg()};
+  o.style.display="flex";openOrg()};
 document.getElementById("orgX").onclick=()=>document.getElementById("org").style.display="none";
 if(location.hash.startsWith("#org")){document.getElementById("org").style.display="flex";openOrg().then(()=>{const n=decodeURIComponent(location.hash.slice(5));if(n)orgSide(n)})}
-if(location.hash==="#archive") openArchive();  // brief tree --popup 으로 열 때 보관소부터 펼칠 수 있게
 fit();requestAnimationFrame(draw);tick();
 </script></body></html>

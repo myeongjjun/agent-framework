@@ -41,13 +41,13 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `skills/codex` | Codex CLI integration. Used in every persona. |
 | `skills/dispatch` | Single-agent sibling launch via sib, with workspace targeting. Used in every persona. |
 | `skills/collab` | Dual-agent same-task cross-review via sib worktrees. Used in every persona. |
-| `skills/agent-scout` | Find candidates through the agent committee, or evaluate a draft once against scenes from the user's own words. |
+| `skills/agent-scout` | Weekly agent candidates from one proposer seat, or a draft tested once against scenes from the user's own words. |
 | `skills/pane-msg` | Resolve an existing pane and verify message delivery. |
 | [skills/](skills/README.md) | Complete skill inventory and required runtimes. |
 | `bin/sib` | cmux sibling-agent launcher; shares the working directory by default, with worktrees opt-in. |
 | `bin/req-lint` | Check English requirement sentences (RFC 2119 keyword + ASD-STE100 rules) from stdin or in Markdown, English-only agent prose (`--lang`), and that every constraint requirement ID traces to a test (`--trace`). Persona lints call it. |
 | `bin/agent-promote.sh` | Squash-merge a sib worker branch (`sib/<slug>`) into the base branch with a risk scan. Backs `/collab` merges; `--no-deploy` skips the target repo's post-merge hooks, so deployment waits for approval. |
-| `bin/agent-scout` | Committee meetings, draft evaluation, trials, installation, role measurements and status board. |
+| `bin/agent-scout` | Weekly proposal, scene evaluation, trials, installation and role measurements. |
 | `bin/launchd-job` | Register per-user macOS launchd jobs under their own executable names; check for jobs still named after interpreters. |
 | `bin/shared-tree-check` | Pre-commit check for staged files edited by another Claude or Codex session. |
 | `bin/l1-leak-check` | Check commits or tracked files for environment-specific words derived from the local profile. |
@@ -58,7 +58,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `hooks/general/guard-cherry-pick.sh` | Warn on ad-hoc `git cherry-pick`; steer to `agent-promote.sh`. |
 | `hooks/general/guard-codex-exec.sh` | Block headless `codex exec` / `codex review`; Codex runs only in a cmux pane (`sib spawn --codex`). |
 | `hooks/general/turn-end-wip-commit.sh` | Auto-commit each turn inside a sib worker worktree so promote squashes cleanly. |
-| [agents/](agents/README.md) | The `orch` desk and the `scout-*` committee definitions (three convene members, three evaluate seats). |
+| [agents/](agents/README.md) | The `orch` desk and the two `scout-*` seats (propose, replay). |
 | `cmux/` | Session desk runtime: `brief`, area-lead and decision helpers, `brief-mod`, Sessions panel, office view, morning launcher, local-profile seeds and automation rules. |
 | `bin/cmux-automations-merge` | Merge a rule fragment into `~/.cmuxterm/automations.json` by rule id. |
 | `scripts/install.sh` | Pull L1 contents into `~/.claude/`, `~/.codex/`, `~/.local/bin/`, `~/.config/cmux/`. Updates only what it wrote; a target another layer wrote is left alone, so layers install in any order. |
@@ -83,11 +83,8 @@ Every spawned brief inherits `## Language` / `- Reply language:` from the local
 profile when set. `--root` marks proposal-only work for the idea shelf; work that
 applies changes is ordinary work even if its brief began with that flag.
 
-`agent-scout board` counts member answers only after the meeting caller accepts
-them. Each call records its state in `call.json` beside `task.md`; failed spawns
-and timeouts remain failures even if an answer arrives later. Legacy archived
-answers remain visible, while unconfirmed answers in work folders show
-`확인 필요` and do not increase the answered count.
+Each agent-scout seat call records its state in `call.json` beside `task.md`;
+failed spawns and timeouts remain failures even if an answer arrives later.
 
 ## cmux desk
 
@@ -289,7 +286,7 @@ and skills, and historical measurements are not runtime guarantees.
 | Document | Subject |
 |---|---|
 | [Agent control](docs/agent-control-one-path.md) | One agent control path and its bounded exceptions. |
-| [Agent lifecycle](docs/agent-hr-design.md) | Committee discovery, evaluation, role contracts and measurements. |
+| [Agent lifecycle](docs/agent-hr-design.md) | Proposal, scene evaluation, role contracts and measurements. |
 | [Area lead](docs/area-lead-design.md) | Area profiles, delegated decisions and evaluation. |
 | [cmux CLI](docs/cmux-cli-reference.md) | Workspace and pane lookup, delivery and verification. |
 | [Sibling placement](docs/sib-dispatch-improvement.md) | Workdir and workspace targeting design. |

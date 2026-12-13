@@ -370,8 +370,8 @@ and leave one line in the conversation; do not react to that line.
 3. The morning routine in the local profile, if any.
 4. Create today's desk document (carry over) and upload the TODO. Place work that has no pane yet
    (Placing work) before you upload; do not carry it over under `결정 필요`.
-   Run `agent-scout due`. When it exits 0, place one session in the agent-tooling area that runs `/agent-scout`
-   (the agent scouting committee meets, then reviews its members).
+   Run `agent-scout due`. When it exits 0, place one session in the agent-tooling area that runs
+   `agent-scout propose`. Put each candidate it names under `결정 필요`; the user picks.
    Run `outside-material due`. For each kind it names due, place one one-shot session in the
    agent-tooling area with `outside-material brief <kind>` as its brief. Put each `stalled:` line under `결정 필요`.
    Before a session evaluates an agent draft, write its scenes from the user's own words:
@@ -461,7 +461,7 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
      Layer drift: this framework is L1, and lower layers (L2 persona, L3 domain pack) may hold same-named
      hooks, skills, scripts or agents. When the session's commits touch such a file in one layer and the
      other layer has a file of the same name, layer drift is possible. If no entry that is on covers
-     layer drift, add one line to `결정 필요`: propose a drift-check agent through `/agent-scout`, with
+     layer drift, add one line to `결정 필요`: propose a drift-check agent, with
      this session as evidence.
   7. New-root gate: only the session's own report (`kind: root` or `parked`) makes a task new-root.
      You MUST NOT tell a running session that its task is new-root, or ask it for a card.

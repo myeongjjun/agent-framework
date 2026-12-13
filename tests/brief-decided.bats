@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # brief decided — a decision the user made in a session pane reaches the area Decision log (by:user)
-# and, from there, the agent committee's decisions pack.
+# and, from there, agent-scout's decisions pack.
 
 BRIEF="$BATS_TEST_DIRNAME/../cmux/brief"
 DECIDED="$BATS_TEST_DIRNAME/../cmux/brief-decided"
@@ -50,7 +50,7 @@ print(json.dumps({"type": "user", "cwd": __import__("os").environ["W"], "timesta
 EOF
 }
 
-@test "a picked option lands in the area log as by:user; the committee's decisions pack carries it" {
+@test "a picked option lands in the area log as by:user; agent-scout's decisions pack carries it" {
   export W
   dialog tu1 2026-12-02T05:00:00Z "제목 개수 lint 를 만들까요?" "만들지 않음" >"$T/tr.jsonl"
   run "$DECIDED" harvest --transcript "$T/tr.jsonl" --ref title-lint
@@ -59,7 +59,7 @@ EOF
   # the line sits inside the Decision log block, before Lessons
   awk '/^### Decision log/{on=1} /^### Lessons/{on=0} on' "$BRIEF_AREAS" | grep -q "만들지 않음 (선택 창)"
 
-  # the committee's decisions pack: user decisions first, so the length cut never drops them
+  # agent-scout's decisions pack: user decisions first, so the length cut never drops them
   export AGENT_SCOUT_AREAS="$BRIEF_AREAS" AGENT_SCOUT_DESK="$T/desk" AGENT_SCOUT_ASKED="$T/asked.json"
   export AGENT_SCOUT_CONFIG="$T/scouts.md" AGENT_SCOUT_ROSTER="$T/roster.md" AGENT_SCOUT_HR="$T/hr"
   export AGENT_SCOUT_AGENTS="$T/agents" AGENT_SCOUT_SKILLS="$T/skills" AGENT_SCOUT_CLAUDE_DIR="$T/claude"

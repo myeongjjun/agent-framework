@@ -1004,7 +1004,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [ -f "$STATE/fresh.env" ]
 }
 
-# --- Codex start screens (11-24: update screen ate committee prompts) --------
+# --- Codex start screens (11-24: update screen ate agent-scout prompts) --------
 
 # Screens as Codex 0.170 / 0.172 draws them (update screen as captured).
 CODEX_UPDATE_SCREEN='  Update available · 0.170.0 → 0.172.0
