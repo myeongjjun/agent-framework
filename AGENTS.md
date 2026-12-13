@@ -59,6 +59,7 @@ override what an upper layer installs.
 | `~/.local/bin/cmux-automations-merge` | merge a layer's cmux automation rules into `~/.cmuxterm/automations.json` by rule id |
 | `~/.local/bin/l1-leak-check` | find this machine's own words in L1 before they go public |
 | `~/.local/bin/launchd-job` | register a per-user launchd job under a name macOS can show |
+| `~/.local/bin/seed-diff` | name the sections and slots where a local desk profile no longer has the shape of its seed; `install.sh` prints its lines, nothing rewrites the profile |
 | `~/.local/bin/shared-tree-check` | pre-commit check: refuse a commit that sweeps in another session's uncommitted edits |
 | `~/.claude/hooks/guard-acp-direct-edit.sh` | warn on and log agent edits to `agent-context/` |
 | `~/.claude/hooks/guard-cherry-pick.sh` | warn on ad-hoc `git cherry-pick` (recovery and `CHERRY_PICK_OK=1` pass); steer to `agent-promote.sh` |
