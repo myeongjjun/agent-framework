@@ -27,7 +27,7 @@
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
-#             [--no-report] [--root] [-- <prompt...>]
+#             [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
 #     --effort <level>    reasoning effort, same flag for both agents
 #                         (claude --effort <level> / codex -c model_reasoning_effort=<level>).
 #                         Without it the agent's own config decides.
@@ -42,6 +42,10 @@
 #     --root  marks a new-root task (design or direction talk, a first look at a
 #             new idea): the brief's first line becomes `Kind: root`, and the
 #             completion contract asks for a shelf card (`brief shelve`).
+#     --role  the session's role, one line on the brief (under `Kind: root`):
+#             do (the task itself), hand-off (pass it to its owner) or improve
+#             (fix the tool or process that does this kind of work). A brief
+#             with neither --role nor a `Role:` line is warned about, not refused.
 #     Every brief (contract or not, both agents) gets a reply-language line at
 #     the top when the local profile (~/.config/cmux/orch-local.md,
 #     `## Language` / `- Reply language:`) sets one: the session talks to the
@@ -338,7 +342,7 @@ spawn)
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
-  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""
+  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
   agent_def=""; plugin_dir=""; ws_name=""
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
@@ -357,6 +361,7 @@ spawn)
     --report)           report=1 ;;   # default; kept for older callers
     --no-report)        report=0 ;;
     --root)             root=1 ;;
+    --role)             shift; role="${1:?--role needs do, hand-off or improve}" ;;
     --)                 shift; prompt="$*"; break ;;
     *)                  die "unknown spawn arg: $1" ;;
   esac; shift || true; done
@@ -423,6 +428,33 @@ spawn)
     [[ -n "${prompt}" ]] || die "--root needs a prompt (-- <prompt...>): the marker goes on the brief's first line"
     [[ "${prompt}" == "Kind: root"* ]] || prompt="Kind: root
 ${prompt}"
+  fi
+
+  # Role line: sessions did the work themselves when the brief wanted a
+  # hand-off or a process fix. It goes under a `Kind: root` first line.
+  case "${role}" in
+    "") role_line="" ;;
+    do) role_line="Role: do — this session does the task itself." ;;
+    hand-off) role_line="Role: hand-off — this session passes the task to its owner (the session, lead or tool named here) and does not do it itself." ;;
+    improve) role_line="Role: improve — this session improves the tool or process that does this kind of work; it does not do the instance itself." ;;
+    *) die "--role must be do, hand-off or improve: ${role}" ;;
+  esac
+  if [[ -n "${prompt}" ]] && ! grep -q '^Role: ' <<<"${prompt}"; then
+    if [[ -n "${role_line}" ]]; then
+      if [[ "${prompt}" == "Kind: root"* && "${prompt}" == *$'\n'* ]]; then
+        prompt="${prompt%%$'\n'*}
+${role_line}
+${prompt#*$'\n'}"
+      elif [[ "${prompt}" == "Kind: root"* ]]; then
+        prompt="${prompt}
+${role_line}"
+      else
+        prompt="${role_line}
+${prompt}"
+      fi
+    elif (( ! do_worktree )); then
+      echo "sib: warning: the brief has no Role: line (pass --role do|hand-off|improve)" >&2
+    fi
   fi
 
   # Reply language (every spawn with a brief, contract or not): briefs are

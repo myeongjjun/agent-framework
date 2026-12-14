@@ -73,6 +73,8 @@ thing.
    When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
+   You MUST pass `sib spawn --role do|hand-off|improve` with every brief.
+   The role says whether the session does the task, passes it on, or fixes the process behind it.
    `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`

@@ -1335,3 +1335,39 @@ ${LANG_LINE} … keeps its own language. do the thing" CMUX_STUB_SCREEN_AFTER_EN
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   ! grep -q "Reply language" "$CMUX_STUB_LOG" || false
 }
+
+# --- --role: the session's role on the brief (weekly proposal: sessions did the
+# work themselves when the brief wanted a hand-off or a process fix) ---------
+
+@test "--role hand-off puts the role line on the brief" {
+  CMUX_STUB_PROMPT_ECHO="Role: hand-off — this session passes the task to its owner (the session, lead or tool named here) and does not do it itself. move the work to its owner" run "$SIB" spawn role-hand --role hand-off --no-report -- "move the work to its owner"
+  [ "$status" -eq 0 ]
+  grep -q "cmux send .*Role: hand-off — .*does not do it itself.* move the work to its owner" "$CMUX_STUB_LOG"
+}
+
+@test "--role improve sits under Kind: root" {
+  CMUX_STUB_PROMPT_ECHO="Kind: root Role: improve — this session improves the tool or process that does this kind of work; it does not do the instance itself. fix the process" run "$SIB" spawn role-root --root --role improve --no-report -- "fix the process"
+  [ "$status" -eq 0 ]
+  grep -q "cmux send .*Kind: root Role: improve — .* fix the process" "$CMUX_STUB_LOG"
+}
+
+@test "a brief that already has a Role: line gets no second one and no warning" {
+  CMUX_STUB_PROMPT_ECHO="Role: do do the thing" run "$SIB" spawn role-once --role do --no-report -- "Role: do
+do the thing"
+  [ "$status" -eq 0 ]
+  [ "$(grep -o 'Role: do' "$CMUX_STUB_LOG" | wc -l | tr -d ' ')" -eq 1 ]
+  [[ "$output" != *"no Role: line"* ]] || false
+}
+
+@test "a brief without a role is warned about, never refused" {
+  CMUX_STUB_SCREEN="$CONTRACT_SCREEN" run "$SIB" spawn role-none -- "do the thing"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no Role: line"* ]] || false
+  grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG"
+}
+
+@test "--role refuses an unknown role" {
+  run "$SIB" spawn role-bad --role boss --no-report -- "x"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--role must be do, hand-off or improve"* ]] || false
+}
