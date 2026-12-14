@@ -182,7 +182,7 @@ cache_record() {
   [ "$status" -eq 1 ] && [[ "$output" == *"보류"* ]]
   run python3 "$BRIEF" done "$A"
   [ "$status" -eq 1 ] && [[ "$output" == *"보류"* ]]
-  ! grep '^deliver' "$STUB/calls"
+  ! grep '^deliver' "$STUB/calls" || false
   [ ! -e "$HOME/.cache/cmux/brief-plan.json" ]
 }
 

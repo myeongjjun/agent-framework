@@ -31,9 +31,9 @@ submit() {
   run submit '이어서 작업해줘 !resume'
   [ -z "$output" ]
   run submit 'explain !resume here'
-  [[ "$output" == *block* ]]
+  [[ "$output" == *block* ]] || false
   run submit '이어서 작업해줘'
-  [[ "$output" == *block* ]]
+  [[ "$output" == *block* ]] || false
   run submit 'desk-message: approved'
   [ -z "$output" ]
 }
@@ -48,7 +48,7 @@ submit() {
   [ -z "$output" ]
   record 610 70000 5m
   run submit hello
-  [[ "$output" == *block* ]]
+  [[ "$output" == *block* ]] || false
   echo '{"subtype":"compact_boundary"}' >> "$log"
   run submit hello
   [ -z "$output" ]
