@@ -123,3 +123,35 @@ answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
   [[ "$output" != *"질문으로 끝났습니다"* ]] || false
   [[ "$output" != *"닫지 않음"* ]] || false
 }
+
+@test "park: a session that already has a shelf card gets a separate park card; the earlier card stays as it was" {
+  answer 3000 120000 ephemeral_1h_input_tokens "Which option do we take?"
+  CMUX_PANEL_ID=$A python3 "$BRIEF" shelve --session sid-a --title "Earlier root idea" \
+    --brief "Restart the earlier idea from this card." --ask "Earlier open question?" >/dev/null
+  first=$(ls "$HOME/.local/share/cmux/shelf/"*.md)
+  before=$(cat "$first")
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ]
+  [ "$(ls "$HOME/.local/share/cmux/shelf/"*.md | wc -l)" -eq 2 ]
+  [ "$(cat "$first")" = "$before" ]
+  park=$(ls "$HOME/.local/share/cmux/shelf/"*.md | grep -vxF "$first")
+  grep -q '상태: parked' "$park"
+  [[ "$output" == *"$park"* ]] || false
+}
+
+@test "park: records with a stable key move to the card and the store stays valid" {
+  answer 3000 120000
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Rename the folder?" --option yes --option no --recommendation yes --key folder-rename >/dev/null
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Reply to the PR scan?" --option yes --option no --recommendation yes --key pr53-scan-reply >/dev/null
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ] && [[ "$output" == *"결정 2건을 카드로 옮김"* ]] || false
+  name=$(basename "$(ls "$HOME/.local/share/cmux/shelf/"*.md)" .md)
+  run python3 "$BRIEF" decisions --check
+  [ "$status" -eq 0 ]
+  run python3 "$BRIEF" decisions
+  [ "$status" -eq 0 ] && [[ "$output" == *"Rename the folder?"*"Reply to the PR scan?"* || "$output" == *"Reply to the PR scan?"*"Rename the folder?"* ]] || false
+  python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); r=[x for x in s["items"]]; assert len(r)==2 and all(x["card"]==sys.argv[2] and x["panel"]=="" and "key" not in x for x in r), r' \
+    "$HOME/.local/share/cmux/decisions.json" "$name"
+  CMUX_PANEL_ID=$A run python3 "$BRIEF" ask "A new one" --option a --option b --recommendation a --key folder-rename
+  [ "$status" -eq 0 ]
+}

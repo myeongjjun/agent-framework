@@ -1050,44 +1050,48 @@ def load_decisions() -> dict:
     """Read without creating a directory, lock, migration or expiry side effect."""
     try:
         with open(DECISIONS) as f:
-            state = json.load(f)
-        if not isinstance(state, dict) or state.get("version") != 1 or not all(
-                isinstance(state.get(k), list) for k in ("items", "events")):
-            raise ValueError("unsupported decision store")
-        ids = set()
-        keys = set()
-        for r in state["items"]:
-            if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in
-                    ("id", "panel", "question", "recommendation", "due", "expires")):
-                raise ValueError("invalid decision record")
-            if not r["id"] or r["id"] in ids or not isinstance(r.get("options"), list) or not all(
-                    isinstance(o, str) for o in r["options"]):
-                raise ValueError("invalid decision identity/options")
-            if "key" in r:
-                identity = (r["panel"], r["key"])
-                if (not r["panel"] or not isinstance(r["key"], str)
-                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", r["key"])
-                        or identity in keys):
-                    raise ValueError("invalid stable decision key")
-                keys.add(identity)
-            for key in ("due", "expires"):
-                if r[key]:
-                    decision_date(r[key])
-            if not isinstance(r.get("created"), (int, float)) or not isinstance(
-                    r.get("raised", r["created"]), (int, float)):
-                raise ValueError("invalid decision timestamp")
-            ids.add(r["id"])
-        for e in state["events"]:
-            if not isinstance(e, dict) or not all(isinstance(e.get(k), str) for k in
-                    ("event_id", "what", "panel", "title", "id")) or not isinstance(e.get("at"), (int, float)):
-                raise ValueError("invalid decision event")
-        if "next" in state and (type(state["next"]) is not int or state["next"] < 1):
-            raise ValueError("invalid decision sequence")
-        return state
+            return check_decisions(json.load(f))
     except FileNotFoundError:
         return {"version": 1, "next": 1, "items": [], "events": []}
     except (OSError, ValueError, TypeError) as e:
         sys.exit(f"brief: 결정 기록을 읽지 못했습니다: {e}")
+
+
+def check_decisions(state) -> dict:
+    """Return the state if load_decisions can read it back; raise ValueError or TypeError if not."""
+    if not isinstance(state, dict) or state.get("version") != 1 or not all(
+            isinstance(state.get(k), list) for k in ("items", "events")):
+        raise ValueError("unsupported decision store")
+    ids = set()
+    keys = set()
+    for r in state["items"]:
+        if not isinstance(r, dict) or not all(isinstance(r.get(k), str) for k in
+                ("id", "panel", "question", "recommendation", "due", "expires")):
+            raise ValueError("invalid decision record")
+        if not r["id"] or r["id"] in ids or not isinstance(r.get("options"), list) or not all(
+                isinstance(o, str) for o in r["options"]):
+            raise ValueError("invalid decision identity/options")
+        if "key" in r:
+            identity = (r["panel"], r["key"])
+            if (not r["panel"] or not isinstance(r["key"], str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9:._/-]{0,199}", r["key"])
+                    or identity in keys):
+                raise ValueError("invalid stable decision key")
+            keys.add(identity)
+        for key in ("due", "expires"):
+            if r[key]:
+                decision_date(r[key])
+        if not isinstance(r.get("created"), (int, float)) or not isinstance(
+                r.get("raised", r["created"]), (int, float)):
+            raise ValueError("invalid decision timestamp")
+        ids.add(r["id"])
+    for e in state["events"]:
+        if not isinstance(e, dict) or not all(isinstance(e.get(k), str) for k in
+                ("event_id", "what", "panel", "title", "id")) or not isinstance(e.get("at"), (int, float)):
+            raise ValueError("invalid decision event")
+    if "next" in state and (type(state["next"]) is not int or state["next"] < 1):
+        raise ValueError("invalid decision sequence")
+    return state
 
 
 @contextlib.contextmanager
@@ -1098,6 +1102,10 @@ def decision_store() -> Iterator[dict]:
         before = json.dumps(state, sort_keys=True)
         yield state
         if json.dumps(state, sort_keys=True) != before:
+            try:  # never write what the next read would refuse: one bad record would lock every brief command out
+                check_decisions(state)
+            except (ValueError, TypeError) as e:
+                sys.exit(f"brief: 결정 기록을 쓰지 않음 (쓰면 읽지 못하게 됩니다): {e}")
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(DECISIONS)), prefix=".decisions-")
             try:
                 with os.fdopen(fd, "w") as f:
@@ -5326,22 +5334,27 @@ def shelve(opts):
     print(("고쳐 씀: " if old else "선반에 올림: ") + path + ("" if opts.get("ask") else "\n참고: 열린 질문이 없습니다. 사용자가 정할 것이 있으면 --ask 로 적으세요"))
 
 
-def write_card(s, opts, extra_meta=None):
-    """Write (or rewrite) the session's card. Returns (path, old card or None). The tool fills cwd, ids, resume, first ask."""
+def write_card(s, opts, extra_meta=None, fresh=False):
+    """Write (or rewrite) the session's card. Returns (path, old card or None). The tool fills cwd, ids, resume, first ask.
+    fresh=True never rewrites a card: it writes a new file next to the session's earlier cards."""
     title, brief = opts["title"].strip(), opts["brief"].strip()
     state = opts.get("state") or "open"
     if state not in SHELF_STATES:
         sys.exit("brief: --state 는 " + "|".join(SHELF_STATES) + " 가운데 하나입니다")
     # The same --slug rewrites its card on any later day, even from another session, instead of adding a new dated card.
     slug = slugify(opts["slug"], "") if opts.get("slug") else ""
-    old = (shelf_of_slug(slug) if slug else None) or shelf_of(s)
+    old = None if fresh else (shelf_of_slug(slug) if slug else None) or shelf_of(s)
     meta = (old or {}).get("meta", {})
     now = time.time()
     at = meta.get("at") or int(now)
     path = old["path"] if old else os.path.join(
         SHELF_DIR, time.strftime("%y%m%d", time.localtime(at)) + "-" + slugify(opts.get("slug") or title, (s.get("session") or "card")[:8]) + ".md")
     if not old and os.path.exists(path):
-        path = path[:-3] + time.strftime("-%H%M%S") + ".md"
+        base, n = path[:-3] + time.strftime("-%H%M%S"), 1
+        path = base + ".md"
+        while os.path.exists(path):
+            n += 1
+            path = f"{base}-{n}.md"
     asks = opts.get("ask") or []
     until = keep_until(s)
     resume = resume_cmd(s)
@@ -5400,8 +5413,21 @@ def park(ref, dry_run=False):
         return None
     card, _ = write_card(s, {"title": title, "brief": brief, "ask": asks, "state": "parked",
                              "so_far": todo or "(데스크 TODO 없음)", "next": "사용자의 답을 받아 카드로 새 세션을 연다"},
-                         extra_meta={"parked_at": int(time.time())})
+                         extra_meta={"parked_at": int(time.time())}, fresh=True)  # an earlier card of the session stays
     name = os.path.basename(card)[:-3]
+    try:
+        moved = park_decisions(panel, question, name)
+    except SystemExit:
+        os.unlink(card)  # the records did not move: leave no card that claims they did
+        raise
+    log_event("park", s["panel"], who, text=name)
+    print(f"선반에 보관: {card} · 결정 {len(moved)}건을 카드로 옮김\n"
+          f"카드를 확인한 뒤 닫기: brief done {s['panel']} --verified \"parked: shelf card {name}, card checked\"")
+    return card
+
+
+def park_decisions(panel, question, name):
+    """Move the pane's decision records to the park card <name>; keep its last question as one if it has none."""
     with decision_store() as state:
         moved = [r for r in state["items"] if r["panel"] == panel]
         if not moved and question:
@@ -5410,13 +5436,11 @@ def park(ref, dry_run=False):
             state["items"].append(moved[0])
         today = datetime.date.today().isoformat()
         for r in moved:  # 세션 없는 오늘 결정이 된다: pane 이 닫혀도 `brief decisions` 맨 위에 남는다
+            r.pop("key", None)  # a stable key belongs to a panel; a panel-less record with one fails the store check
             r.update(panel="", card=name, due=min(r.get("due") or today, today), expires="", expiry_kind="",
                      raised=time.time())
             decision_event(state, "decision_changed", r)
-    log_event("park", s["panel"], who, text=name)
-    print(f"선반에 보관: {card} · 결정 {len(moved)}건을 카드로 옮김\n"
-          f"카드를 확인한 뒤 닫기: brief done {s['panel']} --verified \"parked: shelf card {name}, card checked\"")
-    return card
+    return moved
 
 
 def shelf_line(c, now=None):
