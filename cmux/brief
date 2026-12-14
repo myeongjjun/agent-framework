@@ -8,7 +8,8 @@
                             focused(그 pane 이 지금 cmux 포커스),
                             desk_msg_at·started(데스크가 마지막으로 일을 넘긴 시각과 그 뒤 턴이 시작됐는지),
                             question(마지막 답이 질문으로 끝났고 그 뒤 입력이 없을 때 그 줄),
-                            uncommitted·unpushed(cwd 저장소의 미커밋 파일 수·미push 커밋 수).
+                            uncommitted·unpushed(cwd 저장소의 미커밋 파일 수·미push 커밋 수),
+                            git_skipped(cwd 가 iCloud Drive 같은 클라우드 동기화 폴더라 git 을 돌리지 않았다: 깨끗하다는 뜻이 아니다).
   brief tree [--json]       에이전트 제어 구조: 사용자 → 데스크 → 영역 → 세션(→ 그 세션이 띄운 세션). 세션마다 띄운
                             주체(sib state)와 기다리는 대상(사용자의 결정·답, 데스크의 대조, 없음), 그리고 최근 이벤트.
   brief tree --watch        같은 화면을 1.5초마다 다시 그린다: 새 세션·턴 시작/끝·사용자 입력·보고·노트·닫힘과
@@ -741,9 +742,46 @@ def turns(x):
     return out
 
 
+CLOUD_DIRS = ("Library/Mobile Documents", "Library/CloudStorage")  # iCloud Drive, 그 밖의 File Provider(Dropbox·Google Drive 등)
+
+
+def in_cloud(path):
+    """path 가 클라우드 동기화 폴더 안인가(심볼릭 링크로 들어가는 것 포함). 그 안에서는 git 을 돌리지 않는다:
+    launchd 아래 프로그램이 brief 를 부르면 macOS 가 그 프로그램 이름으로 파일 접근 권한 창을 띄운다.
+    링크를 한 칸씩 풀다가 클라우드 폴더에 닿는 순간 멈추므로 이 검사도 그 안의 파일을 건드리지 않는다."""
+    roots = [os.path.join(h, d).lower() for h in {HOME, os.path.realpath(HOME)} for d in CLOUD_DIRS]
+    todo = os.path.abspath(os.path.expanduser(path)).split(os.sep)[::-1]
+    cur, links = os.sep, 0
+    while todo:
+        part = todo.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            cur = os.path.dirname(cur)
+            continue
+        step = os.path.join(cur, part)
+        if step.lower() in roots:  # macOS 기본 볼륨은 대소문자를 가리지 않는다
+            return True
+        try:
+            to = os.readlink(step)
+        except OSError:  # 링크가 아니거나 없는 경로
+            cur = step
+            continue
+        links += 1
+        if links > 40:  # 도는 링크
+            return False
+        if os.path.isabs(to):
+            cur = os.sep
+        todo += to.split(os.sep)[::-1]
+    return False
+
+
 def git_facts(cwd):
-    """cwd 저장소의 미커밋 파일 수와 미push 커밋 수. 저장소가 아니면 빈 dict, upstream 이 없으면 unpushed 없음."""
+    """cwd 저장소의 미커밋 파일 수와 미push 커밋 수. 저장소가 아니면 빈 dict, upstream 이 없으면 unpushed 없음.
+    클라우드 동기화 폴더면 보지 않고 git_skipped 만 준다."""
     d = os.path.expanduser(cwd or "")
+    if d and in_cloud(d):
+        return {"git_skipped": "cloud"}
     if not d or not os.path.isdir(d):
         return {}
     try:
@@ -768,6 +806,7 @@ def facts(ss, desk=None):
       started      그 뒤에 세션이 턴을 시작했는지 (메시지가 읽히고 그 뒤에 에이전트 활동이 있음)
       question     마지막 답이 질문으로 끝났고 그 뒤로 사용자 입력이 없으면 그 마지막 줄
       uncommitted  cwd 저장소의 미커밋 파일 수,  unpushed  upstream 에 없는 커밋 수
+      git_skipped  cwd 가 클라우드 동기화 폴더라 git 을 돌리지 않음
     반환: {panel(소문자): {...}}"""
     from concurrent.futures import ThreadPoolExecutor
     desk = (desk if desk is not None else desk_panel() or "").lower()
@@ -2146,8 +2185,8 @@ def collab_worker(cwd=None):
     12-01: 워커가 `brief report` 로 보고를 데스크에 보내, 데스크가 호출 세션에 손으로 옮겼다."""
     cwd = cwd or os.getcwd()
     try:
-        top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
-                             text=True, timeout=5).stdout.strip() or cwd
+        top = cwd if in_cloud(cwd) else subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5).stdout.strip() or cwd
     except (OSError, subprocess.TimeoutExpired):
         top = cwd
     top = os.path.realpath(top)
@@ -3019,7 +3058,12 @@ def session_until(x, until):
 
 
 def git_left(info, cwd):
-    """세션이 고친 파일 중 지금도 미커밋인 것, 세션이 만든 커밋 중 어느 원격 브랜치에도 없는 것."""
+    """세션이 고친 파일 중 지금도 미커밋인 것, 세션이 만든 커밋 중 어느 원격 브랜치에도 없는 것, 클라우드 동기화
+    폴더라 git 으로 보지 않은 폴더."""
+    dirs = {cwd, *info["cwds"], *(os.path.dirname(f) for f in info["files"])}
+    cloud = {d for d in dirs if d and in_cloud(d)}
+    files = [f for f in info["files"] if os.path.dirname(f) not in cloud]
+
     def top(d):
         d = os.path.expanduser(d or "")
         while d and not os.path.isdir(d):
@@ -3028,11 +3072,11 @@ def git_left(info, cwd):
             return None
         r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         return r.stdout.strip() if r.returncode == 0 else None
-    repos = {t for t in map(top, {cwd, *info["cwds"], *(os.path.dirname(f) for f in info["files"])}) if t}
+    repos = {t for t in map(top, dirs - cloud) if t}
     dirty = []
     for t in repos:  # 세션이 고친 파일만 묻는다(큰 저장소 전체를 훑으면 20초가 넘는다)
         rt = os.path.realpath(t) + os.sep
-        mine = sorted(f for f in info["files"] if os.path.realpath(f).startswith(rt))
+        mine = sorted(f for f in files if os.path.realpath(f).startswith(rt))
         if not mine:
             continue
         r = subprocess.run(["git", "-C", t, "status", "--porcelain", "--", *mine], capture_output=True, text=True)
@@ -3051,7 +3095,7 @@ def git_left(info, cwd):
             if r.returncode == 0 and not r.stdout.strip():
                 unpushed.append(sha[:7])
             break
-    return dirty, unpushed
+    return dirty, unpushed, cloud
 
 
 def audit_one(rec):
@@ -3090,7 +3134,9 @@ def audit_one(rec):
         notes.append(f"입력 칸의 글 '{unsent[:60]}'(프롬프트 제안일 수 있음: 닫을 때 입력 상태를 찍지 않은 기록)")
     if chk.get("suggested"):
         notes.append(f"프롬프트 제안 '{chk['suggested'][:60]}'(사용자가 친 글 아님)")
-    dirty, unpushed = git_left(info, rec.get("cwd"))
+    dirty, unpushed, cloud = git_left(info, rec.get("cwd"))
+    if cloud:
+        notes.append("클라우드 동기화 폴더는 git 으로 보지 않음")
     git = ([f"세션이 고친 파일 미커밋 {len(dirty)}"] if dirty else []) + ([f"세션의 커밋 미push {len(unpushed)}"] if unpushed else [])
     if rep in ("ready", "parked"):  # parked: 사용자가 미룬 새 뿌리 일, 남은 것은 선반 카드에 있다
         notes += git  # 보고가 대조를 거쳤으면 push·남긴 파일은 사용자에게 넘긴 것이다(L14)
@@ -6219,6 +6265,7 @@ def main(argv):
             if "check" in rec:
                 c = rec["check"]
                 got = [f"{name} {c[k]}" for k, name in (("uncommitted", "미커밋"), ("unpushed", "미push")) if k in c]
+                got += ["git 안 봄(클라우드 동기화 폴더)"] if c.get("git_skipped") else []
                 got += [f"미응답 질문 \"{c['question']}\""] if c.get("question") else []
                 warn = not rec.get("verified") and bool(c.get("uncommitted") or c.get("unpushed") or c.get("question"))
                 how += " · 닫힐 때 대조: " + (", ".join(got) or "git 저장소 아님, 질문 없음")

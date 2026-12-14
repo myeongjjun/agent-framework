@@ -383,3 +383,65 @@ g = v["gauges"][0]
 assert g == {"name": "desk", "label": "일 남은 채 닫음", "metric": "wrong_close", "days": 7, "keep": 1, "revise": [2, 4], "replace": 5}, g
 '
 }
+
+# A git that records the folders it is asked about, then runs the real one.
+log_git() {
+  real="$(command -v git)"
+  printf '#!/bin/sh\necho "git $*" >> "%s/git-calls"\nexec "%s" "$@"\n' "$STUB" "$real" > "$HOME/bin/git"
+  chmod +x "$HOME/bin/git"
+  export PATH="$HOME/bin:$PATH"
+}
+
+# Session A works in $1.
+session_in() { python3 - "$STUB/current.json" "$1" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["items"][0]["cwd"] = sys.argv[2]; json.dump(d, open(sys.argv[1], "w"))
+EOF
+}
+
+@test "sessions and tree: no git in a cloud-sync folder, reached directly, by a link or in another case" {
+  transcript < /dev/null
+  cloud="$HOME/Library/Mobile Documents/com~apple~CloudDocs"
+  mkdir -p "$cloud" "$HOME/Library/CloudStorage"
+  cp -R "$repo" "$cloud/repo"
+  cp -R "$repo" "$HOME/Library/CloudStorage/repo"
+  ln -s "Library/Mobile Documents/com~apple~CloudDocs" "$HOME/drive"
+  log_git
+  for d in "$cloud/repo" "~/Library/Mobile Documents/com~apple~CloudDocs/repo" "$HOME/Library/CloudStorage/repo" \
+           "$HOME/drive/repo" "$HOME/repo/../drive/repo" "$HOME/library/mobile documents/com~apple~CloudDocs/repo"; do
+    session_in "$d"
+    run python3 "$BRIEF" sessions
+    [ "$status" -eq 0 ] || { echo "$d: $output"; false; }
+    [ "$(echo "$output" | field git_skipped)" = "cloud" ] || { echo "$d: $output"; false; }
+    [ "$(echo "$output" | field uncommitted)" = "None" ] || { echo "$d: $output"; false; }
+    run python3 "$BRIEF" tree --json
+    [ "$status" -eq 0 ] || { echo "$d: $output"; false; }
+  done
+  [ ! -e "$STUB/git-calls" ] || { cat "$STUB/git-calls"; false; }
+  # A folder whose name only starts the same is not a cloud folder: the recorder sees git there.
+  cp -R "$repo" "$HOME/Library/Mobile Documents backup"
+  session_in "$HOME/Library/Mobile Documents backup"
+  run python3 "$BRIEF" sessions
+  [ "$(echo "$output" | field uncommitted)" = "1" ]
+  grep -q "Mobile Documents backup status" "$STUB/git-calls"
+}
+
+@test "patrol and closed: a close in a cloud-sync folder runs no git and says so" {
+  cloud="$HOME/Library/Mobile Documents/repo"
+  mkdir -p "$HOME/Library/Mobile Documents"
+  cp -R "$repo" "$cloud"
+  transcript <<EOF
+{"type":"assistant","timestamp":"2026-11-19T01:40:00Z","cwd":"$cloud","message":{"content":[{"type":"tool_use","name":"Write","input":{"file_path":"$cloud/dirty.txt","content":"x"}}]}}
+$(line assistant 2026-11-19T01:41:00Z '[{"type":"text","text":"Done."}]')
+EOF
+  session_in "$cloud"
+  log_git
+  python3 "$BRIEF" patrol --read
+  echo '{"items":[]}' > "$STUB/current.json"
+  python3 "$BRIEF" patrol
+  run python3 "$BRIEF" closed
+  [[ "$output" == *"git 안 봄(클라우드 동기화 폴더)"* ]] || { echo "$output"; false; }
+  run python3 "$BRIEF" audit --json
+  [[ "$output" == *"클라우드 동기화 폴더는 git 으로 보지 않음"* ]] || { echo "$output"; false; }
+  ! grep "Mobile Documents" "$STUB/git-calls"
+}
