@@ -36,7 +36,8 @@ silent() {
   flagged "아니 설정을 켜도 변화되는게 없냐고 물어본거임 코드로 확인해"
 }
 
-@test "case 3: a turn ending in 냐고 is flagged" {
+# No Hangul in a test name: bats on macOS bash 3.2 then cannot find the test.
+@test "case 3: a turn ending in -nyago ('I asked whether') is flagged" {
   flagged "아니 그래서 A 대신 B 를 넣냐고"
 }
 
