@@ -18,24 +18,38 @@ PY
 submit() {
   jq -nc --arg prompt "$1" --arg transcript_path "$log" '{prompt:$prompt,transcript_path:$transcript_path}' | bash "$hook"
 }
-@test "cold cache is blocked, ignoring later API errors and malformed rows" {
+warned() { jq -e '(.decision|not) and (.systemMessage|contains("캐시 만료"))' <<< "$output" >/dev/null; }
+@test "cold cache warns without blocking, ignoring later API errors and malformed rows" {
   record 3700 50000
   printf '%s\n' '{"type":"assistant","isApiErrorMessage":true}' broken >> "$log"
   run submit 'private request'
   [ "$status" = 0 ]
-  jq -e '.decision=="block" and (.reason|contains("50,000"))' <<< "$output"
-  [[ "$output" != *'private request'* ]]
+  warned
+  jq -e '.systemMessage|contains("50,000")' <<< "$output"
+  [[ "$output" != *'private request'* ]] || false
+  [[ "$output" != *block* ]] || false
 }
-@test "one-shot suffix, not embedded text, allows exactly the marked request" {
+@test "the one-shot suffix and desk sends stay silent; other text only warns" {
   record 7200 90000
   run submit '이어서 작업해줘 !resume'
   [ -z "$output" ]
   run submit 'explain !resume here'
-  [[ "$output" == *block* ]] || false
+  warned
   run submit '이어서 작업해줘'
-  [[ "$output" == *block* ]] || false
+  warned
   run submit 'desk-message: approved'
   [ -z "$output" ]
+}
+@test "a prompt the session scheduled for itself passes a cold cache silently" {
+  record 7200 175000
+  printf '%s\n' '{"type":"queue-operation","operation":"enqueue"}' \
+    '{"type":"system","subtype":"scheduled_task_fire","content":"Running scheduled task"}' \
+    '{"type":"queue-operation","operation":"dequeue"}' >> "$log"
+  run submit 'daily round: follow the brief'
+  [ "$status" = 0 ] && [ -z "$output" ]
+  echo '{"type":"user","message":{"content":"x"}}' >> "$log"   # a later typed prompt is no longer the scheduled one
+  run submit 'hello'
+  warned
 }
 @test "warm, small, missing, and compacted contexts pass, explicit five-minute TTL applies" {
   run submit hello
@@ -48,7 +62,7 @@ submit() {
   [ -z "$output" ]
   record 610 70000 5m
   run submit hello
-  [[ "$output" == *block* ]] || false
+  warned
   echo '{"subtype":"compact_boundary"}' >> "$log"
   run submit hello
   [ -z "$output" ]
