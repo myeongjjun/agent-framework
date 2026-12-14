@@ -327,7 +327,8 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 ## Tools
 - `brief sessions` — open sessions as JSON (panel, workspace, title, cwd, state, last activity, `recap`)
   and the facts: `input_at` (the user's last input in that pane), `desk_msg_at` and `started` (your last
-  hand-over and whether a turn began after it), `question`, `uncommitted`/`unpushed` (in its cwd).
+  hand-over and whether a turn began after it), `question`, `uncommitted`/`unpushed` (in its cwd),
+  `git_skipped` (the cwd is a cloud-sync folder, so `brief` ran no git there; it does not mean clean).
 - `brief teams`, `cmux agent inbox` — sessions working together; messages between sessions.
 - `brief send <ref> "<text>"` — hand work or a decision to a session. Its first word says whether it
   arrived (`전달됨` / `대기열` / `전달 못 함`). A working session gets it in its own pane's input queue.
