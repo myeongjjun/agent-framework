@@ -377,3 +377,13 @@ commit_fw() { git -C "$FW" -c user.name=t -c user.email=t@t commit -qam "$1"; }
   run python3 -c 'import runpy, sys; print(runpy.run_path(sys.argv[1], run_name="x")["SRC_DIR"])' "$HOME/.local/bin/brief"
   [ "$output" = "$(cd "$FW/cmux" && pwd -P)" ]
 }
+
+@test "install registers brief-warm-compact under its own name and, in tests, loads nothing" {
+  run bash "$INSTALL"
+  plist="$HOME/Library/LaunchAgents/com.agent-framework.brief-warm-compact.plist"
+  [ -f "$plist" ]
+  grep -q '<integer>300</integer>' "$plist"
+  grep -q "$HOME/.local/libexec/launchd-jobs/brief-warm-compact" "$plist"
+  grep -q 'brief warm-compact' "$HOME/.local/libexec/launchd-jobs/brief-warm-compact"
+  [[ "$LAUNCHD_JOB_NO_LOAD" == 1 ]] || false
+}

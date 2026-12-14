@@ -345,6 +345,14 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   the check made when a pane was closed without one. `brief done` refuses to close a pane whose input box
   holds text you did not put there, and prints it: the user is typing. You MUST treat that text as a new
   request and keep the pane open. `--drop-unsent` is the user's override, never yours.
+- Held for cache recreation (`캐시 재생성 우려로 보류`): `brief send` and `brief done` hold a message to an
+  idle Claude session with a large context whose prompt cache has likely expired. One turn there re-writes
+  the whole context. `brief cache-check` lists the sessions it would hold.
+  - When a send is held, the desk MUST hand only the needed content to a new session.
+  - The desk MUST use `--allow-recache` only after the user chose to continue the old session.
+  - When `brief done` is held, the desk MUST park the session with `brief park <ref>` instead.
+  - The desk MUST check the card before it runs the close command that `brief park` prints.
+  - `brief warm-compact` (launchd, every 5 minutes) compacts an idle large session once before its cache expires.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
 - `brief ledger --subscriber desk` — the reports since your last read, in full (text, cwd, title, panel,
   time, and `missing`: required fields a report lacks). The ledger keeps every report; reading removes

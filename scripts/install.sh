@@ -373,6 +373,28 @@ if [[ -d "${CMUX_SRC}" ]]; then
       && ok "cmux automations merged" || { err "cmux automations merge failed"; REFUSED=1; }
     "${HOME}/.local/bin/brief" render >/dev/null 2>&1 || warn "brief render failed (cmux not running?)"
   fi
+
+  # Every 5 minutes, `brief warm-compact` compacts an idle large Claude session once, just before its
+  # prompt cache expires, so a later answer re-writes a small context. launchd-job names the launcher.
+  wc_plist="$(mktemp)"
+  cat > "${wc_plist}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.agent-framework.brief-warm-compact</string>
+  <key>ProgramArguments</key><array><string>${HOME}/.local/bin/brief</string><string>warm-compact</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>StandardOutPath</key><string>${HOME}/.cache/cmux/warm-compact.log</string>
+  <key>StandardErrorPath</key><string>${HOME}/.cache/cmux/warm-compact.log</string>
+</dict></plist>
+EOF
+  wc_flags=(--name brief-warm-compact)
+  (( DRY_RUN == 1 )) && wc_flags+=(--dry-run)
+  [[ -n "${LAUNCHD_JOB_NO_LOAD:-}" ]] && wc_flags+=(--no-load)   # tests: write the files, load nothing
+  "${FRAMEWORK_ROOT}/bin/launchd-job" install "${wc_plist}" "${wc_flags[@]}" \
+    && ok "launchd brief-warm-compact" || warn "launchd brief-warm-compact not loaded: run scripts/install.sh yourself"
+  rm -f "${wc_plist}"
 fi
 
 # ---------------------------------------------------------------------------
