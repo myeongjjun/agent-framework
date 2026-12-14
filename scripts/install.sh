@@ -59,11 +59,15 @@ FRAMEWORK_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # ---------------------------------------------------------------------------
 # CLI flags
 # ---------------------------------------------------------------------------
+ONLY_HOOK=""
 DRY_RUN=0
 FORCE=0
 while (( $# > 0 )); do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --only-hook)
+      [[ "${2:-}" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+[.]sh$ ]] || { echo "expected category/name.sh" >&2; exit 2; }
+      ONLY_HOOK="$2"; shift ;;
     --force)   FORCE=1 ;;
     -h|--help)
       sed -n '2,28p' "$0" >&2
@@ -191,6 +195,22 @@ deploy_committed() {
 }
 
 # ---------------------------------------------------------------------------
+# --only-hook category/name.sh deploys one hook without touching other work in progress.
+if [[ -n "$ONLY_HOOK" ]]; then
+  src="$FRAMEWORK_ROOT/hooks/$ONLY_HOOK"
+  [[ -f "$src" && ! -L "$src" ]] || exit 2
+  name="${ONLY_HOOK##*/}"
+  dst="$HOME/.claude/hooks/$name"
+  deploy_copy "$src" "$dst" 755 "hook $name"
+  (( DRY_RUN )) && exit 0
+  [[ -s "$OWNED_NEW" ]] || exit 3
+  if [[ -f "$OWNED_FILE" ]]; then
+    awk -v p="$dst" '{line=$0; sub(/^[^ ]+  /,"",line); if (line!=p) print}' "$OWNED_FILE" >> "$OWNED_NEW"
+  fi
+  sort -u -k2 "$OWNED_NEW" > "$OWNED_FILE"
+  exit 0
+fi
+
 # 1) Skills — symlink each skill dir into ~/.claude/skills and ~/.codex/skills
 # ---------------------------------------------------------------------------
 install_skill() {
