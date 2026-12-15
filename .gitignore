@@ -24,3 +24,6 @@ node_modules/
 # Logs
 *.log
 .worktrees/
+
+# brief-mod band measurement: a throwaway test with this machine's records (tests/measure-band.sh)
+cmux/brief-mod/tests/*.local.test.ts

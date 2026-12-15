@@ -93,7 +93,9 @@ test('the band: now, the worst metric, and the next decision with a/b keys; chip
   expect((await ui.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 3 ')
   expect((await ui.find({ type: 'Text', text: /^ 끝남/ }))?.text).toBe(' 끝남 21 ')
   expect((await ui.find({ type: 'Text', text: /^▲/ }))?.text).toBe('▲ 하루 넘게 멈춤 9 어제 8')
-  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 5차 판을 배포할지')
+  // The selected record: whose it is on the ▶ line, then the whole question on its own.
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 A')
+  expect((await ui.find({ type: 'Text', text: /^5차 판을/ }))?.props.wrap).toBe('wrap')
   // The letter keys fire only while the band holds the focus (ctrl+x tab or a click), never from
   // the prompt, so the band says how to press them; /go N works from the prompt.
   expect((await ui.find({ type: 'Text', text: /^키:/ }))?.text).toBe('키: ctrl+x tab 뒤 a·b·c·g·n (Esc 로 프롬프트) · 프롬프트에서는 /go 1')
@@ -105,7 +107,8 @@ test('the band: now, the worst metric, and the next decision with a/b keys; chip
 
   // [n] next: a decision with no session has a/b/c keys and no key to its pane.
   await ui.press({ key: 'band-next' } as any)
-  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 2/3 답글 두 줄을 정정할지')
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 2/3 맡은 세션 없음')
+  expect(await ui.find({ type: 'Text', text: /^답글 두 줄을 정정할지$/ })).toBeTruthy()
   expect(await ui.find({ key: 'band-go' } as any)).toBeFalsy()
   await ui.unmount()
 })
@@ -117,7 +120,7 @@ test('the band drops the four counts while the Desk pane is placed beside it', a
   const ui = await band($, 100)
 
   expect(await ui.find({ type: 'Text', text: /^ 내 차례/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 5차 판을 배포할지')
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/3 1번 A')
   await ui.unmount()
 })
 
@@ -132,7 +135,8 @@ test('the band degrades: no board, no timeline, only old prose lines', async ($,
   // No record: the count is '-', not a made-up 0.
   expect((await ui.find({ type: 'Text', text: /^ 나빠짐/ }))?.text).toBe(' 나빠짐 - ')
   expect(await ui.find({ type: 'Text', text: /^▲/ })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/1 정할 것 하나')
+  expect((await ui.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 1/1 맡은 세션 없음')
+  expect(await ui.find({ type: 'Text', text: /^정할 것 하나$/ })).toBeTruthy()
   expect(await ui.find({ key: 'band-opt-0' } as any)).toBeFalsy()
   await ui.unmount()
 })
@@ -206,7 +210,8 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   await ui.press({ key: 'dec-pick-2' } as any)
   await ui.unmount()
   const b = await band($, 100)
-  expect((await b.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 3/3 5번 남은 선택 6가지에 답하기')
+  expect((await b.find({ type: 'Text', text: /^▶/ }))?.text).toBe('▶ 3/3 5번')
+  expect(await b.find({ type: 'Text', text: /^남은 선택 6가지에 답하기$/ })).toBeTruthy()
   await b.unmount()
 })
 
@@ -339,7 +344,8 @@ test('typed rows preserve punctuation, stable keys and exact choice text', async
   on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const b = await band($, 120)
-  expect((await b.find({ key: 'band-opt-0' } as any))?.text).toBe(options[0])
+  // The exact choice text, marked when it is the recommendation; the answer carries the text alone.
+  expect((await b.find({ key: 'band-opt-0' } as any))?.text).toBe(`${options[0]} (권장)`)
   await b.press({ key: 'band-opt-1' } as any)
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', `${question} → b. ${options[1]}`])
   await b.unmount()
@@ -401,7 +407,8 @@ test('pane summaries draw once on Desk and band while answers keep the represent
   expect(calls.some(c => c.slice(-2).join(' ') === 'go pane-stable')).toBe(true)
   await p.unmount()
   const b = await band($, 120)
-  expect(await b.find({ type: 'Text', text: /Proposal 0\? · 외 36건/ })).toBeTruthy()
+  expect(await b.find({ type: 'Text', text: /^▶ .* · 외 36건$/ })).toBeTruthy()
+  expect(await b.find({ type: 'Text', text: /^Proposal 0\?$/ })).toBeTruthy()
   await b.press({ key: 'band-opt-0' } as any)
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', `Proposal 0? → a. ${first.options[0]}`])
   await b.press({ key: 'band-next' } as any)

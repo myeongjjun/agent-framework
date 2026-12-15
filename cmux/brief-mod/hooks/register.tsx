@@ -32,6 +32,11 @@ const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished'
 const plain = (line: string) =>
   line.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/\*\*|`/g, '').trim()
 
+// Sessions write `brief ask` text in Markdown; the band and the pane draw plain text, so the marks go
+// (`**bold**`, `code`, `[text](url)` keeps the text), and the words stay as written.
+export const stripMd = (s: string): string =>
+  s.replace(/\[([^\]]+)\]\([^)\s]+\)/g, '$1').replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim()
+
 // 패널 `최근` 에 보이는 타임라인 줄 수.
 const RECENT = 3
 
@@ -52,23 +57,38 @@ export function parseDecision(text: string): Decision {
   return { head: (text.split(' — ')[0] ?? '').trim(), n: todoOf(text), options: options.length > 1 ? options : [], late: late.trim() }
 }
 
-type QueueRow = Decision & { key: string; panel: string; answered: string; verb: string; legacy: boolean; count?: number }
+type QueueRow = Decision & {
+  key: string; panel: string; answered: string; verb: string; legacy: boolean; count?: number
+  // Whose question it is, said in the band so a question like "이 판정을 …" has its subject.
+  session: string; rec: string
+}
+
+// The asking session: `N번 <TODO title>`, the pane's title, the shelf card, or none.
+export function sessionOf(r: { n: number; panel: string; title?: string; card?: string }, todo: TodoItem[]): string {
+  const title = r.title || todo.find(t => (r.panel && t.panel === r.panel) || (r.n > 0 && t.n === r.n))?.title || ''
+  if (r.n > 0) return `${r.n}번 ${title}`.trim()
+  if (r.panel) return title || `pane ${r.panel.slice(0, 8)}`
+  if (r.card) return `선반 카드 ${r.card}`
+  return '맡은 세션 없음'
+}
 
 const rowLabel = (r: QueueRow): string => r.head + ((r.count ?? 1) > 1 ? ` · 외 ${(r.count ?? 1) - 1}건` : '')
 
 // Structured fields are never round-tripped through the Markdown display format.
 export function queue(view: DeskView): QueueRow[] {
   if (view.asks !== null) return view.asks.map(r => ({
-    key: r.id, panel: r.panel, head: r.question, n: r.n, options: r.options, late: '',
+    key: r.id, panel: r.panel, head: stripMd(r.question), n: r.n, options: r.options.map(stripMd), late: '',
     answered: r.answered_at, verb: r.panel ? '답' : '고름', legacy: false, count: r.count,
+    session: sessionOf(r, view.todo), rec: stripMd(r.recommendation),
   }))
   const today = new Date().toLocaleDateString('sv-SE')
   return view.decisions.flatMap((text, i) => {
     const panel = view.decisionPanels[i] ?? ''
     const due = /기한\s*[:：]\s*(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] ?? ''
     if (!panel && (!due || due > today)) return []
-    return [{ ...parseDecision(text), key: String(i), panel, answered: view.answered[i] ?? '',
-      verb: panel ? '답' : verbOf(text), legacy: true }]
+    const d = parseDecision(text)
+    return [{ ...d, key: String(i), panel, answered: view.answered[i] ?? '',
+      verb: panel ? '답' : verbOf(text), legacy: true, session: sessionOf({ n: d.n, panel }, view.todo), rec: '' }]
   })
 }
 
@@ -81,7 +101,8 @@ export function parseAsks(value: unknown): AskRow[] | null {
   return value.map(r => ({ id: r.id, panel: r.panel, question: r.question, options: r.options,
     recommendation: r.recommendation, due: r.due, n: Number.isInteger(r.n) ? r.n : 0,
     answered_at: typeof r.answered_at === 'string' ? r.answered_at : '',
-    count: Number.isInteger(r.count) && r.count > 0 ? r.count : 1 }))
+    count: Number.isInteger(r.count) && r.count > 0 ? r.count : 1,
+    title: typeof r.title === 'string' ? r.title : '', card: typeof r.card === 'string' ? r.card : '' }))
 }
 
 // 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
@@ -97,6 +118,16 @@ export function paneKeysHint(nums: number[]): string {
   const keys = [...new Set(nums.filter(n => n >= 1 && n <= 9))].sort((a, b) => a - b)
   if (keys.length === 0) return ''
   return `키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 ${keys.join('·')} (Esc 로 프롬프트) · 프롬프트에서는 /go N`
+}
+
+// Which option the asking session recommends: the one with the same text, else the only one whose
+// text starts the recommendation or is started by it; -1 when none or several match.
+export function recIndex(options: string[], rec: string): number {
+  if (!rec) return -1
+  const same = options.indexOf(rec)
+  if (same >= 0) return same
+  const near = options.flatMap((o, k) => (rec.startsWith(o) || o.startsWith(rec) ? [k] : []))
+  return near.length === 1 ? near[0] ?? -1 : -1
 }
 
 // 선택지 이름: 괄호 앞까지.
@@ -442,7 +473,8 @@ export const register: Register = on => {
       <Box flexDirection="column">
         {view.now && (
           // 데스크 문서의 **지금** 은 두 문장까지다. 자르지 않고 접어 보인다(R4: 잘린 글 없음).
-          <Text wrap="wrap">
+          // 옆에 Desk 패널이 있으면 거기에 온전히 있으니 띠에서는 두 줄까지만(결정 기록을 밀어내지 않게).
+          <Text wrap="wrap" maxLines={panelUp && dec ? 2 : undefined}>
             <Text bold color="claude">☀ 지금 </Text>
             {view.now}
             {view.updated ? <Text dimColor>{`  ${view.updated}`}</Text> : null}
@@ -463,18 +495,25 @@ export const register: Register = on => {
           </Text>
         )}
         {dec && (
-          <Text wrap="truncate-end">
-            <Text color="warning" bold>{`▶ ${at + 1}/${open.length} `}</Text>
-            <Text bold>{`${dec.n > 0 ? `${dec.n}번 ` : ''}${rowLabel(dec)}`}</Text>
-          </Text>
-        )}
-        {dec && (
-          <Box flexDirection="row" columnGap={2}>
+          // The selected record, never cut: whose it is on its own line, the whole question wrapped,
+          // then each option whole on its own line(s). A band taller than its rows scrolls (the engine's).
+          <Box flexDirection="column">
+            <Text wrap="truncate-end">
+              <Text color="warning" bold>{`▶ ${at + 1}/${open.length} `}</Text>
+              <Text dimColor>{dec.session}{(dec.count ?? 1) > 1 ? ` · 외 ${(dec.count ?? 1) - 1}건` : ''}</Text>
+            </Text>
+            <Text bold wrap="wrap">{dec.head}</Text>
             {dec.options.slice(0, LETTERS.length).map((o, k) => (
               <Button key={`band-opt-${k}`} plain hotkey={LETTERS[k]}
-                onPress={() => void answer($, dec, LETTERS[k] ?? '', o)}>{dec.legacy ? optionName(o) : o}</Button>
+                onPress={() => void answer($, dec, LETTERS[k] ?? '', o)}>
+                <Text wrap="wrap">{`${dec.legacy ? optionName(o) : o}${k === recIndex(dec.options, dec.rec) ? ' (권장)' : ''}`}</Text>
+              </Button>
             ))}
-            {dec.options.length === 0 && dec.late ? <Text dimColor wrap="truncate-end">{`미루면: ${dec.late}`}</Text> : null}
+            {dec.options.length === 0 && dec.late ? <Text dimColor wrap="wrap">{`미루면: ${dec.late}`}</Text> : null}
+          </Box>
+        )}
+        {dec && (panel || open.length > 1) && (
+          <Box flexDirection="row" columnGap={2}>
             {panel && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', panel])}>pane 으로</Button>}
             {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
           </Box>
