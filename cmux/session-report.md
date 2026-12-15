@@ -9,6 +9,11 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
   Check with `echo "${CMUX_PANEL_ID:-none}"` before you report; if it is
   `none`, ignore this rule.
 - The desk itself (the `orch` agent) follows its own definition, not this rule.
+- It does not apply to a nested session: a non-interactive run (`claude -p`,
+  `codex exec`) or an agent that a tool or another agent started in the pane.
+  Such a session inherits `CMUX_PANEL_ID` but does not own the pane; it gives
+  its result to its caller in its final answer. `brief report` from such a
+  session does not reach the desk: brief records it as `nested` and says so.
 - A `/collab` worker (git branch `sib/<slug>` in its own worktree) sends
   `brief report` too; brief sends it to the session that spawned it, not to the desk.
 
