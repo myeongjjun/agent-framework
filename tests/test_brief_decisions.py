@@ -550,3 +550,37 @@ def test_summary_urgency_and_independent_ownerless_records(
         record["answered_at"] = ""
     assert brief.decision_rows(records)[0]["question"] == "First?"
     assert Path(brief.DECISIONS).read_bytes() == before
+
+
+def test_clear_without_ids_clears_nothing(brief: types.ModuleType, capsys) -> None:
+    """A bare --clear (e.g. an empty "$id") once removed every open record of the pane."""
+    for q in ("One?", "Two?", "Three?", "Four?"):
+        add(brief, q)
+    for argv in (["--clear"], ["--clear", ""]):
+        with pytest.raises(SystemExit):
+            brief.ask_cmd(argv)
+        assert len(brief.load_decisions()["items"]) == 4
+    assert "--clear --panel" in capsys.readouterr().err
+    brief.ask_cmd(["--clear", "--panel", "pane-a"])
+    assert brief.load_decisions()["items"] == []
+
+
+def test_list_shows_own_open_ids_by_key(brief: types.ModuleType, capsys, monkeypatch) -> None:
+    """A session finds its record ids (by key too) without touching another pane's."""
+    args = ["--option", "yes", "--recommendation", "yes"]
+    brief.ask_cmd(["Keyed?", "--key", "row:1", *args])
+    brief.ask_cmd(["Plain?", *args])
+    monkeypatch.setenv("CMUX_PANEL_ID", "pane-b")
+    brief.ask_cmd(["Other?", *args])
+    monkeypatch.setenv("CMUX_PANEL_ID", "pane-a")
+    capsys.readouterr()
+    brief.ask_cmd(["--list"])
+    rows = [line.split("\t") for line in capsys.readouterr().out.splitlines()]
+    assert rows == [["a1", "row:1", "Keyed?"], ["a2", "", "Plain?"]]
+    brief.ask_cmd(["--list", "--key", "row:1"])
+    assert capsys.readouterr().out == "a1\trow:1\tKeyed?\n"
+    brief.ask_cmd(["--list", "--key", "row:9"])
+    assert capsys.readouterr().out == ""
+    with pytest.raises(SystemExit):
+        brief.ask_cmd(["--list", "--clear", "a1"])
+    assert len(brief.load_decisions()["items"]) == 3

@@ -28,7 +28,8 @@
                             결정이 아닐 수 있어 남기지 않는다). 자세한 것은 `brief decided --help`.
   brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
-                            --no-session 은 세션 없는 질문, --clear [ID...] 는 해결된 질문 해제(생략하면 이 pane 전부).
+                            --no-session 은 세션 없는 질문, --clear ID... 는 해결된 질문 해제(ID 없이는 오류, pane 전부는
+                            --clear --panel <panel>). --list [--key K] 는 이 pane 의 열린 기록을 id·key·질문으로 보인다.
                             기한이 오늘까지인 --no-session 질문(허브 도착 등)은 그 자리에서 순찰을 돌려 데스크를
                             깨운다(10분 간격 대신 1분에 한 번까지).
                             --order <글> 은 --no-session 과 함께, 데스크가 실행할지 정할 지시를 기록으로 남긴다
@@ -1253,17 +1254,32 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         p.add_argument("--expires", type=decision_date)
     else:
         p.add_argument("--clear", nargs="*", metavar="ID")
+        p.add_argument("--list", action="store_true",
+                       help="print this pane's open records: id<TAB>key<TAB>question (--key filters)")
     a = p.parse_args(argv)
     panel = "" if a.no_session or backlog else (a.panel if a.panel is not None else os.environ.get("CMUX_PANEL_ID", ""))
     panel = panel.lower()
     if panel and not re.fullmatch(r"[a-z0-9_-]+", panel):
         p.error("panel id 형식이 잘못되었습니다")
     clear = getattr(a, "clear", None)
+    if getattr(a, "list", False):
+        if clear is not None or a.question or a.json or a.option or a.recommendation or a.due:
+            p.error("--list 는 --key, --panel 하고만 씁니다")
+        if not panel:
+            p.error("CMUX_PANEL_ID 가 없습니다. --panel 로 pane 을 지정하세요")
+        for r in load_decisions()["items"]:
+            if r["panel"] == panel and (a.key is None or r.get("key") == a.key):
+                print(f"{r['id']}\t{r.get('key', '')}\t{r['question']}")
+        return
     if clear is not None:
         if a.question or a.json or a.option or a.recommendation or a.due or a.key is not None:
             p.error("--clear 는 질문 추가와 함께 쓰지 않습니다")
-        if not clear and not panel:
-            p.error("--clear 는 ID 또는 pane 이 필요합니다")
+        # 빈 ID 목록(예: 비어 버린 "$id")이 pane 전체 해제로 번지지 않게: pane 전체는 --panel 을 명시할 때만
+        if not clear and a.panel is None:
+            p.error("--clear 에 ID 가 없습니다. pane 전체 해제는 --clear --panel <panel> 로 명시하세요"
+                    " (내 ID 찾기: brief ask --list [--key K])")
+        if "" in clear:
+            p.error("빈 결정 ID 가 있습니다")
         with decision_store() as state:
             removed = [r for r in state["items"] if r["id"] in clear] if clear else [
                 r for r in state["items"] if r["panel"] == panel]

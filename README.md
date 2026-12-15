@@ -204,8 +204,10 @@ sufficient; no additional dependency or `uv add` step is needed.
 brief ask "Which approach?" --option A --option B --recommendation A
 brief ask "Updated wording?" --option A --option B --recommendation A --key workflow:row:7
 brief ask --json '[{"question":"When?","options":["today","later"],"recommendation":"today","due":"2027-01-10"}]'
-brief ask --json -                   # a JSON array on stdin; all entries validate before writing
-brief ask --clear <id>               # resolve one; --clear alone resolves this pane's questions
+brief ask --json -                   # adds a JSON array from stdin (it does not list); all entries validate first
+brief ask --list [--key <key>]       # this pane's open records, one "id<TAB>key<TAB>question" line each
+brief ask --clear <id>...            # resolve the named records; with no ID it errors and clears nothing
+brief ask --clear --panel <panel>    # resolve every record of one pane (explicit form only)
 brief decisions                     # copy this section into Desk/YYMMDD.md, with metadata comments
 brief decisions --json              # individual decisions, display rows, backlog and broken bindings
 brief decisions --panel <panel-id>   # expand every active question from one pane

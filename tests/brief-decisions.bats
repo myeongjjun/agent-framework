@@ -76,7 +76,9 @@ PY
   python3 "$BRIEF" ask --clear "$id"
   run python3 "$BRIEF" ask --clear missing-id
   [ "$status" -ne 0 ]
-  python3 "$BRIEF" ask --clear
+  run python3 "$BRIEF" ask --clear
+  [ "$status" -ne 0 ]
+  python3 "$BRIEF" ask --clear --panel pane-a
   run python3 "$BRIEF" decisions --json
   python3 -c 'import json,sys; r=json.loads(sys.argv[1])["decisions"]; assert len(r)==1 and r[0]["panel"]=="pane-b"' "$output"
   python3 "$BRIEF" ask --clear --panel PANE-B
