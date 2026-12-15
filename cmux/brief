@@ -65,7 +65,9 @@
                             /collab 워커(`sib spawn --worktree` 의 worktree 안)면 데스크가 아니라 그 워커를 띄운
                             호출 pane 에만 보낸다(못 보내면 exit 1).
                             중첩 세션(도구나 다른 에이전트가 pane 안에서 띄운 에이전트, `claude -p`·`codex exec`)이면
-                            보내지 않는다: 원장에 to=nested·parent_panel 로만 남기고 그렇게 알린다(exit 0).
+                            보내지 않는다: 원장에 to=nested·verb·parent_panel 로만 남기고 그렇게 알린다(exit 0).
+                            pane 의 이름으로 쓰는 다른 verb(ask 의 추가·--clear, note, decided, shelve)도 같다:
+                            중첩 세션이면 쓰지도 지우지도 않고 같은 표시만 남긴다(ask --list 같은 읽기는 그대로).
                             보고는 보내기 전에 원장(`brief ledger`)에도 받은 글 그대로 남는다.
                             필수 항목 검사: 이 기기 프로파일(~/.config/cmux/orch-local.md)의 `## Report fields` 가
                             `- Tracked roots:`(폴더들)와 `- Required fields:`(`ref:` 같은 항목 이름들)를 적어 두면,
@@ -1259,6 +1261,10 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
         p.add_argument("--list", action="store_true",
                        help="print this pane's open records: id<TAB>key<TAB>question (--key filters)")
     a = p.parse_args(argv)
+    # 읽기(--list)만 빼고 중첩 세션은 결정 목록을 바꾸지 않는다: 그 질문은 이 실행을 띄운 쪽이 물을 일이다
+    if not backlog and not getattr(a, "list", False) \
+            and nested_refuse("ask", a.question or a.json or " ".join(getattr(a, "clear", None) or [])):
+        return
     panel = "" if a.no_session or backlog else (a.panel if a.panel is not None else os.environ.get("CMUX_PANEL_ID", ""))
     panel = panel.lower()
     if panel and not re.fullmatch(r"[a-z0-9_-]+", panel):
@@ -2262,7 +2268,7 @@ def nested_session(ps_out=None):
     if ps_out is None:
         try:
             ps_out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True,
-                                    timeout=5).stdout
+                                    errors="replace", timeout=5).stdout  # 남의 명령 줄에 깨진 UTF-8 이 있어도 읽는다
         except (OSError, subprocess.TimeoutExpired):
             return None
     procs = {}
@@ -2287,6 +2293,35 @@ def nested_session(ps_out=None):
     if len(chain) > 1:
         return f"다른 에이전트({chain[1][1]} pid {chain[1][0]}) 아래의 {kind}(pid {pid})"
     return None
+
+
+# pane 의 이름으로 쓰는 verb → 중첩 세션에서 부르면 하지 않는 일. 이 verb 들은 모두 nested_refuse() 하나로 막는다.
+NESTED_WHAT = {
+    "report": "데스크에 보내지 않음",
+    "ask": "결정 목록에 적지도 지우지도 않음",
+    "note": "데스크에 넘기지 않음",
+    "decided": "영역 Decision log 에 남기지 않음",
+    "shelve": "선반에 올리지 않음",
+}
+
+
+def nested_refuse(verb, text=""):
+    """중첩 세션(nested_session)이면 pane 의 이름으로 쓰지 않고 True: 원장에 to=nested·verb·parent_panel 로만
+    표시하고(panel 아님) 무엇을 하지 않았는지 한 줄 알린다. pane 의 자기 세션이면 False(부른 쪽이 그대로 쓴다).
+    12-15: report 만 막혀, 도구가 띄운 `claude -p` 의 ask·note·decided·shelve 는 여전히 pane 의 이름으로 남았다."""
+    why = nested_session()
+    if not why:
+        return False
+    try:
+        rec = {"at": int(time.time()), "verb": verb, "parent_panel": caller_panel(), "cwd": os.getcwd(),
+               "text": text, "to": "nested", "why": why,
+               "kind": report_kind(text.strip()) if verb == "report" else None}
+        ledger_add({k: v for k, v in rec.items() if v})
+    except Exception as e:
+        print(f"brief: 원장에 못 적음({e!r})", file=sys.stderr)
+    print(f"{NESTED_WHAT[verb]}: 중첩 세션입니다({why}). 이 pane 의 세션이 아니므로 pane 의 이름으로 남기지 "
+          "않습니다. 결과·질문·발견은 이 실행을 띄운 쪽에 최종 답으로 돌려주세요")
+    return True
 
 
 def ledger_report(raw, worker=None):
@@ -6020,6 +6055,8 @@ def main(argv):
         lead = os.path.join(SRC_DIR, "brief-lead")
         os.execv(sys.executable, [sys.executable, lead, *argv[2:]])
     if cmd == "decided":  # 사용자가 pane 에서 정한 것을 영역 Decision log 에 by:user 로(따로 둔 스크립트, 도움말도 그쪽)
+        if argv[2:3] not in ([], ["-h"], ["--help"], ["help"]) and nested_refuse("decided", " ".join(argv[2:])):
+            return
         s = last_seen(os.environ.get("CMUX_PANEL_ID", ""))
         extra = ["--ref", s["title"]] if s.get("title") and "--ref" not in argv else []
         os.execv(sys.executable, [sys.executable, DECIDED, *argv[2:], *extra])
@@ -6041,6 +6078,8 @@ def main(argv):
         print(json.dumps(ss, ensure_ascii=False, indent=1))
     elif cmd == "note" and len(argv) > 2:  # 목표 밖의 발견을 데스크에 넘긴다(고치지 않고)
         text = " ".join(argv[2:]).strip()
+        if nested_refuse("note", text):
+            return
         me, s = me_session()
         os.makedirs(os.path.dirname(NOTES), exist_ok=True)
         with open(NOTES, "a") as f:
@@ -6054,16 +6093,7 @@ def main(argv):
         raw = sys.stdin.read() if argv[2:] == ["-"] else " ".join(argv[2:])
         if not raw.strip():
             sys.exit("brief: 보고 내용이 비었습니다")
-        nested = nested_session()
-        if nested:  # 도구가 띄운 자식 에이전트: pane 의 이름으로 보내지 않는다. 원장에는 표시만(panel 아님)
-            try:
-                rec = {"at": int(time.time()), "parent_panel": caller_panel(), "cwd": os.getcwd(), "text": raw,
-                       "to": "nested", "why": nested, "kind": report_kind(raw.strip())}
-                ledger_add({k: v for k, v in rec.items() if v})
-            except Exception as e:
-                print(f"brief: 원장에 못 적음({e!r})", file=sys.stderr)
-            print(f"데스크에 보내지 않음: 중첩 세션입니다({nested}). 이 pane 의 세션이 아니므로 보고는 데스크로 가지 "
-                  "않습니다. 결과는 이 실행을 띄운 쪽에 최종 답으로 돌려주세요")
+        if nested_refuse("report", raw):  # 도구가 띄운 자식 에이전트: pane 의 이름으로 보내지 않는다
             return
         text, worker = raw.strip(), report_worker()
         ledger_report(raw, worker)  # 기록이 맨 먼저다: cmux 를 부르기 전에 원장에 남긴다
@@ -6106,7 +6136,9 @@ def main(argv):
         dry = "--dry-run" in argv[2:]
         park(" ".join(a for a in argv[2:] if a != "--dry-run"), dry)
     elif cmd == "shelve":  # 새 뿌리 일을 선반에 카드로 올린다(세션이 보고 직전에 부른다)
-        shelve(shelve_args(argv[2:]))
+        opts = shelve_args(argv[2:])
+        if not nested_refuse("shelve", opts.get("title") or ""):
+            shelve(opts)
     elif cmd == "shelf":  # 선반 목록·다시 열기·상태·제안
         shelf_cmd(argv[2:])
     elif cmd == "desk":  # 데스크(orch) panel id. 없으면 exit 1
