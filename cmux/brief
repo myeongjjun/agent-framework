@@ -3493,8 +3493,10 @@ def cache_facts(s, now=None):
     return None
 
 
-WARM_COMPACT_TEXT = ("/compact Keep word for word every open question to the user and every decision made. Keep file "
-                     "paths, commands, uncommitted and unpushed state, running jobs and the exact next step.")
+# pane-deliver types at most 160 characters; a longer text becomes "<head> … read <file>", and /compact
+# would get that pointer as its instructions instead of the text (12-14 to 12-15: 181 characters).
+WARM_COMPACT_TEXT = ("/compact Keep every open question to the user and every decision word for word. Keep paths, "
+                     "commands, unpushed state, running jobs and the next step.")
 WARM_COMPACT_STATE = os.environ.get("BRIEF_WARM_COMPACT_STATE") or os.path.join(HOME, ".cache/cmux/warm-compact.json")
 BG_LAUNCH = ("running in background with ID", "Async agent launched")
 
@@ -3530,11 +3532,16 @@ def warm_compact(dry_run=False, now=None):
         who = s.get("title") or s["panel"]
         if not f or f["ttl"] < 3600 or f["tokens"] < 50_000 or s.get("state") == "working":
             continue
-        if not 0.75 * f["ttl"] <= f["age"] <= 0.92 * f["ttl"]:
-            continue
         key = s.get("session") or s["panel"]
-        if done.get(key) == f["stamp"]:
-            continue  # 이 응답 뒤로 이미 한 번 넣었다: 되풀이하지 않는다
+        if done.get(key) == f["stamp"] or f["age"] < 0.75 * f["ttl"] or f["age"] > 86400:
+            continue  # 이 응답 뒤로 이미 한 번 넣었거나 놓침을 적었다: 되풀이하지 않는다
+        if f["age"] > 0.92 * f["ttl"]:
+            # 12-14 21:00-21:10: 맥이 잠든 사이에 창이 지나가 줄 하나 없이 식었다. 측정이 놓침을 세도록 한 번 적는다.
+            if s["panel"].lower() != desk and not dry_run:
+                done[key] = f["stamp"]
+                out.append(f"놓침 (압축 창 {int(0.75 * f['ttl']) // 60}-{int(0.92 * f['ttl']) // 60}분이 지나감): "
+                           f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전")
+            continue
         why = ("데스크" if s["panel"].lower() == desk else "사용자가 보는 중" if s["panel"].lower() == focus
                else "선택 창" if input_state(s) == "dialog" else "입력 칸에 글" if input_box(s)[0]
                else "백그라운드 작업" if background_open(s) else "")
@@ -3552,12 +3559,13 @@ def warm_compact(dry_run=False, now=None):
             done[key] = f["stamp"]
         log_event("warm-compact", s["panel"], who, tokens=f["tokens"], ok=ok)
         out.append(("압축 넣음: " if ok else "압축 못 넣음: ") + line
-                   + ("" if ok else f" ({((r.stderr or r.stdout).strip()[-120:]) if r else 'pane-deliver 없음'})"))
+                   + ("" if ok else f" ({((r.stderr or r.stdout).strip()[-200:]) if r else 'pane-deliver 없음'})"))
     if not dry_run:
         os.makedirs(os.path.dirname(WARM_COMPACT_STATE), exist_ok=True)
         with open(WARM_COMPACT_STATE, "w") as fh:
             json.dump(done, fh)
-    print("\n".join(out) or "압축할 세션 없음")
+    stamp = time.strftime("%m-%d %H:%M ", time.localtime(now))  # launchd 로그에 시각이 없어 놓친 창을 가릴 수 없었다
+    print("\n".join(stamp + line for line in out) or stamp + "압축할 세션 없음")
 
 
 def check_recache(s, allowed):

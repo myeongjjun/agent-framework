@@ -38,6 +38,9 @@ state() {
 EOF
 }
 
+# warm-compact output without its "MM-DD HH:MM " run stamp.
+body() { sed -E 's/^[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} //' <<<"$output"; }
+
 ago() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()-int(sys.argv[1])*60)))' "$1"; }
 
 answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
@@ -49,39 +52,57 @@ answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
 @test "warm-compact: an idle large session at 50 minutes gets one /compact, never twice for the same answer" {
   answer 50 90000
   run python3 "$BRIEF" warm-compact
-  [ "$status" -eq 0 ] && [[ "$output" == "압축 넣음: Task A"* ]] || false
-  grep -qF "deliver [--surface] [$A] [--workspace] [W1] [--] [/compact Keep word for word every open question" "$STUB/calls"
+  [ "$status" -eq 0 ] && [[ "$(body)" == "압축 넣음: Task A"* ]] || false
+  grep -qF "deliver [--surface] [$A] [--workspace] [W1] [--] [/compact Keep every open question to the user and every decision word for word." "$STUB/calls"
   run python3 "$BRIEF" warm-compact
-  [ "$output" = "압축할 세션 없음" ]
+  [ "$(body)" = "압축할 세션 없음" ]
   [ "$(grep -c '^deliver' "$STUB/calls")" -eq 1 ]
 }
 
 @test "warm-compact: too early, already cold, small, 5-minute cache, working or compacted sessions are left alone" {
-  for case in "20 90000" "70 90000" "50 40000"; do
+  for case in "20 90000" "50 40000"; do
     : > "$T"; answer $case
     run python3 "$BRIEF" warm-compact
-    [ "$output" = "압축할 세션 없음" ]
+    [ "$(body)" = "압축할 세션 없음" ]
   done
   : > "$T"; answer 4 90000 ephemeral_5m_input_tokens
   run python3 "$BRIEF" warm-compact
-  [ "$output" = "압축할 세션 없음" ]
+  [ "$(body)" = "압축할 세션 없음" ]
   : > "$T"; answer 50 90000; state working
   run python3 "$BRIEF" warm-compact
-  [ "$output" = "압축할 세션 없음" ]
+  [ "$(body)" = "압축할 세션 없음" ]
   state idle; echo '{"type":"system","subtype":"compact_boundary"}' >> "$T"
   run python3 "$BRIEF" warm-compact
-  [ "$output" = "압축할 세션 없음" ]
+  [ "$(body)" = "압축할 세션 없음" ]
   ! grep -q '^deliver' "$STUB/calls" || false
+}
+
+@test "warm-compact: a window that passed unseen (Mac asleep) is logged once as missed, then left alone" {
+  answer 70 90000
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "놓침 (압축 창 45-55분이 지나감): Task A · 91,000토큰"* ]] || false
+  [[ "$output" =~ ^[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}\  ]] || false
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; answer 3000 90000
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  ! grep -q '^deliver' "$STUB/calls" || false
+}
+
+@test "warm-compact: the /compact text fits pane-deliver's typed limit, so it is not turned into a file pointer" {
+  n=$(python3 -c 'import runpy, sys; p = sys.argv[1]; sys.argv = ["brief", "noop"]; print(len(runpy.run_path(p, run_name="x")["WARM_COMPACT_TEXT"]))' "$BRIEF")
+  [ "$n" -le 160 ]
 }
 
 @test "warm-compact: a background task still running skips the session until it reports back" {
   answer 50 90000
   echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"Command running in background with ID: b1"}]}}' >> "$T"
   run python3 "$BRIEF" warm-compact
-  [[ "$output" == "건너뜀 (백그라운드 작업): Task A" ]] || false
+  [[ "$(body)" == "건너뜀 (백그라운드 작업): Task A" ]] || false
   echo '{"type":"user","message":{"content":"<task-notification> done </task-notification>"}}' >> "$T"
   run python3 "$BRIEF" warm-compact --dry-run
-  [[ "$output" == "압축 대상: Task A"* ]] || false
+  [[ "$(body)" == "압축 대상: Task A"* ]] || false
   ! grep -q '^deliver' "$STUB/calls" || false
 }
 

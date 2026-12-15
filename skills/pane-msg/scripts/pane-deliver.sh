@@ -101,16 +101,31 @@ screen_tail() {
 # ('· Orchestrating… (12m …)') — newer Claude Code builds show only the
 # spinner while working, with the ❯ input marker still drawn.
 # A narrow pane wraps the spinner line ('· Hullaba' / 'llooing…') and cuts
-# the 'esc to interrupt' hint, so the spinner is also matched with spaces
-# and newlines removed (a finished line, '✻ Sautéed for 3s', has no '…').
+# the 'esc to interrupt' hint, so a line that starts with a spinner glyph is
+# also matched joined with the lines below it (a finished line, '✻ Sautéed
+# for 3s', has no '…'). Only a line that starts with the glyph: 12-14 an idle
+# pane's cut notice, '✔ Update installed · Restart to upd…', read as a
+# spinner once all spaces were removed, and warm-compact never compacted.
+# BUSY_LINE names what matched, for the refusal message.
 # Builtins only: the submit check polls this up to 15 times.
 busy_signal() {
-  local line spin='^[[:space:]]*(·|✢|✳|✶|✻|✽|\*|\+|•)[[:space:]]+[A-Z][a-z]+(…|\.\.\.)' \
-        flat='(·|✢|✳|✶|✻|✽)[A-Z][a-zA-Z]{1,30}…'
-  ( shopt -s nocasematch; [[ "$1" == *'esc to interrupt'* ]] ) && return 0
-  while IFS= read -r line; do [[ "${line}" =~ ${spin} ]] && return 0; done <<<"$1"
-  line="${1//[$' \n']/}"
-  [[ "${line}" =~ ${flat} ]]
+  local line joined i j lines=() spin='^[[:space:]]*(·|✢|✳|✶|✻|✽|\*|\+|•)[[:space:]]+[A-Z][a-z]+(…|\.\.\.)' \
+        head='^[[:space:]]*(·|✢|✳|✶|✻|✽)' wrapped='^[[:space:]]*(·|✢|✳|✶|✻|✽)[[:space:]]*[A-Z][a-z]+…'
+  BUSY_LINE=""
+  ( shopt -s nocasematch; [[ "$1" == *'esc to interrupt'* ]] ) && { BUSY_LINE="esc to interrupt"; return 0; }
+  while IFS= read -r line; do lines+=("${line}"); done <<<"$1"
+  for (( i = 0; i < ${#lines[@]}; i++ )); do
+    line="${lines[i]}"
+    [[ "${line}" =~ ${spin} ]] && { BUSY_LINE="${line}"; return 0; }
+    [[ "${line}" =~ ${head} ]] || continue
+    joined="${line%"${line##*[![:space:]]}"}"
+    for (( j = i + 1; j < ${#lines[@]} && j <= i + 16; j++ )); do
+      line="${lines[j]#"${lines[j]%%[![:space:]]*}"}"
+      joined+="${line%"${line##*[![:space:]]}"}"
+    done
+    [[ "${joined}" =~ ${wrapped} ]] && { BUSY_LINE="${lines[i]}"; return 0; }
+  done
+  return 1
 }
 
 tail_text="$(screen_tail)"
@@ -165,7 +180,7 @@ for _ in 1 2 3; do
   sleep 0.4
 done
 if (( busy )) && (( ! queue )); then
-  echo "REFUSED: ${surface} is busy (work signal visible). Re-run with --queue only if the user explicitly chose this target." >&2
+  echo "REFUSED: ${surface} is busy (work signal visible: '${BUSY_LINE:0:60}'). Re-run with --queue only if the user explicitly chose this target." >&2
   exit 4
 fi
 
