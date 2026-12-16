@@ -176,3 +176,52 @@ answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
   CMUX_PANEL_ID=$A run python3 "$BRIEF" ask "A new one" --option a --option b --recommendation a --key folder-rename
   [ "$status" -eq 0 ]
 }
+
+# brief card: the status card a SessionStart(compact) hook shows after a compaction.
+card_fixtures() {
+  printf '{"at":1,"items":[{"panel":"%s","title":"Task A","do":"build the widget, waits for the deploy answer","done":false}]}\n' "$A" > "$HOME/.cache/cmux/brief-plan.json"
+  mkdir -p "$HOME/.local/share/cmux"
+  printf '{"version":1,"next":2,"items":[{"id":"a1","panel":"%s","question":"Deploy now?","options":["now","later"],"recommendation":"now","due":"","expires":"","created":1,"raised":1}],"events":[]}\n' \
+    "$(tr A-Z a-z <<<"$A")" > "$HOME/.local/share/cmux/decisions.json"
+  python3 - "$HOME/.cache/cmux/brief-ledger.jsonl" "$A" <<'PY'
+import json, sys, time
+text = "done-report: not-ready\ndid: built it\nrunning: question a1 open\nremaining: deploy after the answer"
+open(sys.argv[1], "w").write(json.dumps({"seq": 1, "at": int(time.time()), "panel": sys.argv[2], "title": "Task A",
+                                         "text": text, "state": "not-ready"}) + "\n")
+PY
+}
+
+@test "card --hook: prints the task, state, open question with options and next step as a systemMessage" {
+  card_fixtures
+  run bash -c "echo '{\"source\":\"compact\",\"transcript_path\":\"$T\"}' | CMUX_PANEL_ID=$A python3 '$BRIEF' card --hook"
+  [ "$status" -eq 0 ]
+  msg=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["systemMessage"])' "$output")
+  [[ "$msg" == *"할 일: build the widget, waits for the deploy answer"* ]]
+  [[ "$msg" == *"상태: 남은 일 있음"* ]]
+  [[ "$msg" == *"1. Deploy now?"* ]]
+  [[ "$msg" == *"선택: now (권고) / later"* ]]
+  [[ "$msg" == *"다음: deploy after the answer"* ]]
+  ! grep -q '^cmux' "$STUB/calls" 2>/dev/null || false  # local files only: no cmux call
+}
+
+@test "card --hook: silent for an unknown pane, a subagent, or bad input" {
+  card_fixtures
+  run bash -c "echo '{}' | CMUX_PANEL_ID=OTHER python3 '$BRIEF' card --hook"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  run bash -c "echo '{\"agent_id\":\"x\"}' | CMUX_PANEL_ID=$A python3 '$BRIEF' card --hook"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  run bash -c "echo 'not json' | CMUX_PANEL_ID=OTHER python3 '$BRIEF' card --hook"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "compact-status-card.sh: off outside cmux, passes the card through inside" {
+  card_fixtures
+  H="$BATS_TEST_DIRNAME/../hooks/general/compact-status-card.sh"
+  printf '#!/bin/sh\nexec python3 %q "$@"\n' "$BRIEF" > "$HOME/bin/brief"; chmod +x "$HOME/bin/brief"
+  run bash -c "echo '{}' | env -u CMUX_PANEL_ID BRIEF_BIN='$HOME/bin/brief' bash '$H'"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+  run bash -c "echo '{}' | CMUX_PANEL_ID=$A BRIEF_BIN='$HOME/bin/brief' bash '$H'"
+  [ "$status" -eq 0 ] && [[ "$output" == *'"systemMessage"'* ]]
+  run bash -c "echo '{}' | COMPACT_STATUS_CARD=off CMUX_PANEL_ID=$A BRIEF_BIN='$HOME/bin/brief' bash '$H'"
+  [ -z "$output" ]
+}

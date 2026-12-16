@@ -112,6 +112,10 @@
                             쉬는 Claude 세션(문맥 5만 토큰 이상)의 마지막 응답이 캐시 수명의 75~92%(1시간이면 45~55분)일 때
                             그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·백그라운드 작업·포커스·데스크는
                             건너뛰고 다음 주기에 다시 본다. launchd 의 brief-warm-compact 가 5분마다 부른다.
+  brief card [--panel ID] [--hook]
+                            이 pane(기본 CMUX_PANEL_ID)의 상태 카드: 할 일(TODO)·마지막 보고 상태·요약·열린 질문과 선택지·다음.
+                            --hook 은 SessionStart(compact) 훅용: stdin 의 훅 이벤트를 읽고 {"systemMessage": 카드} 를 낸다.
+                            압축(자동·수동) 뒤 화면 마지막에 모델 턴 없이 보인다(훅 compact-status-card.sh).
   brief park <번호|panel|이름> [--dry-run]
                             쉬는 세션을 그 세션의 턴 없이 밖에서 선반 카드(parked)로 보관한다: 열린 결정 기록·마지막 질문·
                             cwd·다시 열기·새로 시작용 브리프. 그 pane 의 결정 기록은 카드로 옮겨 pane 이 닫혀도 `brief decisions`
@@ -3691,6 +3695,94 @@ def warm_compact(dry_run=False, now=None):
     print("\n".join(stamp + line for line in out) or stamp + "압축할 세션 없음")
 
 
+REPORT_STATE_KO = {"ready": "끝남, 데스크 확인 대기", "not-ready": "남은 일 있음", "parked": "보류(선반)"}
+
+
+def card_text(panel, transcript_path=None, width=100):
+    """The pane's status card in Korean: task, where it stands, open questions with options, next step.
+    Reads only local files (TODO plan, decision records, report ledger, transcript): no cmux call, no model turn.
+    Empty when nothing is known about the pane."""
+    panel = (panel or "").lower()
+    cut = lambda t, n=width: (lambda s: s if len(s) <= n else s[:n - 1] + "…")(" ".join(str(t or "").split()))
+    item = next((i for i in reversed(load_plan().get("items", [])) if i.get("panel", "").lower() == panel), None)
+    report = last_report(panel)
+    try:
+        asks = [r for r in load_decisions()["items"] if r.get("panel", "").lower() == panel]
+    except SystemExit:
+        asks = []
+    recap = None
+    for line in reversed(tail(transcript_path, 3_000_000) if transcript_path else []):
+        if '"away_summary"' in line:
+            try:
+                o = json.loads(line)
+                recap = (" ".join(str(o.get("content", "")).replace("(disable recaps in /config)", "").split()),
+                         iso_ts(o.get("timestamp")))
+            except (ValueError, TypeError):
+                continue
+            if recap[0]:
+                break
+    if not (item or report or asks or (recap and recap[0])):
+        return ""
+    when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t)) if t else "?"
+    title = (item or {}).get("title") or (report or {}).get("title") or ""
+    out = ["━━ 이 세션 지금 상태 (압축 뒤 요약) ━━" + (f"  {cut(title, 40)}" if title else "")]
+    if item:
+        out.append("할 일: " + cut(item.get("do")))
+    fields = {}
+    if report:
+        for ln in str(report.get("text", "")).splitlines():
+            m = REPORT_FIELD.match(ln)
+            if m:
+                fields[m.group(1).strip().lower()] = m.group(2).strip()
+        st = report.get("state") or ""
+        out.append(f"상태: {REPORT_STATE_KO.get(st, st or '보고')} · 마지막 보고 {when(report.get('at'))}")
+        if fields.get("did"):
+            out.append("한 일: " + cut(fields["did"]))
+        if fields.get("running") and fields["running"].lower() not in ("none", "없음"):
+            out.append("진행·대기: " + cut(fields["running"]))
+    elif item:
+        out.append("상태: 아직 보고 없음 (작업 중이거나 답을 기다림)")
+    if recap and recap[0] and not (report and recap[1] and recap[1] < report.get("at", 0)):
+        out.append(f"요약({when(recap[1])}): " + cut(recap[0], 2 * width))
+    if asks:
+        out.append(f"사용자에게 물은 질문 {len(asks)}건:")
+        for n, r in enumerate(asks, 1):
+            opts = " / ".join(o + (" (권고)" if o == r.get("recommendation") else "") for o in r.get("options", []))
+            out.append(f"  {n}. {cut(r.get('question'))}")
+            if opts:
+                out.append("     선택: " + cut(opts))
+    nxt = fields.get("remaining")
+    if nxt and nxt.lower() not in ("none", "없음"):
+        out.append("다음: " + cut(nxt))
+    elif asks:
+        out.append("다음: 위 질문에 답하면 이어서 진행합니다")
+    return "\n".join(out)
+
+
+def card_cmd(argv):
+    """`brief card [--panel ID] [--hook]`. --hook: SessionStart(compact) hook; stdin is the hook event and the
+    card goes out as {"systemMessage": ...}, which Claude Code shows on screen without a model turn."""
+    hook = "--hook" in argv
+    panel = argv[argv.index("--panel") + 1] if "--panel" in argv[:-1] else os.environ.get("CMUX_PANEL_ID", "")
+    path = None
+    if hook:
+        try:
+            ev = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            ev = {}
+        if ev.get("agent_id"):
+            return  # subagent: not the pane's screen
+        path = ev.get("transcript_path")
+    else:
+        s = next((x for x in sessions() if x["panel"].lower() == panel.lower()), None) if panel else None
+        path = transcript(s) if s else None
+    if not panel:
+        return
+    text = card_text(panel, path)
+    if text:
+        print(json.dumps({"systemMessage": "\n" + text}, ensure_ascii=False) if hook else text)
+
+
 def check_recache(s, allowed):
     if allowed or s.get("state") == "working":
         return
@@ -6154,6 +6246,8 @@ def main(argv):
             sys.exit(1)
     elif cmd == "warm-compact":  # 캐시가 식기 직전의 쉬는 큰 세션을 한 번 압축한다(launchd 5분 주기)
         warm_compact("--dry-run" in argv[2:])
+    elif cmd == "card":  # 이 pane 의 상태 카드(할 일·상태·열린 질문·다음). --hook 은 SessionStart(compact) 훅용
+        card_cmd(argv[2:])
     elif cmd == "park" and len(argv) > 2:  # 쉬는 세션을 턴 없이 밖에서 선반에 보관한다
         dry = "--dry-run" in argv[2:]
         park(" ".join(a for a in argv[2:] if a != "--dry-run"), dry)
