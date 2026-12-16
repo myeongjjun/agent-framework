@@ -325,7 +325,7 @@ function meterRow(e) {
     })
     .frame(() => ({ maxWidth: "infinity", height: e().pace > 0 && i === Math.min(METER_CELLS - 1, Math.floor((e().pace / 100) * METER_CELLS)) ? 9 : 5 }));
   return HStack({ spacing: 6 }, [
-    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 54 }),
+    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 64 }),
     HStack({ spacing: 0 }, Array.from({ length: METER_CELLS }, (_, i) => cell(i))).frame({ maxWidth: "infinity", height: 9 }),
     Text(() => e().used + "%").font(10).monospaced().color(() => (e().sev === "none" ? "secondary" : SEV[e().sev]))
       .frame({ width: 30, alignment: "trailing" }),
