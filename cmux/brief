@@ -604,7 +604,10 @@ def turn_ended(x):
     """Claude 세션의 대화 기록에서 마지막 턴이 끝났는지. cmux 의 working 은 턴이 끝난 뒤에도 묵는다
     (11-22: 한 세션이 턴을 끝낸 2분 뒤부터 4시간 working 으로 보였다. 턴이 끝난 뒤 cmux 의
     Stop 훅 뒤에 도는 것이 상태를 다시 바꾼 것으로 보인다). 끝 = 마지막 user·assistant 줄 뒤에 Claude 가
-    쓰는 turn_duration 줄이 있다. 기록이 없거나 못 읽으면 False(cmux 상태를 그대로 쓴다)."""
+    쓰는 turn_duration 줄이 있다. 기록이 없거나 못 읽으면 False(cmux 상태를 그대로 쓴다).
+    로컬 명령(/compact, /login 등)은 모델 턴을 열지 않고 turn_duration 도 쓰지 않는다. 그 명령이 끝나면
+    출력(local-command-stdout/stderr)을 담은 local_command 줄이 남는다: 그 줄이 마지막이면 입력 창으로 돌아온 것이다
+    (12-15: /compact 가 ENOTFOUND 로 실패한 뒤 cmux 가 working 을 놓지 않아 닫힘이 네 번 거절됐다)."""
     path = transcript(x)
     for line in reversed(tail(path, 400_000) if path else []):
         try:
@@ -612,6 +615,9 @@ def turn_ended(x):
         except ValueError:
             continue
         if o.get("type") == "system" and o.get("subtype") == "turn_duration":
+            return True
+        if o.get("type") == "system" and o.get("subtype") == "local_command" and re.search(
+                r"<local-command-(stdout|stderr)>", str(o.get("content", ""))):
             return True
         if o.get("type") in ("user", "assistant"):
             return False
