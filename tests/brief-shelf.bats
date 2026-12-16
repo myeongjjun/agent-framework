@@ -370,3 +370,12 @@ running: none" >/dev/null
   [[ "$output" == *"kind: root\` only when this task changed nothing"* ]] || false
   [[ "$output" == *"when unsure, the task is ordinary work: no card"* ]]
 }
+
+@test "shelve: an --ask that opens with a bare demonstrative warns on stderr; the card is still written" {
+  run --separate-stderr python3 "$BRIEF" shelve --title "Review card" --ask "이 판정을 Comment로 게시할까요?" \
+    --ask "heimdallr #13 판정을 게시할까요?" --brief "Review heimdallr #13."
+  [ "$status" -eq 0 ]
+  [[ "$output" == "선반에 올림: $SHELF/"* ]] || false
+  [ "$(printf '%s\n' "$stderr" | grep -c '경고: 질문 제목이 지시어로')" -eq 1 ]
+  grep -q '이 판정을 Comment로 게시할까요?' "$SHELF"/*.md
+}

@@ -1240,6 +1240,18 @@ def decision_input(raw: dict, panel: str, expires: str = "") -> dict:
             "due": due, "panel": panel, "expires": expires}
 
 
+# A question opening with a bare demonstrative ("이 판정을 ...", "this one?") leans on context the band does not show.
+DANGLING_TITLE = re.compile(r"(?:(?:이|그|저)(?:\s|것|걸|건|거|게)|(?:이런|그런|저런|이러한|그러한)\s"
+                            r"|(?:this|that|these|those|it)\b)", re.I)
+
+
+def warn_dangling_title(question: str) -> None:
+    """Warn on stderr, never refuse: stdout and the exit code stay as callers expect."""
+    if DANGLING_TITLE.match(question.lstrip(" *_#>`\"'«(")):
+        print(f"brief: 경고: 질문 제목이 지시어로 시작해 혼자 읽히지 않습니다 — 무엇을 정하는지 주어를 넣으세요: {question}",
+              file=sys.stderr)
+
+
 def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     """Add a validated batch or resolve explicit IDs / all questions of one pane."""
     p = argparse.ArgumentParser(prog="brief backlog add" if backlog else "brief ask")
@@ -1349,6 +1361,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
             old["raised"] = time.time()
             decision_event(state, "decision_changed", old)
             saved.append(dict(old))
+    for r in records:
+        warn_dangling_title(r["question"])
     print(json.dumps(saved, ensure_ascii=False, indent=2))
     if not backlog and any(external_due(r) for r in saved) and not caller_is_desk():
         sys.stdout.flush()
@@ -5488,6 +5502,8 @@ def shelve(opts):
         sys.exit("brief: shelve 에는 --title 과 --brief(대화 기록이 지워져도 이 카드만으로 새 세션을 띄울 3~5줄)가 필요합니다")
     path, old = write_card(s, opts)
     log_event("shelve", s.get("panel") or me, s.get("title") or title, text=title[:100])
+    for q in opts.get("ask") or []:
+        warn_dangling_title(q)
     print(("고쳐 씀: " if old else "선반에 올림: ") + path + ("" if opts.get("ask") else "\n참고: 열린 질문이 없습니다. 사용자가 정할 것이 있으면 --ask 로 적으세요"))
 
 
