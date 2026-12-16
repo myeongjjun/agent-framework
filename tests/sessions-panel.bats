@@ -96,3 +96,29 @@ row_of() { echo "$output" | grep "\"panel\":\"$1\"" | grep '"kind":"agent"'; }
   [ "$(echo "$output" | grep -c '"group":-2')" -eq 0 ]
   [[ "$(row_of ORCH)" == *'"group":1.7'* ]] || false
 }
+
+USAGE='{"at":1000,"today":{"claude":73420057,"codex":114687},"meters":[{"label":"Claude 5h","used":44,"pace":10,"eta":"01:20 리셋","sev":"none","resets_at":5000}],"notes":[]}'
+card() { node "$HARNESS" "$TPL" '{"at":0,"items":[]}' "$1" "$2" '[]' '{}' "${3-$USAGE}" | grep '^CARD'; }
+
+@test "without a 📊 workspace the card shows this machine's own usage" {
+  run card "$(ws idle idle)" 1100
+  [[ "$output" == *'"label":"Claude 5h","used":44'* ]] || false
+  [[ "$output" == *'오늘 Claude 73.4M · Codex 115K","old":""'* ]] || false
+}
+
+@test "a 📊 workspace with a description wins over the local usage; an empty one does not" {
+  feed='[{"id":"S","title":"📊 usage","description":"5h 32% · 창 29% 지남 · 여유 · 리셋 15:00","tabs":[],"agents":[]}]'
+  run card "$feed" 1100
+  [[ "$output" == *'"label":"5h","used":32'* ]] || false
+  [[ "$output" != *'Claude 5h'* ]] || false
+  run card '[{"id":"S","title":"📊 usage","description":"","tabs":[],"agents":[]}]' 1100
+  [[ "$output" == *'"label":"Claude 5h","used":44'* ]] || false
+}
+
+@test "local usage says when its limits are old and drops a meter whose window has reset" {
+  run card "$(ws idle idle)" 1700
+  [[ "$output" == *'"old":"한도 11m 전 값 · "'* ]] || false
+  run card "$(ws idle idle)" 5000
+  [[ "$output" == *'"meters":[]'* ]] || false
+  [[ "$output" == *'Claude 5h 리셋됨 · 새 값 대기'* ]] || false
+}

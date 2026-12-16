@@ -19,6 +19,8 @@ const TEAMS = []; // @teams
 const RECAPS = {}; // @recaps
 // 인계 짝: panel id 소문자 → { key, side, owner }. owner 는 지금 일을 맡은 쪽이다. `brief render` 가 채운다.
 const HANDOFFS = {}; // @handoffs
+// 이 기기의 사용량(오늘 토큰, Claude·Codex 한도). 요약 카드에 📊 워크스페이스가 없을 때 쓴다. `brief render` 가 채운다.
+const USAGE = null; // @usage
 // collab: sib 가 띄운 세션 중 Claude 와 Codex 가 함께 묶인 그룹. `brief render` 가 채운다.
 const teamOf = {};
 TEAMS.forEach((g, gi) => g.members.forEach((m, mi) => { teamOf[m.panel.toLowerCase()] = { gi, mi, name: g.name, agent: m.agent, last: g.last }; }));
@@ -228,7 +230,8 @@ function headerText(list) {
 
 // 요약 카드: 제목이 SUMMARY_PREFIX 로 시작하는 워크스페이스가 있으면, 그 워크스페이스 설명
 // (`cmux workspace-action --action set-description`)을 머리줄 아래 카드로 보여 주고, 누르면 그리로 간다.
-// 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다. 없으면 카드는 비어 있다.
+// 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다.
+// 그런 워크스페이스나 설명이 없으면 `brief render` 가 채운 이 기기의 사용량(USAGE)을 같은 카드로 보여 준다.
 // 설명이 아래 줄 모양이면 그림으로 그린다(사람이 읽는 글 그대로이고, 줄마다 따로 읽는다).
 //   오늘 $44 · 78.4M · 갱신 11:23                              → 오늘 합계(갱신이 5분 넘게 멈추면 그렇다고 쓴다)
 //   <한도> 32% · 창 29% 지남 · 소진 14:31 (리셋 28분 전) · 리셋 15:00 → 계기판(채움 = 사용률, 눈금 = 창에서 지난 비율)
@@ -273,7 +276,27 @@ function parseCard(desc) {
   }
   return c;
 }
-const card = computed(() => parseCard(summaryWs()?.description ?? ""));
+const LOCAL_STALE = 10 * 60;
+const fmtTok = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "K");
+function localCard(u, epoch) {
+  const c = { today: null, meters: [], out: [], hours: null, panes: [], rest: [] };
+  if (!u) return c;
+  if (u.today) {
+    const age = u.at ? epoch - u.at : 0;
+    c.today = { text: "오늘 Claude " + fmtTok(u.today.claude) + " · Codex " + fmtTok(u.today.codex),
+      old: age > LOCAL_STALE ? "한도 " + fmtAgo(age) + " 전 값 · " : "" };
+  }
+  for (const m of u.meters) {
+    if (m.resets_at && m.resets_at <= epoch) c.rest.push(m.label + " 리셋됨 · 새 값 대기"); // 지난 창의 사용률은 보이지 않는다
+    else c.meters.push(m);
+  }
+  c.rest.push(...u.notes);
+  return c;
+}
+const card = computed(() => {
+  const desc = summaryWs()?.description;
+  return desc ? parseCard(desc) : localCard(USAGE, data.clock()?.epoch ?? 0);
+});
 const fmtCost = (v) => "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 
 // 오늘 많이 쓴 세션: pane id 앞 8자로 지금 열린 탭을 찾아 이름과 이동할 곳을 붙인다. 못 찾은 pane 은 뺀다.
@@ -302,7 +325,7 @@ function meterRow(e) {
     })
     .frame(() => ({ maxWidth: "infinity", height: e().pace > 0 && i === Math.min(METER_CELLS - 1, Math.floor((e().pace / 100) * METER_CELLS)) ? 9 : 5 }));
   return HStack({ spacing: 6 }, [
-    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 46 }),
+    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 54 }),
     HStack({ spacing: 0 }, Array.from({ length: METER_CELLS }, (_, i) => cell(i))).frame({ maxWidth: "infinity", height: 9 }),
     Text(() => e().used + "%").font(10).monospaced().color(() => (e().sev === "none" ? "secondary" : SEV[e().sev]))
       .frame({ width: 30, alignment: "trailing" }),
@@ -335,13 +358,14 @@ function hourBars() {
 function todayLine() {
   const stale = () => {
     const r = card().today, clk = data.clock();
-    if (!r || !clk) return false;
+    if (!r || !clk || r.text) return false;
     return ((clk.hour * 60 + clk.minute - r.updMin + 1440) % 1440) > STALE_MIN;
   };
   return HStack({ spacing: 6 }, [
     Spacer(),
-    Text(() => (stale() ? "갱신 " + card().today.upd + " 멈춤 · " : "") + "오늘 $" + (card().today?.cost ?? ""))
-      .font(10).monospaced().lineLimit(1).color(() => (stale() ? SEV.orange : "secondary")),
+    Text(() => (card().today?.text ? card().today.old + card().today.text
+      : (stale() ? "갱신 " + card().today.upd + " 멈춤 · " : "") + "오늘 $" + (card().today?.cost ?? "")))
+      .font(10).monospaced().lineLimit(1).color(() => (stale() || card().today?.old ? SEV.orange : "secondary")),
   ]).opacity(() => (card().today ? 1 : 0)).frame(() => ({ maxWidth: "infinity", height: card().today ? 16 : 0 }));
 }
 

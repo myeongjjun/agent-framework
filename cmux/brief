@@ -291,6 +291,8 @@ OUT = os.path.join(HOME, ".config/cmux/sidebars/sessions.js")
 MARK = "const PLAN = { at: 0, items: [] }; // @plan"
 TEAMS_MARK = "const TEAMS = []; // @teams"
 RECAPS_MARK = "const RECAPS = {}; // @recaps"
+USAGE_MARK = "const USAGE = null; // @usage"
+USAGE_STATE = os.path.join(HOME, ".cache/cmux/panel-usage.json")  # 패널 사용량: 오늘 기록을 어디까지 셌는지
 SIB_STATE = os.environ.get("BRIEF_SIB_STATE", os.path.join(HOME, ".local/share/sib/state"))
 
 
@@ -861,6 +863,67 @@ def save_plan(plan):
     render()
 
 
+def usage_meter(label, w, now):
+    """한도 하나 → 패널 계기판 한 줄. 지금 속도로 가면 리셋 전에 바닥나는지도 센다(주황, 하루 넘게 먼저면 빨강)."""
+    used, reset, span = float(w["used"]), w.get("resets_at"), (w.get("window") or 0) * 60
+    m = {"label": label, "used": round(min(100, used)), "pace": 0, "eta": "", "sev": "none", "resets_at": reset}
+    if not reset:
+        return m
+
+    def clock(t):
+        return time.strftime("%H:%M" if t - now < 86400 else "%m-%d", time.localtime(t))
+    m["eta"] = clock(reset) + " 리셋"
+    gone = now - (reset - span)
+    if span and 0 < gone <= span:
+        m["pace"] = round(100 * gone / span)
+        out = reset - span + gone * 100 / used if used else reset
+        if out < reset and gone > 0.05 * span:  # 창이 막 열렸을 때의 속도는 믿지 않는다
+            m.update(eta=clock(max(out, now)) + " 소진", sev="red" if reset - out > 86400 else "orange")
+    return m
+
+
+def panel_usage(now=None):
+    """Sessions 카드가 📊 워크스페이스 없이 그릴 이 기기의 사용량: 오늘 토큰과 Claude·Codex 한도.
+    로컬 기록만 읽는다(네트워크·로그인·계정 정보 없음). 센 위치를 USAGE_STATE 에 두어 다음에는 새 줄만 읽는다."""
+    now = now or time.time()
+    try:
+        pw = json.load(open(USAGE_STATE))
+        pw["seen"] = set(pw["seen"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pw = {}
+    r = power_scan(pw, now)
+    with contextlib.suppress(OSError):
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(USAGE_STATE), prefix=".panel-usage.", suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(dict(pw, seen=[x for x in pw["seen"] if x]), f)
+        os.replace(tmp, USAGE_STATE)
+    try:
+        at = int(json.load(open(CLAUDE_LIMITS))["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        at = 0
+    out = {"at": at, "today": {k: r[k]["today"] for k in ("claude", "codex")}, "meters": [], "notes": []}
+    for fam in ("claude", "codex"):
+        for home, lim in sorted(r[fam]["limits"].items()):
+            for k in ("primary", "secondary"):
+                w = lim.get(k)
+                if w:
+                    mins = w.get("window") or 0
+                    span = f"{mins // 1440}d" if mins >= 1440 else f"{mins // 60}h"
+                    out["meters"].append(usage_meter(f"{home[:1].upper()}{home[1:]} {span}", w, now))
+    if not r["claude"]["limits"]:
+        out["notes"].append("Claude 한도 값 없음 · 이 기기의 Claude Code 세션이 답하면 채워짐")
+    return out
+
+
+def refresh_usage():
+    """한 턴이 길면 패널을 다시 그릴 신호(턴 끝)가 없다. 5분 주기 일이 부른다: 패널보다 새 한도 값이 있으면 다시 그린다."""
+    try:
+        if os.path.getmtime(CLAUDE_LIMITS) > os.path.getmtime(OUT) + 60:
+            render()
+    except OSError:
+        pass
+
+
 def render():
     src = open(TEMPLATE).read()
     if MARK not in src:
@@ -876,12 +939,17 @@ def render():
     if RECAPS_MARK not in src:
         sys.exit("brief: template marker missing in " + TEMPLATE)
     rjs = "const RECAPS = " + json.dumps(recaps(sessions()), ensure_ascii=False) + ";"
+    try:
+        usage = panel_usage()
+    except Exception as e:  # 사용량을 못 세어도 세션 목록은 그린다. 빈칸으로 두지 않고 이유를 보인다
+        usage = {"at": 0, "today": None, "meters": [], "notes": [f"사용량을 읽지 못함 ({type(e).__name__})"]}
+    ujs = "const USAGE = " + json.dumps(usage, ensure_ascii=False) + ";"
     # 순찰·done·render 가 동시에 그릴 수 있다: 이름이 하나인 임시 파일은 먼저 끝난 쪽이 옮겨 버려
     # 다른 쪽의 os.replace 가 FileNotFoundError 로 죽었다. 그리는 쪽마다 제 임시 파일을 쓴다.
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".sessions.js.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(src.replace(MARK, js).replace(TEAMS_MARK, tjs).replace(RECAPS_MARK, rjs))
+            f.write(src.replace(MARK, js).replace(TEAMS_MARK, tjs).replace(RECAPS_MARK, rjs).replace(USAGE_MARK, ujs))
         os.chmod(tmp, 0o644)
         os.replace(tmp, OUT)
     except BaseException:
@@ -6132,6 +6200,8 @@ def main(argv):
             sys.exit(1)
     elif cmd == "warm-compact":  # 캐시가 식기 직전의 쉬는 큰 세션을 한 번 압축한다(launchd 5분 주기)
         warm_compact("--dry-run" in argv[2:])
+        if "--dry-run" not in argv[2:]:
+            refresh_usage()
     elif cmd == "park" and len(argv) > 2:  # 쉬는 세션을 턴 없이 밖에서 선반에 보관한다
         dry = "--dry-run" in argv[2:]
         park(" ".join(a for a in argv[2:] if a != "--dry-run"), dry)
