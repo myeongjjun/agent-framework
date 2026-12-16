@@ -167,3 +167,50 @@ EOF
   [[ "$output" == "대기열: "* ]] || false
   grep -q "^deliver.*\[--queue\]" "$STUB/calls"
 }
+
+cache_record() {
+  printf '{"type":"assistant","timestamp":"%s","message":{"usage":{"cache_read_input_tokens":%s,"cache_creation_input_tokens":1000,"cache_creation":{"%s":1000}}}}\n' \
+    "$1" "$2" "${3:-ephemeral_1h_input_tokens}" > "$HOME/.claude/projects/p/sid-a.jsonl"
+}
+
+@test "cold Claude context: preview, send and done do not wake the pane or change review state" {
+  cache_record 2020-01-01T00:00:00Z 49000
+  echo '{"type":"assistant","isApiErrorMessage":true,"message":{"usage":{"input_tokens":1}},"timestamp":"2099-01-01T00:00:00Z"}' >> "$HOME/.claude/projects/p/sid-a.jsonl"
+  run python3 "$BRIEF" cache-check
+  [ "$status" -eq 0 ] && [[ "$output" == *"보류"*"50,000"* ]]
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 1 ] && [[ "$output" == *"보류"* ]]
+  run python3 "$BRIEF" done "$A"
+  [ "$status" -eq 1 ] && [[ "$output" == *"보류"* ]]
+  ! grep '^deliver' "$STUB/calls" || false
+  [ ! -e "$HOME/.cache/cmux/brief-plan.json" ]
+}
+
+@test "recache opt-in is per send, small histories and active work still pass" {
+  cache_record 2020-01-01T00:00:00Z 75000
+  run python3 "$BRIEF" send --allow-recache "$A" hello
+  [ "$status" -eq 0 ]
+  grep -F '[desk-message: hello]' "$STUB/calls"
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 1 ]
+  state working
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 0 ]
+  state idle
+  cache_record 2020-01-01T00:00:00Z 48999
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 0 ]
+}
+
+@test "cache lifetime follows the transcript and compaction discards the older estimate" {
+  stamp=$(python3 -c 'import time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()-600)))')
+  cache_record "$stamp" 90000
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 0 ]
+  cache_record "$stamp" 90000 ephemeral_5m_input_tokens
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 1 ]
+  echo '{"type":"system","subtype":"compact_boundary"}' >> "$HOME/.claude/projects/p/sid-a.jsonl"
+  run python3 "$BRIEF" send "$A" hello
+  [ "$status" -eq 0 ]
+}

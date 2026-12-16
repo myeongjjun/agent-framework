@@ -431,7 +431,7 @@ EOF
   y=$(python3 -c 'import time; print(int(time.time()) - 86400)')
   yday=$(python3 -c "import time; print(time.strftime('%Y-%m-%d', time.localtime($y - 5*3600)))")
   closed_as "{\"at\":$y,\"verified\":\"closed\"}"                       # the desk closed it with a question open: left
-  closed_as "{\"at\":$((y + 1)),\"panel\":\"W-1\"}"                      # a committee pane its caller closed
+  closed_as "{\"at\":$((y + 1)),\"panel\":\"W-1\"}"                      # an agent-scout pane its caller closed
   killed '{"at":1,"slug":"scout-w","panel":"W-1"}'
   mkdir -p "$HOME/.local/share/cmux"
   printf '{"day":"%s","closed_desk":1,"wrong_close":7,"closed_noreport":0,"held_open":0,"audit_v":2}\n' "$yday" \
@@ -442,7 +442,7 @@ EOF
   echo "$output" | grep -E "^${yday:5}  +1 +1 +0 +0$"                    # the recount, not the stored 7
   [[ "$output" == *"${yday:5} 적어 둔 값(규칙 v2) → 다시 셈: 남긴채닫음 7→1"* ]] || false
   printf '#!/usr/bin/env bash\nexec python3 %q "$@"\n' "$BRIEF" > "$HOME/bin/brief"; chmod +x "$HOME/bin/brief"
-  AGENT_SCOUT_CONFIG="$BATS_TEST_DIRNAME/../cmux/seeds/agent-committee.md" AGENT_SCOUT_BRIEF="$HOME/bin/brief" AGENT_SCOUT_BOARD=/dev/null AGENT_SCOUT_DESK_EVAL="$HOME/none" \
+  AGENT_SCOUT_CONFIG="$BATS_TEST_DIRNAME/../cmux/seeds/agent-scout.md" AGENT_SCOUT_BRIEF="$HOME/bin/brief" AGENT_SCOUT_BOARD=/dev/null AGENT_SCOUT_DESK_EVAL="$HOME/none" \
     AGENT_SCOUT_ROSTER="$HOME/roster.md" run "$BATS_TEST_DIRNAME/../bin/agent-scout" measure desk --until "$yday" --json
   echo "$output" | python3 -c "
 import json,sys; d=json.load(sys.stdin)

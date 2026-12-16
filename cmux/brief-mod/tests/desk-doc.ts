@@ -55,7 +55,7 @@ export const DOC = (board: unknown = BOARD, answered: unknown = [], evals: unkno
   '- `desk-view-merge-build`(21번, agent-framework) — 구현 중 · 다음 확인: 턴이 끝나면',
   '- `Generic desk slots`(collab 일꾼) — 읽고 넘어가실 때까지 · 다음 확인: 사용자가 됐다고 하면 닫기',
   '## 예약',
-  '- 12-08 → 위원회',
+  '- 12-08 → 에이전트 제안',
   '## 오늘 끝난 것',
   '- `Cmux desk 시인성 재설계` — 시안 4판 · 산출물: 링크 [확인 12:50]',
   '## 선반',

@@ -59,11 +59,15 @@ FRAMEWORK_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # ---------------------------------------------------------------------------
 # CLI flags
 # ---------------------------------------------------------------------------
+ONLY_HOOK=""
 DRY_RUN=0
 FORCE=0
 while (( $# > 0 )); do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --only-hook)
+      [[ "${2:-}" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_-]+[.]sh$ ]] || { echo "expected category/name.sh" >&2; exit 2; }
+      ONLY_HOOK="$2"; shift ;;
     --force)   FORCE=1 ;;
     -h|--help)
       sed -n '2,28p' "$0" >&2
@@ -191,6 +195,22 @@ deploy_committed() {
 }
 
 # ---------------------------------------------------------------------------
+# --only-hook category/name.sh deploys one hook without touching other work in progress.
+if [[ -n "$ONLY_HOOK" ]]; then
+  src="$FRAMEWORK_ROOT/hooks/$ONLY_HOOK"
+  [[ -f "$src" && ! -L "$src" ]] || exit 2
+  name="${ONLY_HOOK##*/}"
+  dst="$HOME/.claude/hooks/$name"
+  deploy_copy "$src" "$dst" 755 "hook $name"
+  (( DRY_RUN )) && exit 0
+  [[ -s "$OWNED_NEW" ]] || exit 3
+  if [[ -f "$OWNED_FILE" ]]; then
+    awk -v p="$dst" '{line=$0; sub(/^[^ ]+  /,"",line); if (line!=p) print}' "$OWNED_FILE" >> "$OWNED_NEW"
+  fi
+  sort -u -k2 "$OWNED_NEW" > "$OWNED_FILE"
+  exit 0
+fi
+
 # 1) Skills — symlink each skill dir into ~/.claude/skills and ~/.codex/skills
 # ---------------------------------------------------------------------------
 install_skill() {
@@ -322,27 +342,16 @@ if [[ -d "${CMUX_SRC}" ]]; then
   done
   [[ -d "${ORCH_DATA}/.git" ]] || run git -C "${ORCH_DATA}" init -q
 
-  # Committee member panes (agent-scout) run unattended in folders under the
-  # pane root. sib pre-trusts a folder for Claude and Codex only when it is
-  # under $HOME and matches its allowlist, so list `<root>/*` there.
-  PANE_ROOT_OLD="/private/tmp/agent-scout"     # pre-2026-11 default: outside $HOME, never trusted
+  # agent-scout seat panes run unattended in folders under the pane root. sib
+  # pre-trusts a folder for Claude and Codex only when it is under $HOME and
+  # matches its allowlist, so list `<root>/*` there.
   # shellcheck disable=SC2088  # a literal `~/` pattern: sib expands it
   PANE_ROOT_PAT="~/.local/share/cmux/hr/panes/*"
   SIB_TRUST="${XDG_CONFIG_HOME:-${HOME}/.config}/sib/trusted-dirs"
-  committee="${ORCH_DATA}/agent-committee.md"
-  if [[ -f "${committee}" ]] && grep -qE "^- root: ${PANE_ROOT_OLD}([[:space:]]|$)" "${committee}"; then
-    if (( DRY_RUN == 1 )); then
-      printf '  [dry-run] committee pane root %s → %s\n' "${PANE_ROOT_OLD}" "${PANE_ROOT_PAT%/\*}"
-    else
-      sed "s#^- root: ${PANE_ROOT_OLD}\$#- root: ${PANE_ROOT_PAT%/\*}#; s#^- root: ${PANE_ROOT_OLD}[[:space:]].*#- root: ${PANE_ROOT_PAT%/\*}#" \
-        "${committee}" > "${committee}.tmp" && mv -f "${committee}.tmp" "${committee}"
-      ok "committee pane root ${PANE_ROOT_OLD} → ${PANE_ROOT_PAT%/\*} (sib cannot pre-trust outside \$HOME)"
-    fi
-  fi
   # The office (brief) hands role art to one Codex pane at a time, in a job
   # folder under ~/.local/share/cmux/office-art/jobs; it is unattended too.
   # shellcheck disable=SC2088  # literal `~/` patterns: sib expands them
-  for entry in "${PANE_ROOT_PAT}|agent-scout committee member panes" \
+  for entry in "${PANE_ROOT_PAT}|agent-scout seat panes" \
                "~/.local/share/cmux/office-art/jobs/*|brief office art panes"; do
     pat="${entry%%|*}" what="${entry#*|}"
     pat_re="$(printf '%s' "${pat}" | sed 's/[.*]/\\&/g')"
@@ -365,6 +374,28 @@ if [[ -d "${CMUX_SRC}" ]]; then
       && ok "cmux automations merged" || { err "cmux automations merge failed"; REFUSED=1; }
     "${HOME}/.local/bin/brief" render >/dev/null 2>&1 || warn "brief render failed (cmux not running?)"
   fi
+
+  # Every 5 minutes, `brief warm-compact` compacts an idle large Claude session once, just before its
+  # prompt cache expires, so a later answer re-writes a small context. launchd-job names the launcher.
+  wc_plist="$(mktemp)"
+  cat > "${wc_plist}" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.agent-framework.brief-warm-compact</string>
+  <key>ProgramArguments</key><array><string>${HOME}/.local/bin/brief</string><string>warm-compact</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${HOME}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+  <key>StandardOutPath</key><string>${HOME}/.cache/cmux/warm-compact.log</string>
+  <key>StandardErrorPath</key><string>${HOME}/.cache/cmux/warm-compact.log</string>
+</dict></plist>
+EOF
+  wc_flags=(--name brief-warm-compact)
+  (( DRY_RUN == 1 )) && wc_flags+=(--dry-run)
+  [[ -n "${LAUNCHD_JOB_NO_LOAD:-}" ]] && wc_flags+=(--no-load)   # tests: write the files, load nothing
+  "${FRAMEWORK_ROOT}/bin/launchd-job" install "${wc_plist}" "${wc_flags[@]}" \
+    && ok "launchd brief-warm-compact" || warn "launchd brief-warm-compact not loaded: run scripts/install.sh yourself"
+  rm -f "${wc_plist}"
 fi
 
 # ---------------------------------------------------------------------------

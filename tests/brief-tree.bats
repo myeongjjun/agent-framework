@@ -243,30 +243,25 @@ PY
   [ "$(echo "$first" | q 'd["claude"]["limits"]["claude"]["secondary"]["used"]')" = "3" ]
 }
 
-@test "tree: a pane from yesterday's desk reads as the desk; committee panes meet in their own room by name and role" {
+@test "tree: a pane from yesterday's desk reads as the desk; an agent-scout pane sits under the session that started it" {
   # D was spawned by a closed surface (yesterday's desk): its sib output is in the desk's transcript.
-  # E is a committee member pane started by A (agent-scout): own meeting room, named member · round, role scout-safety.
+  # E is an agent-scout pane started by A: an ordinary child of A, named by its slug (no meeting room).
   printf '{"items":[%s,%s,%s,%s]}' \
     "$(item Desk "$HOME/desk" idle d $DESK)" \
     "$(item "Tool work" "$HOME/tools" working a $A)" \
     "$(item "Old desk work" "$HOME/tools" idle e DDDD-PANEL)" \
-    "$(item "You are a member of the agent scouting committee" "$HOME/tools" working f EEEE-PANEL)" > "$STUB/current.json"
+    "$(item "You are the replay runner" "$HOME/tools" working f EEEE-PANEL)" > "$STUB/current.json"
   printf 'slug=old-work\nagent=claude\nsurface=surface:5\nworktree_managed=0\nspawner_surface=surface:99\n' > "$BRIEF_SIB_STATE/old-work.env"
-  mkdir -p "$HOME/meet"; printf '=== draft `tool-builder` ===\nbody\n=== end of `tool-builder` ===\n' > "$HOME/meet/task.md"
-  printf 'slug=scout-safety-evaluate-42\nagent=codex\nsurface=surface:6\nworktree_managed=0\nspawner_surface=surface:2\nworkdir=%s\n' "$HOME/meet" > "$BRIEF_SIB_STATE/scout-safety-evaluate-42.env"
+    printf 'slug=scout-replay-evaluate-42\nagent=codex\nsurface=surface:6\nworktree_managed=0\nspawner_surface=surface:2\nworkdir=%s\n' "$HOME/meet" > "$BRIEF_SIB_STATE/scout-replay-evaluate-42.env"
   sed -i.bak 's/{"ref":"surface:4","id":"CCCC-PANEL"}/{"ref":"surface:5","id":"DDDD-PANEL"},{"ref":"surface:6","id":"EEEE-PANEL"}/' "$BRIEF_CMUX" && rm -f "$BRIEF_CMUX.bak"
   proj="$HOME/.claude/projects/$(python3 -c 'import re,sys;print(re.sub(r"[^A-Za-z0-9]","-",sys.argv[1]))' "$HOME/.local/share/cmux/desk")"
   mkdir -p "$proj" "$HOME/.claude/agents"
   echo '{"x":"sib spawn old-work → W1 surface:5 [booted]"}' > "$proj/s1.jsonl"
-  printf -- '---\nname: scout-safety\ndescription: Grounded red-team reviewer.\n---\nbody\n' > "$HOME/.claude/agents/scout-safety.md"
   run python3 "$BRIEF" tree --json
   [ "$status" -eq 0 ]
-  [ "$(echo "$output" | q '[a["name"] for a in d["areas"]]')" = "['WidgetDB', 'A. Tools', '위원회 회의 42']" ]
+  [ "$(echo "$output" | q '[a["name"] for a in d["areas"]]')" = "['WidgetDB', 'A. Tools']" ]
   [ "$(echo "$output" | q '[s["spawned_by"]["label"] for s in d["areas"][1]["sessions"] if s["panel"]=="DDDD-PANEL"][0]')" = "데스크 (지난 데스크)" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["name"]')" = "safety · evaluate" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["sessions"][0]["role"]')" = "scout-safety" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["decides"]')" = "소집: Tool work · evaluate" ]
-  [ "$(echo "$output" | q 'd["areas"][2]["topic"]')" = "초안 심사: tool-builder" ]   # what the meeting is about, from the member's task
+  [ "$(echo "$output" | q '[c["name"] for a in d["areas"] for s in a["sessions"] if s["panel"]=="AAAA-PANEL" for c in s["children"]]')" = "['scout-replay-evaluate-42']" ]
   grep -q '"surface:99": true' "$HOME/.cache/cmux/brief-desk-refs.json"
 }
 
@@ -313,102 +308,23 @@ PY
   [ "$(echo "$output" | q '{s["panel"]: s["role"] for a in d["areas"] for s in a["sessions"]}')" = "{'BBBB-PANEL': None, 'AAAA-PANEL': 'tool-maker'}" ]
 }
 
-@test "office archive: finished committee meetings stay listed with results and what became of each role" {
-  hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents"
-  echo '{"date":"2037-11-23","period":["2037-11-03","2037-11-23"],"scouts":[{"name":"a","model":"opus","error":"spawn failed"}],"candidates":[]}' > "$hr/failed-convene-2037-11-23.json"
-  echo '{"date":"2037-11-24","period":["2037-11-04","2037-11-24"],"scouts":[{"name":"a","model":"opus","error":null}],"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["a","b"]},{"kind":"x","role":"gone","result":"watch","support":1,"backers":["a"]}]}' > "$hr/quorum-2037-11-24.json"
-  echo '{"id":"eval-2037-11-24-1","members":[{"name":"a","model":"opus"}],"results":{"rev":{"result":"revise","counts":{"hire":1,"revise":2,"reject":0}},"old":{"result":"approve","counts":{"hire":3}}}}' > "$hr/eval-2037-11-24-1.json"
-  echo '# 회의록' > "$hr/eval-2037-11-24-1.md"
-  touch -t 203711230900 "$hr/failed-convene-2037-11-23.json"; touch -t 203711240900 "$hr/quorum-2037-11-24.json"; touch -t 203711241000 "$hr/eval-2037-11-24-1.json"
-  echo x > "$hr/agents/rev.md"
-  printf '## Roles\n- old | agent | L2 | A | 상태: 수습 | 시작 11-24\n## Log\n- 11-24 | gone | merged | into rev | by:user\n' > "$HOME/.config/cmux/orch-roster.md"
-  port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
-  printf '#!/bin/sh\n' > "$HOME/bin/ps"; chmod +x "$HOME/bin/ps"
-  printf '#!/bin/sh\n' > "$HOME/bin/open"; chmod +x "$HOME/bin/open"
-  PATH="$HOME/bin:$PATH" python3 "$BRIEF" tree --serve --port "$port" 3>&- &
-  pid=$!
-  for i in $(seq 50); do curl -s --noproxy '*' "127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done
-  arc=$(curl -s --noproxy '*' "127.0.0.1:$port/archive")
-  md=$(curl -s --noproxy '*' "127.0.0.1:$port/archive/eval-2037-11-24-1.md")
-  esc1=$(curl -s --noproxy '*' --path-as-is -o /dev/null -w '%{http_code}' "127.0.0.1:$port/archive/../../../.config/cmux/orch-roster.md")
-  esc2=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "127.0.0.1:$port/archive/quorum-2037-11-24.json")
-  page=$(curl -s --noproxy '*' "127.0.0.1:$port/")
-  kill $pid
-  a() { echo "$arc" | python3 -c "import json,sys;d=[m for m in json.load(sys.stdin) if not m.get('record')];print($1)"; }
-  [ "$(echo "$arc" | python3 -c "import json,sys;print([m['what']+' '+m['topic'] for m in json.load(sys.stdin) if m.get('record')])")" = "['합쳐짐 gone']" ]
-  [ "$(a 'len(d)')" = "3" ]
-  [ "$(a 'd[0]["id"]')" = "eval-2037-11-24-1" ]                       # newest first
-  [ "$(a 'd[0]["items"][0]["result"]+"|"+d[0]["items"][0]["fate"]')" = "수정|초안 · 투입 전" ]
-  [ "$(a 'd[0]["items"][1]["fate"]')" = "투입 · 수습" ]                 # roster Roles
-  [ "$(a 'd[1]["items"][1]["fate"]')" = "합쳐짐 — into rev" ]           # roster Log
-  [ "$(a 'd[2]["failed"]')" = "True" ]                                  # a failed meeting is kept, marked
-  [ "$(a 'd[2]["what"]')" = "새 에이전트 발굴 (실패)" ]
-  [ "$md" = "# 회의록" ]
-  [ "$esc1" = "404" ] && [ "$esc2" = "404" ]                            # only .md in the hr folder
-  [[ "$page" == *"기록 보관소"* ]]
-}
-
-@test "office members: current and former committee members with history, metrics and activity" {
-  hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr"
-  printf '## Members\n| member | runner | agent | model | approach | evidence | status | rounds |\n|---|---|---|---|---|---|---|---|\n| pstack | claude | scout-pstack | opus | slices | corrections | on | propose,evaluate |\n## Judge\n- judge: claude:fable   # blind\n' > "$HOME/.config/cmux/agent-committee.md"
-  printf '## Committee\n- pstack | claude:opus | scout-pstack | 접근: slices | 상태: 수습 | 시작 11-23 | 판정 12-07\n' > "$HOME/.config/cmux/orch-roster.md"
-  echo '{"scouts":[{"name":"volume","model":"opus","error":null}],"proposals":{"volume":[{"kind":"ops","role":"rev"}]},"candidates":[{"kind":"ops","role":"rev","result":"pass","support":2,"backers":["volume"]}],"judge":{"grades":[{"member":"volume","kind":"ops","evidence":2,"fit":1}]}}' > "$hr/pilot-panel-2037-11-23.json"
-  echo '{"id":"eval-2037-11-24-1","members":[{"name":"pstack","model":"opus"}],"results":{"rev":{"result":"revise","reviews":[{"member":"pstack","verdict":"hire","grounded":2}]}}}' > "$hr/eval-2037-11-24-1.json"
-  run python3 - "$BRIEF" <<'PY'
-import importlib.machinery, importlib.util, sys, json
-l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
-b = importlib.util.module_from_spec(s); l.exec_module(b)
-ms = b.committee_members(measure=lambda n: {"runs": 1})
-for m in ms:
-    print(m["name"], m["current"], m.get("roster", ""), m.get("since", ""), m["agree"], m["metrics"]["runs"], "|", " ; ".join(x for a in m["activity"] for x in a["did"]))
-PY
-  [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "pstack True 수습 11-23 0/1 1 | rev: 채용 (최종 수정, 근거 점수 2/2)" ]
-  [[ "${lines[1]}" == "judge True "* ]] || false
-  [ "${lines[2]}" = "volume False    1 | 제안 rev → 통과 (심판 근거 2·적합 1)" ]   # a former member stays, from the records
-}
-
-@test "office members: one-round evaluations show each seat's work; an off seat is retired, not an error, with no file" {
-  hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr"
-  printf '## Members\n| member | runner | agent | model | approach | evidence | status | rounds |\n|---|---|---|---|---|---|---|---|\n| form | claude | scout-form | opus | form | - | on | evaluate |\n| craft | claude | scout-gone-file | opus | reader | briefs | off | evaluate |\n## Judge\n- judge: claude:fable\n' > "$HOME/.config/cmux/agent-committee.md"
-  : > "$HOME/.config/cmux/orch-roster.md"
-  echo '{"id":"eval-2037-11-25-1","members":[{"name":"form","model":"opus"},{"name":"replay","model":"astra"}],"results":{"rev":{"result":"fail","form":"skill","delete":["x"],"scenes":[{"id":"S1","pass":false,"member":"replay"},{"id":"S2","pass":true,"member":"replay"}],"reviews":[{"member":"form","seat":"form","form":"skill","delete":["x"]}]}}}' > "$hr/eval-2037-11-25-1.json"
-  run python3 - "$BRIEF" <<'PY'
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
-b = importlib.util.module_from_spec(s); l.exec_module(b)
-for m in b.committee_members(measure=lambda n: {}):
-    print(m["name"], m["current"], "|", " ; ".join(x for a in m["activity"] for x in a["did"]))
-print("archive", [i["detail"] for a in b.committee_archive() for i in a["items"]])
-PY
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"form True | rev: 형태 skill · 뺄 것 1 → fail"* ]] || false
-  [[ "$output" == *"judge True | "$'\n'* ]] || false                    # the judge did not sit in the evaluation
-  [[ "$output" == *"craft False |"* ]] || false                         # an off seat is retired, kept as a record
-  [[ "$output" == *"replay False | rev: 장면 재생 1/2 → fail"* ]] || false
-  [[ "$output" == *"장면 1/2 · 형태 skill · 뺄 것 1"* ]] || false
-}
-
-@test "office org chart: every agent in one chart — areas, committee, drafts, retired — with contract, start and retire reasons" {
+@test "office org chart: every agent in one chart — areas, drafts, retired — with contract, start and retire reasons" {
   hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents/archive" "$HOME/.claude/agents"
   printf '## A. Tools\n' > "$HOME/.config/cmux/orch-areas.md"
-  printf '## Members\n| member | runner | agent | model | approach | evidence | status | rounds |\n|---|---|---|---|---|---|---|---|\n| pstack | claude | scout-pstack | opus | slices | corrections | on | |\n' > "$HOME/.config/cmux/agent-committee.md"
   cat > "$HOME/.config/cmux/orch-roster.md" <<'R'
 ## Roles
 - rsc | agent | L2 | A | 상태: 수습 | 시작 11-24 | 판정 12-01 | 연장 시 12-08 | 계약 판정 12-15부터 14일마다 | 판정자: user
 ## Standing
 - desk | orch | L1 | 전체 | 상태: 계약 | 시작 11-24 | 판정 12-01부터 7일마다(월)
 - lead:A | brief lead | L1 | A | 상태: 시험 2단계 | 시작 11-23
-## Committee
-- pstack | claude:opus | scout-pstack | 상태: 수습 | 시작 11-23 | 판정 12-07
 ## Log
 - 11-24 | rsc | hire | backers: a,b | quorum-2037-11-23 #1
 - 11-24 | old | merged | into rsc | by:user
 R
   printf -- '---\nname: rsc\ndescription: "scope"\nmodel: sonnet\n---\n' > "$HOME/.claude/agents/rsc.md"
   printf -- '---\nname: stray\ndescription: "x"\n---\n' > "$HOME/.claude/agents/stray.md"
+  printf -- '---\nname: scout-replay\n---\n' > "$HOME/.claude/agents/scout-replay.md"   # agent-scout's own seat
   printf -- '---\nname: draft1\nmodel: opus\n---\n' > "$hr/agents/draft1.md"
-  echo '{"scouts":[{"name":"volume","model":"opus"}],"proposals":{},"candidates":[]}' > "$hr/pilot-panel-2037-11-23.json"
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, importlib.util, sys
 l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
@@ -422,12 +338,11 @@ PY
   [[ "$output" == *"rsc | A. Tools | 역할 | 11-24 12-01 12-08 | 11-24 고용 — backers: a,b | quor |  | M:rsc"* ]] || false
   [[ "$output" == *"desk | 데스크 | 데스크 (orch) | 11-24 12-01부터 7일마다(월)  | 고용(hire) 기록 없음"* ]] || false
   [[ "$output" == *"lead:A | A. Tools | 영역 담당 |"* ]] || false                  # the area lead heads its area
-  [[ "$output" == *"pstack | 위원회 | 위원 |"* ]] || false                         # a committee member is one more agent
   [[ "$output" == *"draft1 | 투입 전 초안 | 초안 |"* ]] || false
   [[ "$output" == *"stray | 명부에 없는 정의 |"* ]] || false
   [[ "$output" == *"old | 은퇴 | 합쳐짐 |"*"11-24 합쳐짐 — into rsc | by:user"* ]] || false
-  [[ "$output" == *"volume | 은퇴 | 예전 위원 |"*"마지막 회의 pilot-panel-2037-11-23"* ]] || false
-  [[ "$output" != *"M:volume"* && "$output" != *"M:old"* ]]               # retired: no metrics
+  [[ "$output" != *"scout-replay"* ]] || false                                    # agent-scout's own seats are not listed
+  [[ "$output" != *"M:old"* ]]                                              # retired: no metrics
 }
 
 @test "office art: a job folder sib does not pre-trust gets no pane, and the reason is kept" {
@@ -449,21 +364,3 @@ PY
   ! grep -q 'sib spawn' "$STUB/sib-calls"
 }
 
-@test "office archive: installs and clean-ups from the roster sit in the timeline, with the user's decision time when there is one" {
-  hr="$HOME/.local/share/cmux/hr"; mkdir -p "$hr/agents"
-  echo '{"id":"eval-2037-11-24-1","members":[],"results":{"rsc":{"result":"approve","counts":{"hire":4}}}}' > "$hr/eval-2037-11-24-1.json"
-  printf '## A. Tools\n### Decision log\n- 11-24 11:12 | rules | by:user | rsc 를 투입 보고 뒤 설치 확인함 | ref:x\n' > "$HOME/.config/cmux/orch-areas.md"
-  printf '## Roles\n- rsc | agent | L2 | A | 상태: 수습\n## Log\n- 11-24 | rsc | hire | backers: a | eval-2037-11-24-1 approve\n- 11-24 | old | tool | becomes a script | by:desk\n' > "$HOME/.config/cmux/orch-roster.md"
-  run python3 - "$BRIEF" <<'PY'
-import importlib.machinery, importlib.util, sys
-l = importlib.machinery.SourceFileLoader("brief", sys.argv[1]); s = importlib.util.spec_from_loader("brief", l)
-b = importlib.util.module_from_spec(s); l.exec_module(b)
-b.AREAS_MD = b.os.path.join(b.HOME, ".config/cmux/orch-areas.md")
-for m in b.committee_archive():
-    if m.get("record"):
-        print(m["what"], m["topic"], m["time_known"], b._stamp(m["at"])[6:] if m["time_known"] else "-", m["items"][0]["fate"])
-PY
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"투입 rsc True 11:12 투입 · 수습"* ]] || false        # time from the user's decision line
-  [[ "$output" == *"도구로 전환 old False - 도구로 전환 — becomes a script"* ]]   # no time on record: not invented
-}

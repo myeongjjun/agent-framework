@@ -4,6 +4,7 @@
 - **Status**: Accepted (2026-11-28)
 - **Deciders**: user (accepted 2026-11-28), with Claude
 - **Amends**: [ADR-006](2026-11-13-sib-trust-allowlist.md)
+- **Amended by**: [ADR-013](2026-12-14-agent-scout-without-committee.md) (the old `/tmp` root migration is removed)
 
 ## Context
 

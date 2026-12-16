@@ -76,7 +76,9 @@ PY
   python3 "$BRIEF" ask --clear "$id"
   run python3 "$BRIEF" ask --clear missing-id
   [ "$status" -ne 0 ]
-  python3 "$BRIEF" ask --clear
+  run python3 "$BRIEF" ask --clear
+  [ "$status" -ne 0 ]
+  python3 "$BRIEF" ask --clear --panel pane-a
   run python3 "$BRIEF" decisions --json
   python3 -c 'import json,sys; r=json.loads(sys.argv[1])["decisions"]; assert len(r)==1 and r[0]["panel"]=="pane-b"' "$output"
   python3 "$BRIEF" ask --clear --panel PANE-B
@@ -96,7 +98,7 @@ PY
   run python3 "$BRIEF" decisions --json
   python3 - "$output" <<'PY'
 import json,sys
-v=json.loads(sys.argv[1]); linked,due=v["decisions"]
+v=json.loads(sys.argv[1]); due,linked=v["decisions"]  # a no-session row due today comes first
 assert linked["panel"]=="pane-a" and linked["n"]==2, v
 assert due["panel"]=="" and due["n"]==0 and v["backlog"]==1, v
 PY
@@ -210,4 +212,29 @@ import json,sys
 r=json.load(open(sys.argv[1]))["items"]
 assert len(r)==8 and len({x["id"] for x in r})==8
 PY
+}
+
+@test "ask: a question cut inside a UTF-8 character is stored, not an encode error" {
+  run python3 "$BRIEF" ask "$(printf 'Subject: \xc2\xab\xed\x95\x9c\xc2\xbb cut \xed\x95')" --no-session --option A --recommendation A
+  [ "$status" -eq 0 ]
+  [[ "$output" != *UnicodeEncodeError* ]] || false
+  run python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][0]["question"])' "$BRIEF_DECISIONS"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"«한» cut"* ]]
+}
+
+@test "decisions: a no-session row due today is listed above older rows, newest first" {
+  ask 'Old session?' >/dev/null
+  ask 'Old hub?' --no-session --due "$today" >/dev/null
+  ask 'Newer session?' >/dev/null
+  sleep 0.01
+  ask 'New hub?' --no-session --due "$today" >/dev/null
+  run python3 "$BRIEF" decisions --json
+  python3 - "$output" <<'PY'
+import json,sys
+q=[r["question"] for r in json.loads(sys.argv[1])["rows"]]
+assert q==["New hub?","Old hub?","Old session?","Newer session?"], q
+PY
+  run python3 "$BRIEF" decisions
+  [[ "${lines[1]}" == *'New hub?'* ]]
 }

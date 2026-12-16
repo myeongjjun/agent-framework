@@ -1,0 +1,178 @@
+#!/usr/bin/env bats
+# brief warm-compact: one /compact at the last warm moment of an idle session's prompt cache.
+# brief park: shelve an idle session from outside, with no model turn in it.
+# cmux and pane-deliver are stubbed; no live pane is touched.
+
+BRIEF="$BATS_TEST_DIRNAME/../cmux/brief"
+A=AAAA-PANEL
+DESK=DESK-PANEL
+
+setup() {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$HOME/.claude/projects/p" "$HOME/bin" "$HOME/.cache/cmux"
+  export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_DESK_PANEL="$DESK" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK"
+  export BRIEF_DELIVER="$HOME/bin/pane-deliver" STUB="$HOME/stub" BRIEF_TRANSCRIPT_WAIT=0; mkdir -p "$STUB"
+  state idle
+  cat > "$BRIEF_CMUX" <<'EOF'
+#!/usr/bin/env bash
+printf 'cmux' >> "$STUB/calls"; printf ' [%s]' "$@" >> "$STUB/calls"; echo >> "$STUB/calls"
+case "$1 $2" in
+  "current --json") cat "$STUB/current.json" ;;
+  "agent inbox") echo '{"messages":[]}' ;;
+  "list-workspaces --json") echo '{"workspaces":[]}' ;;
+  *) : ;;
+esac
+EOF
+  cat > "$BRIEF_DELIVER" <<'EOF'
+#!/usr/bin/env bash
+printf 'deliver' >> "$STUB/calls"; printf ' [%s]' "$@" >> "$STUB/calls"; echo >> "$STUB/calls"
+echo "DELIVERED: stub"
+EOF
+  chmod +x "$BRIEF_CMUX" "$BRIEF_DELIVER"
+  T="$HOME/.claude/projects/p/sid-a.jsonl"
+}
+
+state() {
+  cat > "$STUB/current.json" <<EOF
+{"items":[{"label":"Task A","cwd":"$HOME","agents":[{"kind":"claude","state":"$1","session_id":"sid-a","last_activity_at":"2026-11-19T02:10:00Z"}],"projections":[{"panel_id":"$A","workspace_id":"W1"}]}]}
+EOF
+}
+
+# warm-compact output without its "MM-DD HH:MM " run stamp.
+body() { sed -E 's/^[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} //' <<<"$output"; }
+
+ago() { python3 -c 'import sys,time; print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time()-int(sys.argv[1])*60)))' "$1"; }
+
+answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
+  printf '{"type":"user","timestamp":"%s","message":{"content":"go on"}}\n' "$(ago $(( $1 + 1 )))" >> "$T"
+  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"text","text":"%s"}],"usage":{"cache_read_input_tokens":%s,"cache_creation_input_tokens":1000,"cache_creation":{"%s":1000}}}}\n' \
+    "$(ago "$1")" "${4:-Done.}" "$2" "${3:-ephemeral_1h_input_tokens}" >> "$T"
+}
+
+@test "warm-compact: an idle large session at 50 minutes gets one /compact, never twice for the same answer" {
+  answer 50 90000
+  run python3 "$BRIEF" warm-compact
+  [ "$status" -eq 0 ] && [[ "$(body)" == "압축 넣음: Task A"* ]] || false
+  grep -qF "deliver [--surface] [$A] [--workspace] [W1] [--] [/compact Keep every open question to the user and every decision word for word." "$STUB/calls"
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  [ "$(grep -c '^deliver' "$STUB/calls")" -eq 1 ]
+}
+
+@test "warm-compact: too early, already cold, small, 5-minute cache, working or compacted sessions are left alone" {
+  for case in "20 90000" "50 40000"; do
+    : > "$T"; answer $case
+    run python3 "$BRIEF" warm-compact
+    [ "$(body)" = "압축할 세션 없음" ]
+  done
+  : > "$T"; answer 4 90000 ephemeral_5m_input_tokens
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; answer 50 90000; state working
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  state idle; echo '{"type":"system","subtype":"compact_boundary"}' >> "$T"
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  ! grep -q '^deliver' "$STUB/calls" || false
+}
+
+@test "warm-compact: a window that passed unseen (Mac asleep) is logged once as missed, then left alone" {
+  answer 70 90000
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "놓침 (압축 창 45-55분이 지나감): Task A · 91,000토큰"* ]] || false
+  [[ "$output" =~ ^[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}\  ]] || false
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; answer 3000 90000
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  ! grep -q '^deliver' "$STUB/calls" || false
+}
+
+@test "warm-compact: the /compact text fits pane-deliver's typed limit, so it is not turned into a file pointer" {
+  n=$(python3 -c 'import runpy, sys; p = sys.argv[1]; sys.argv = ["brief", "noop"]; print(len(runpy.run_path(p, run_name="x")["WARM_COMPACT_TEXT"]))' "$BRIEF")
+  [ "$n" -le 160 ]
+}
+
+@test "warm-compact: a background task still running skips the session until it reports back" {
+  answer 50 90000
+  echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"Command running in background with ID: b1"}]}}' >> "$T"
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "건너뜀 (백그라운드 작업): Task A" ]] || false
+  echo '{"type":"user","message":{"content":"<task-notification> done </task-notification>"}}' >> "$T"
+  run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "압축 대상: Task A"* ]] || false
+  ! grep -q '^deliver' "$STUB/calls" || false
+}
+
+@test "park: the card holds the open question and the pane's decisions survive the close" {
+  answer 3000 120000 ephemeral_1h_input_tokens "Which option do we take?"
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Wiki or more tests?" --option wiki --option tests --recommendation wiki >/dev/null
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"결정 1건을 카드로 옮김"*"brief done $A --verified"* ]] || false
+  card=$(ls "$HOME/.local/share/cmux/shelf/"*.md)
+  grep -q '상태: parked' "$card"
+  grep -q 'Wiki or more tests?' "$card"
+  grep -q 'Its last question to the user: Which option do we take?' "$card"
+  grep -q 'sid-a' "$card"
+  ! grep -q '^deliver' "$STUB/calls" || false          # no model turn in the parked session
+  echo '{"items":[]}' > "$STUB/current.json"           # the pane closes
+  run python3 "$BRIEF" decisions
+  [[ "$output" == *"Wiki or more tests?"*"선반 카드"* ]] || false
+}
+
+@test "park: a session with no recorded decision keeps its last question as one; a working session is refused" {
+  answer 3000 120000 ephemeral_1h_input_tokens "Delete the PVC after the restore?"
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ] && [[ "$output" == *"결정 1건"* ]] || false
+  echo '{"items":[]}' > "$STUB/current.json"
+  run python3 "$BRIEF" decisions
+  [[ "$output" == *"Delete the PVC after the restore?"* ]] || false
+  state working
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 1 ] && [[ "$output" == *"일하는 중"* ]] || false
+}
+
+@test "park: after the card, the close gate no longer holds the pane for its unanswered question" {
+  answer 3000 120000 ephemeral_1h_input_tokens "Delete the PVC after the restore?"
+  run python3 "$BRIEF" done "$A" --verified "checked"
+  [[ "$output" == *"질문으로 끝났습니다"* ]] || false
+  python3 "$BRIEF" park "$A" >/dev/null
+  run python3 "$BRIEF" done "$A" --verified "parked: shelf card checked"
+  [[ "$output" != *"질문으로 끝났습니다"* ]] || false
+  [[ "$output" != *"닫지 않음"* ]] || false
+}
+
+@test "park: a session that already has a shelf card gets a separate park card; the earlier card stays as it was" {
+  answer 3000 120000 ephemeral_1h_input_tokens "Which option do we take?"
+  CMUX_PANEL_ID=$A python3 "$BRIEF" shelve --session sid-a --title "Earlier root idea" \
+    --brief "Restart the earlier idea from this card." --ask "Earlier open question?" >/dev/null
+  first=$(ls "$HOME/.local/share/cmux/shelf/"*.md)
+  before=$(cat "$first")
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ]
+  [ "$(ls "$HOME/.local/share/cmux/shelf/"*.md | wc -l)" -eq 2 ]
+  [ "$(cat "$first")" = "$before" ]
+  park=$(ls "$HOME/.local/share/cmux/shelf/"*.md | grep -vxF "$first")
+  grep -q '상태: parked' "$park"
+  [[ "$output" == *"$park"* ]] || false
+}
+
+@test "park: records with a stable key move to the card and the store stays valid" {
+  answer 3000 120000
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Rename the folder?" --option yes --option no --recommendation yes --key folder-rename >/dev/null
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Reply to the PR scan?" --option yes --option no --recommendation yes --key pr53-scan-reply >/dev/null
+  run python3 "$BRIEF" park "$A"
+  [ "$status" -eq 0 ] && [[ "$output" == *"결정 2건을 카드로 옮김"* ]] || false
+  name=$(basename "$(ls "$HOME/.local/share/cmux/shelf/"*.md)" .md)
+  run python3 "$BRIEF" decisions --check
+  [ "$status" -eq 0 ]
+  run python3 "$BRIEF" decisions
+  [ "$status" -eq 0 ] && [[ "$output" == *"Rename the folder?"*"Reply to the PR scan?"* || "$output" == *"Reply to the PR scan?"*"Rename the folder?"* ]] || false
+  python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); r=[x for x in s["items"]]; assert len(r)==2 and all(x["card"]==sys.argv[2] and x["panel"]=="" and "key" not in x for x in r), r' \
+    "$HOME/.local/share/cmux/decisions.json" "$name"
+  CMUX_PANEL_ID=$A run python3 "$BRIEF" ask "A new one" --option a --option b --recommendation a --key folder-rename
+  [ "$status" -eq 0 ]
+}

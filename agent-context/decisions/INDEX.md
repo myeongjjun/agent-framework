@@ -1,6 +1,6 @@
 # Decisions Index
 
-> Last updated: 2026-12-07
+> Last updated: 2026-12-14
 
 ## By Status
 
@@ -16,10 +16,11 @@
 | [006](2026-11-13-sib-trust-allowlist.md) | 2026-11-13 | sib pre-trusts allowlisted start dirs for claude siblings |
 | [007](2026-11-20-brief-report-desk-address.md) | 2026-11-20 | Sessions reach the desk with `brief report`, not a panel id |
 | [008](2026-11-23-codex-runs-in-cmux-panes-only.md) | 2026-11-23 | Codex runs only in cmux panes — no headless `codex exec` |
-| [009](2026-11-25-sib-pretrust-codex-and-committee-panes.md) | 2026-11-25 | sib pre-trust covers Codex siblings, and install lists the unattended pane roots (amends 006) |
+| [009](2026-11-25-sib-pretrust-codex-and-committee-panes.md) | 2026-11-25 | sib pre-trust covers Codex siblings, and install lists the unattended pane roots (amends 006; amended by 013) |
 | [010](2026-11-25-idea-shelf-new-root-tasks.md) | 2026-11-25 | New-root tasks leave a card on the idea shelf when they close |
 | [011](2026-11-25-new-root-changes-nothing.md) | 2026-11-25 | A new-root task changes nothing; applied work never goes to the shelf |
 | [012](2026-12-07-desk-handover-quiet-patrol.md) | 2026-12-07 | The desk hands over during the day, and patrol does not wake it for its own changes (amends 003) |
+| [013](2026-12-14-agent-scout-without-committee.md) | 2026-12-14 | agent-scout proposes with one seat; the agent committee is removed (amends 009) |
 
 ### Proposed
 

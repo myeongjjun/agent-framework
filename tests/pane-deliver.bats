@@ -116,6 +116,22 @@ deliver() { run "$DELIVER" --surface surface:5 --workspace workspace:1 -- "$MSG"
   ! grep -q "^cmux send " "$CMUX_STUB_LOG"
 }
 
+@test "an idle narrow pane's cut notice ('· Restart to upd…') is not a spinner" {
+  # 12-14: warm-compact was refused twice on an idle pane; this line, all spaces
+  # removed, read as '·Restarttoupd…'.
+  export CMUX_STUB_SCREEN=$'  done.\n   ✔ Update installed · Restart to upd…\n─────────────────\n❯ \n─────────────────'
+  run "$DELIVER" --dry-run --surface surface:5 --workspace workspace:1 -- "$MSG"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"busy=0"* ]] || false
+}
+
+@test "a spinner wrapped over several lines of a very narrow pane still counts as busy" {
+  export CMUX_STUB_SCREEN=$'✶\n  Orch\n  estr\n  atin\n  g…\n────\n❯ \n────'
+  deliver
+  [ "$status" -eq 4 ]
+  [[ "$output" == *"work signal visible: '✶'"* ]] || false
+}
+
 @test "an unsent earlier message of ours in the box is cleared and the send retried (box holds text)" {
   export CMUX_STUB_SEND_HOLDS=1 \
     CMUX_STUB_SCREEN=$'❯ done-request: an old request from a desk\n  that has since closed\n──────────────────────' \

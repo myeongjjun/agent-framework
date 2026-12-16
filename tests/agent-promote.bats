@@ -101,7 +101,7 @@ HOOK
   [ "$(cat "$HOME/deploy-log")" = "1" ]
 }
 
-@test "an agent definition under committee evaluation is not deployed by default; --deploy runs the hooks" {
+@test "an agent definition under evaluation is not deployed by default; --deploy runs the hooks" {
   base="$(make_base_repo)"
   export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
   printf '%s\n' '## Log' \
@@ -116,7 +116,7 @@ HOOK
   run bash "$SCRIPT" rev --yes
   [ "$status" -eq 0 ]
   [[ "$output" == *"agents/tidy.md (last evaluate: revise, ref:eval-2)"* ]] || false
-  [[ "$output" == *"Deploy skipped: an agent definition under committee evaluation changed."* ]] || false
+  [[ "$output" == *"Deploy skipped: an agent definition under evaluation changed."* ]] || false
   [ ! -e "$HOME/deploy-log" ]
   grep -qx checked "$HOME/check-log"
   # --deploy: the user approved; hooks run
@@ -129,7 +129,7 @@ HOOK
   [ "$(cat "$HOME/deploy-log")" = "1" ]
 }
 
-@test "an agent definition the committee never evaluated, or no roster, deploys as before" {
+@test "an agent definition never evaluated, or no roster, deploys as before" {
   base="$(make_base_repo)"
   export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
   printf '%s\n' '- 12-02 | tidy | evaluate | revise · hire 2 | ref:eval-2' >"$AGENT_PROMOTE_ROSTER"
@@ -140,7 +140,7 @@ HOOK
   cd "$base"
   run bash "$SCRIPT" plain --yes
   [ "$status" -eq 0 ]
-  [[ "$output" != *"under committee evaluation"* ]] || false
+  [[ "$output" != *"under evaluation"* ]] || false
   [ "$(cat "$HOME/deploy-log")" = "1" ]
   rm -f "$AGENT_PROMOTE_ROSTER"
   wt="$(add_worker_branch "$base" noroster)"

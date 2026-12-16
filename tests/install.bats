@@ -309,13 +309,9 @@ PY
   cmp "$HOME/.local/share/cmux/orch/orch-local.md" "$BATS_TEST_TMPDIR/before"
 }
 
-@test "unattended panes: install lists the committee and office-art roots in sib's allowlist once, and moves the old /tmp root" {
-  mkdir -p "$HOME/.local/share/cmux/orch"
-  sed 's|^- root: .*|- root: /private/tmp/agent-scout   # old default|' "$FW/cmux/seeds/agent-committee.md" \
-    > "$HOME/.local/share/cmux/orch/agent-committee.md"
+@test "unattended panes: install lists the agent-scout and office-art roots in sib's allowlist once" {
   "$INSTALL" >/dev/null
   grep -qx '~/.local/share/cmux/hr/panes/\*' "$HOME/.config/sib/trusted-dirs"
-  grep -qx -- '- root: ~/.local/share/cmux/hr/panes' "$HOME/.local/share/cmux/orch/agent-committee.md"
   "$INSTALL" >/dev/null
   [ "$(grep -c 'hr/panes' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
   [ "$(grep -c 'office-art/jobs' "$HOME/.config/sib/trusted-dirs")" -eq 1 ]
@@ -326,7 +322,7 @@ PY
   [ "$status" -eq 0 ]
 }
 
-@test "verify warns about a committee draft left next to an installed agent, without failing" {
+@test "verify warns about an agent-scout draft left next to an installed agent, without failing" {
   "$INSTALL" >/dev/null
   hr="$HOME/.local/share/cmux/hr/agents"
   mkdir -p "$hr/archive"
@@ -392,4 +388,14 @@ commit_fw() { git -C "$FW" -c user.name=t -c user.email=t@t commit -qam "$1"; }
   [[ "$output" == *"brief lead"* ]] || false
   run python3 -c 'import runpy, sys; print(runpy.run_path(sys.argv[1], run_name="x")["SRC_DIR"])' "$HOME/.local/bin/brief"
   [ "$output" = "$(cd "$FW/cmux" && pwd -P)" ]
+}
+
+@test "install registers brief-warm-compact under its own name and, in tests, loads nothing" {
+  run bash "$INSTALL"
+  plist="$HOME/Library/LaunchAgents/com.agent-framework.brief-warm-compact.plist"
+  [ -f "$plist" ]
+  grep -q '<integer>300</integer>' "$plist"
+  grep -q "$HOME/.local/libexec/launchd-jobs/brief-warm-compact" "$plist"
+  grep -q 'brief warm-compact' "$HOME/.local/libexec/launchd-jobs/brief-warm-compact"
+  [[ "$LAUNCHD_JOB_NO_LOAD" == 1 ]] || false
 }

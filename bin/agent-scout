@@ -1,50 +1,37 @@
 #!/usr/bin/env python3
-"""agent-scout — find the agents this machine needs from its work history, then define and install them.
+"""agent-scout — propose the agents this machine needs from its work history, then define, test and install them.
 
-pstack's /automate-me mines transcripts into one skill. agent-scout mines the same history into
-agent definitions (role card + instructions + tools + model + done-when), and no single miner decides:
-the agent scouting committee (발굴 위원회) — members on different models and vendors, each with its own
-approach — proposes candidates, a quorum rule decides, and a judge who is not a member grades every
-proposal blind. Members are reviewed from the records and benched by the rule in the config.
-Who sits on the committee, the quorum, the judge, the review rule and the schedule all live in
-~/.config/cmux/agent-committee.md, not in this code.
+pstack's /automate-me mines transcripts into one skill. agent-scout mines the same history into agent candidates:
+one proposer seat reads the evidence once a week and names 1 to 3 candidates, with the lightest form that does the
+job (tool, skill, loop, lead, agent). The desk puts them in front of the user, who picks; there is no vote. A draft
+goes in only after it passes the desk's scenes (the user's own words, played by the replay seat) and the user says
+yes. The seats, the scan window, the schedule and the measure judge live in ~/.config/cmux/agent-scout.md.
 
   agent-scout scan   [--days N] [--json]          collect history and build the evidence packs
-  agent-scout convene [--days N] [--json]         one committee meeting: every member proposes, the quorum
-                                                   decides (with a vote round), the judge grades blind
-                                                   (`quorum` is the same command)
-  agent-scout evaluate <role|path> [--scenes F] [--scenes-only] [--replacing M[,M]] [--json]
-                                                   the other direction: a session made the draft for the user. One round:
-                                                   the form seat (smallest form, what to delete), the replay seat (plays
-                                                   the draft on the desk's scenes, <HR>/scenes/<role>.md: the user's words
-                                                   and do/ask scenes) and, for a draft that can write, the safety seat.
-                                                   pass when every scene passes, else fail (back to the author). Tokens
-                                                   go into the eval file. --scenes-only: the replay seat alone (a small
-                                                   change: no committee); --replacing leaves out the member(s) replaced
+  agent-scout propose [--days N] [--json]         the weekly proposal: the proposer seat names 1 to 3 candidates
+  agent-scout evaluate <role|path> [--scenes F] [--json]
+                                                   the replay seat plays the draft literally on the desk's scenes
+                                                   (<HR>/scenes/<role>.md: the user's words and do/ask scenes). pass
+                                                   when every scene passes, else fail (back to the author). Tokens go
+                                                   into the eval file
   agent-scout scene <role> <id> pass|fail [--why W]
                                                    the user's verdict on one output the evaluation put in front of them
-  agent-scout due                                  exit 0 when a meeting is due (schedule in the config), else 1
-  agent-scout review [--json] [--no-apply]         judge each member from the records; bench by the config rule
-  agent-scout reject <n|kind> [--why W]            the user turned down a passed candidate (counts against its backers)
-  agent-scout candidates [--json]                 show the candidates of the latest quorum run
-  agent-scout show <n|kind>                        one candidate: backers, proposals, evidence
+  agent-scout due                                  exit 0 when the weekly proposal is due (config `## Schedule`), else 1
+  agent-scout candidates [--json]                 show the candidates of the latest proposal
+  agent-scout show <n|kind>                        one candidate: why, evidence, form
   agent-scout new <role> --from <n|kind> [--run FILE] [--area A] [--layer L] [--home DIR] [--tools T] [--model M]
                   [--user-approved]                (a candidate that did not pass needs the user's OK)
   agent-scout new <role> --by-user --title T [--kind K] [...]
                                                    a draft the user asked for, not mined: install needs a passing
                                                    `evaluate` (or --user-approved)
                                                    write a draft definition to ~/.local/share/cmux/hr/agents/<role>.md
-  agent-scout handoff <n|kind> [--run FILE] [--target P] [--home D] [--user-approved]
-                                                   a candidate whose form is not `agent` (tool, skill, ...) goes to the
-                                                   builder its form names in the config `## Forms` (e.g. a tool skill):
-                                                   writes the job to ~/.local/share/cmux/hr/handoff/<role>.md and logs it
   agent-scout reform <role> --to agent|skill|tool|lead|loop --why W [--ref R]
                                                    a draft became another form (the user chose a skill, not an agent):
                                                    rewrites the card's `form` and logs a `reform` roster line; install
                                                    takes agent drafts only
   agent-scout check <role|path>                    is the draft complete (role card filled, no TODO)?
   agent-scout report <role|path>                   the report the user reads before an agent goes in: role,
-                                                   metrics, keep/remove rule, evidence (with the committee's verdict)
+                                                   metrics, keep/remove rule, evidence (with the scene result)
   agent-scout install <role> --user-approved       copy the draft to its home (the layer repo, which owns it from then)
                                                    and ~/.claude/agents/, move the draft to <HR>/agents/archive/ and add
                                                    a roster line. A home copy that differs is never overwritten. Every
@@ -59,24 +46,19 @@ Who sits on the committee, the quorum, the judge, the review rule and the schedu
                                                    repeat, asked, each with its source, and the roster verdict line (5.3/5.5).
                                                    --judge asks the judge what only a judge can tell; --write adds the line
                                                    (refused while counts are provisional)
-  agent-scout measure desk|lead[:A]|judge|<member> [--since D] [--until D] [--write --by user] [--json]
+  agent-scout measure desk|lead[:A] [--since D] [--until D] [--write --by user] [--json]
                                                    the same contract for the standing roles (design 12): desk from
-                                                   `brief audit` and desk-eval, the area lead from its Decision log, the
-                                                   judge from lifted holds, a member from the `review` records. A standing
-                                                   verdict is the user's: --write without `--by user` is refused (exit 3)
+                                                   `brief audit` and desk-eval, the area lead from its Decision log.
+                                                   A standing verdict is the user's: --write without `--by user` is
+                                                   refused (exit 3)
   agent-scout trial <role|path> (--task T | --task-file F) [--codex] [--model M] [--json]
                                                    one trial call of a role (draft or installed) on a sib pane in its own
                                                    workspace; the answer goes to <HR>/trial/<run>/answer.md and the pane
                                                    closes once the answer is written (left open on timeout, exit 1)
   agent-scout roster                               print the roster
-  agent-scout board [--watch [--every S]] [--toggle [--surface S]]
-                                                   read-only status board in plain Korean: the meeting running now (members,
-                                                   panes, answers, judge), the latest quorum and evaluation results, and the
-                                                   drafts waiting for the user. --watch refreshes it; --toggle opens it in a
-                                                   split right of the caller (or --surface) and closes it on the next call
 
 Roster corrections are new lines, never edits: `- MM-DD | <role> | void | use ref:<R> | why | by:..` cancels a use
-line; `- MM-DD | <role> | void | hire backer:<member> | why | by:..` takes a member off a hire.
+line.
 
 Exit codes: 0 ok · 1 error · 2 usage · 3 refused (ask-first area without --user-approved, or check failed).
 
@@ -84,11 +66,11 @@ Test overrides: AGENT_SCOUT_CONFIG, AGENT_SCOUT_ROSTER, AGENT_SCOUT_HR, AGENT_SC
 AGENT_SCOUT_CLAUDE_DIR, AGENT_SCOUT_CODEX_DIR, AGENT_SCOUT_BRIEFS, AGENT_SCOUT_DESK, AGENT_SCOUT_AREAS,
 AGENT_SCOUT_LOCAL (ask-first areas), AGENT_SCOUT_ASKED, AGENT_SCOUT_BRIEF (the `brief` command), AGENT_SCOUT_DESK_EVAL,
 AGENT_SCOUT_BOARD, AGENT_SCOUT_SKILLS, AGENT_SCOUT_TODAY (YYYY-MM-DD), AGENT_SCOUT_CODEX_MODELS (Codex model cache),
-AGENT_SCOUT_CMD (runs instead of the member's runner; gets SCOUT_NAME and SCOUT_ROUND = propose|vote|judge|evaluate|measure,
+AGENT_SCOUT_CMD (runs instead of the seat's runner; gets SCOUT_NAME and SCOUT_ROUND = propose|evaluate|measure,
 prompt on stdin).
 """
 import datetime as dt
-import concurrent.futures, glob, hashlib, threading, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import glob, threading, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
 E = os.environ.get
@@ -100,11 +82,11 @@ def nap(seconds):
     time.sleep(seconds * float(E("AGENT_SCOUT_POLL_SCALE") or 1))
 
 
-CONFIG = E("AGENT_SCOUT_CONFIG") or os.path.join(HOME, ".config/cmux/agent-committee.md")
+CONFIG = E("AGENT_SCOUT_CONFIG") or os.path.join(HOME, ".config/cmux/agent-scout.md")
 AGENT_SRC = E("AGENT_SCOUT_AGENT_SRC") or os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "agents")
 ROSTER = E("AGENT_SCOUT_ROSTER") or os.path.join(HOME, ".config/cmux/orch-roster.md")
 HR = E("AGENT_SCOUT_HR") or os.path.join(HOME, ".local/share/cmux/hr")
-# member panes work in folders under here. It is under $HOME so sib can pre-trust it from its allowlist
+# seat panes work in folders under here. It is under $HOME so sib can pre-trust it from its allowlist
 # (install adds `<root>/*`); a root outside $HOME stops every pane at the agent's trust screen.
 PANE_ROOT = "~/.local/share/cmux/hr/panes"
 AGENTS = E("AGENT_SCOUT_AGENTS") or os.path.join(HOME, ".claude/agents")
@@ -171,29 +153,22 @@ def settings(lines, into):
 
 
 def load_config():
+    """the seats (propose, replay), the scan window, the schedule, the measure judge, the pane root, the layers
+    and the kinds of work, from CONFIG."""
     try:
         text = open(CONFIG).read()
     except OSError:
-        die(f"no committee config at {CONFIG} (run scripts/install.sh, which seeds it from cmux/seeds/agent-committee.md)")
+        die(f"no agent-scout config at {CONFIG} (run scripts/install.sh, which seeds it from cmux/seeds/agent-scout.md)")
     sec = sections(text)
-    scouts = []
-    for r in md_table(sec.get("members", [])):
-        if len(r) < 7:
-            continue
-        scouts.append({"name": r[0], "runner": r[1].lower(), "agent": r[2], "model": r[3], "approach": r[4],
-                       "evidence": r[5], "status": r[6].lower(),
-                       # optional 8th column: which meetings the member sits in (default both)
-                       "rounds": {x.strip() for x in (r[7] if len(r) > 7 and r[7] else "propose,evaluate").split(",")}})
-    rule = {"pass": 2, "vote": "on", "watch": 1, "days": 21, "slices": 3, "exclude": r"/tmp/|/private/var/",
-            "every": 14, "judge": "claude:fable", "root": PANE_ROOT}
-    settings(sec.get("quorum", []), rule)
-    settings(sec.get("judge", []), rule)
-    settings(sec.get("schedule", []), rule)
-    settings(sec.get("panes", []), rule)
+    seats = {}
+    for r in md_table(sec.get("seats", [])):
+        if len(r) >= 5 and r[0] in ("propose", "replay"):
+            seats[r[0]] = {"name": r[0], "runner": r[1].lower(), "agent": r[2], "model": r[3], "evidence": r[4]}
+    rule = {"days": 21, "slices": 3, "exclude": r"/tmp/|/private/var/", "every": 7, "judge": "claude:fable",
+            "root": PANE_ROOT}
+    for name in ("scan", "schedule", "judge", "panes"):
+        settings(sec.get(name, []), rule)
     rule["layers"] = settings(sec.get("layers", []), {"L1": AGENT_SRC, "L2": "", "private": ""})
-    rule["review"] = settings(sec.get("review", []), {"min_runs": 2, "pass_rate_min": 0.2, "judge_min": 0.5,
-                                                      "reversed_max": 2, "on_fail": "bench"})
-    rule["forms"] = {k: v for k, v in settings(sec.get("forms", []), {}).items() if k in FORMS and v}  # form → builder
     kinds = []
     for l in sec.get("kinds", []):
         m = re.match(r"^\s*-\s*([\w:.-]+)\s*:\s*`(.+)`\s*$", l)
@@ -202,7 +177,7 @@ def load_config():
                 kinds.append((m.group(1), re.compile(m.group(2), re.I)))
             except re.error as e:
                 die(f"bad kind regex for {m.group(1)}: {e}")
-    return scouts, rule, kinds
+    return seats, rule, kinds
 
 
 def scope_part(desc):
@@ -365,7 +340,7 @@ def slice_of(day, start, end, n):
 def decisions(start, end):
     """what the desk and sessions handed to the user: desk docs' 결정 필요, area decision logs, asked.json.
     The user's own decisions (area log `by:user` lines) come first, newest first: the pack is cut at a fixed
-    length, and a member must not re-propose what the user already chose (one proposal came back three times)."""
+    length, and the proposer must not re-propose what the user already chose (one proposal came back three times)."""
     out, mine = [], []
     desk = E("AGENT_SCOUT_DESK")
     if not desk:
@@ -480,7 +455,7 @@ def build_packs(days, rule, kinds, only=None):
             "packs": packs, "sessions": sessions, "briefs": briefs}
 
 
-# ---------------------------------------------------------------- scouts and quorum
+# ---------------------------------------------------------------- the weekly proposal
 
 PROPOSE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["candidates"], "properties": {"candidates": {"type": "array", "items": {
     "type": "object", "additionalProperties": False, "required": ["kind", "role", "title", "why", "evidence", "form", "strength"],
@@ -488,14 +463,7 @@ PROPOSE_SCHEMA = {"type": "object", "additionalProperties": False, "required": [
                    "why": {"type": "string"}, "evidence": {"type": "array", "items": {"type": "string"}},
                    "form": {"type": "string", "enum": ["agent", "skill", "tool", "lead", "loop"]},
                    "strength": {"type": "integer", "minimum": 1, "maximum": 3}}}}}}
-VOTE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["votes"], "properties": {"votes": {"type": "array", "items": {
-    "type": "object", "additionalProperties": False, "required": ["idea", "vote", "why"],
-    "properties": {"idea": {"type": "string"}, "vote": {"type": "string", "enum": ["yes", "no"]}, "why": {"type": "string"}}}}}}
-GRADE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["grades"], "properties": {"grades": {"type": "array", "items": {
-    "type": "object", "additionalProperties": False, "required": ["id", "evidence", "fit", "why"],
-    "properties": {"id": {"type": "string"}, "evidence": {"type": "integer", "minimum": 0, "maximum": 2},
-                   "fit": {"type": "integer", "minimum": 0, "maximum": 2}, "why": {"type": "string"}}}}}}
-KEYS = {"propose": ("candidates", PROPOSE_SCHEMA), "vote": ("votes", VOTE_SCHEMA), "judge": ("grades", GRADE_SCHEMA)}
+KEYS = {"propose": ("candidates", PROPOSE_SCHEMA)}
 
 
 def agent_body(name):
@@ -561,7 +529,7 @@ def session_default(model):
 
 def resolve_model(runner, model):
     """a Codex model written as a bare family name (`astra`) runs as that family's newest listed model in the
-    Codex model cache, so the committee follows new versions without an edit (Claude aliases like `opus` and
+    Codex model cache, so the seats follow new versions without an edit (Claude aliases like `opus` and
     `fable` already do). A full slug (`gpt-6.2-astra`) or `default` passes through unchanged."""
     if runner != "codex" or not re.fullmatch(r"[a-z]+", model or "") or session_default(model):
         return model
@@ -594,26 +562,26 @@ def pane_root(rule):
 
 
 def check_pane_root(rule):
-    """members work unattended: a pane whose folder is not pre-trusted waits at the trust screen until the
-    meeting times out. Ask sib before any pane opens and stop with the fix instead."""
+    """seats work unattended: a pane whose folder is not pre-trusted waits at the trust screen until the
+    run times out. Ask sib before any pane opens and stop with the fix instead."""
     if E("AGENT_SCOUT_CMD") or not os.environ.get("CMUX_WORKSPACE_ID"):
         return  # no panes in this run (a fake scout, or run_pane refuses outside cmux)
     root = pane_root(rule)
     os.makedirs(root, exist_ok=True)
-    probe = os.path.join(root, f"{today().isoformat()}-member-round-0")  # the shape of a member's work folder
+    probe = os.path.join(root, f"{today().isoformat()}-seat-round-0")  # the shape of a seat's work folder
     try:
         p = subprocess.run(["sib", "trusted", probe], capture_output=True, text=True, timeout=30)
         ok, why = p.returncode == 0, (p.stderr or p.stdout).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         ok, why = False, str(e)
     if not ok:
-        die(f"pane root {root} is not pre-trusted, so every member pane would stop at the trust screen ({why}).\n"
+        die(f"pane root {root} is not pre-trusted, so every seat pane would stop at the trust screen ({why}).\n"
             f"Fix: keep `root:` under $HOME (default {PANE_ROOT}) and add the line `{root.replace(HOME, '~', 1)}/*` "
-            f"to sib's trusted-dirs (scripts/install.sh adds it for the default root). No meeting was held.", 6)
+            f"to sib's trusted-dirs (scripts/install.sh adds it for the default root). No seat was called.", 6)
 
 
 def write_call_state(work: str, state: str, error: str | None = None) -> None:
-    """Atomically publish the caller's state, independently of member-written answers."""
+    """Atomically publish the caller's state, independently of seat-written answers."""
     path = os.path.join(work, "call.json")
     with open(path + ".tmp", "w") as out:
         json.dump({"state": state, "error": error, "at": time.time()}, out)
@@ -622,11 +590,11 @@ def write_call_state(work: str, state: str, error: str | None = None) -> None:
 
 def run_pane(who: str, runner: str, agent: str | None, model: str | None,
              rnd: str, prompt: str, key: str, schema: dict) -> list:
-    """start the member on a pane in the committee's own cmux workspace (the first pane of a meeting creates
-    it, so member panes do not squeeze the caller's workspace). The pane works in a folder under `root`
+    """start the seat on a pane in its own cmux workspace (the first pane of a run creates it, so seat panes do
+    not squeeze the caller's workspace). The pane works in a folder under `root`
     (sib pre-trusts it: see check_pane_root), reads task.md and writes answer.json; a copy stays in the HR record."""
     if not os.environ.get("CMUX_WORKSPACE_ID"):
-        raise RuntimeError(f"{who}: members run on cmux panes via sib (run agent-scout inside cmux)")
+        raise RuntimeError(f"{who}: seats run on cmux panes via sib (run agent-scout inside cmux)")
     name = f"{today().isoformat()}-{who}-{rnd}-{os.getpid()}"
     work = os.path.join(pane_root(PANES["rule"]), name)
     os.makedirs(work, exist_ok=True)
@@ -641,12 +609,12 @@ def run_pane(who: str, runner: str, agent: str | None, model: str | None,
 
 def run_pane_call(work: str, who: str, runner: str, agent: str | None,
                   model: str | None, rnd: str, prompt: str, key: str, schema: dict) -> list:
-    """Spawn a member and archive its answer only after the caller accepts it."""
+    """Spawn a seat and archive its answer only after the caller accepts it."""
     task, out = os.path.join(work, "task.md"), os.path.join(work, "answer.json")
     body = agent_body(agent) if agent else ""
     open(task, "w").write(f"{body}\n\n---\n\n{prompt}\n\n---\nAnswer format (JSON Schema):\n{json.dumps(schema)}\n")
-    role = "the blind judge" if rnd == "judge" else "a member"
-    ask = (f"You are {role} of the agent scouting committee. Read task.md in this folder and do the task in it. "
+    role = "the measure judge" if rnd == "measure" else f"the agent-scout {who} seat"
+    ask = (f"You are {role}. Read task.md in this folder and do the task in it. "
            f"Do not edit any file except answer.json. Write ONLY the JSON answer (matching the schema at the end "
            f"of the task) to answer.json in this folder, then stop.")
     slug_ = f"scout-{who}-{rnd}-{os.getpid() % 10000}"
@@ -656,14 +624,14 @@ def run_pane_call(work: str, who: str, runner: str, agent: str | None,
     model = None if session_default(model) else resolve_model(runner, model)
     if model:
         argv += ["--model", model]
-    with PANES["lock"]:  # one spawn at a time: the first one creates the committee workspace
+    with PANES["lock"]:  # one spawn at a time: the first one creates the run's workspace
         # one attempt: sib says why a spawn failed (an ERR trap and a reason on every path), so a retry
         # only opened more panes for the same failure
         place = ["--workspace", PANES["workspace"]] if PANES["workspace"] else ["--new-workspace"]
         before = workspaces() if not PANES["workspace"] else None
         p = subprocess.run(argv + place + ["--", ask], capture_output=True, text=True, timeout=180)
         # a --new-workspace spawn that fails can still leave its workspace `sib-<slug>` behind; note every
-        # one so the meeting closes it, not the user
+        # one so the run closes it, not the user
         made = [w for w, t in workspaces().items() if w not in before and t == f"sib-{slug_}"] if before is not None else []
         PANES["made"] += made
         if p.returncode != 0 and made:  # close the failed spawn's workspace now
@@ -694,15 +662,15 @@ def run_pane_call(work: str, who: str, runner: str, agent: str | None,
             shutil.copytree(work, keep, dirs_exist_ok=True)
             shutil.rmtree(work, ignore_errors=True)
             with PANES["lock"]:
-                PANES["done"].append(slug_)  # closed at the end of the meeting, not now (see close_panes)
+                PANES["done"].append(slug_)  # closed at the end of the run, not now (see close_panes)
             return ans
         nap(5)
     raise RuntimeError(f"{who}: no answer in {out} before the timeout; pane `{slug_}` left open for the desk")
 
 
 def close_panes():
-    """close the answered panes. `sib kill` on the pane that created the committee workspace closes the
-    whole workspace, so that one goes last — closing it early would kill members still at work.
+    """close the answered panes. `sib kill` on the pane that created the run's workspace closes the
+    whole workspace, so that one goes last — closing it early would kill seats still at work.
     Then close every workspace this run created that holds no unanswered pane, so none stays behind."""
     done = PANES["done"]
     for s_ in [x for x in done if x != PANES["creator"]] + [x for x in done if x == PANES["creator"]]:
@@ -735,7 +703,7 @@ def trial_source(role):
 
 def cmd_trial(args):
     """one trial call of a role on a sib pane; the pane closes once its answer file is written.
-    The work folder sits under the committee `root`, so `measure` never counts a trial as a use."""
+    The work folder sits under the pane `root`, so `measure` never counts a trial as a use."""
     if not args or args[0].startswith("-"):
         die("usage: agent-scout trial <role|path> (--task T | --task-file F) [--codex] [--model M] [--json]", 2)
     role, src = args[0], trial_source(args[0])
@@ -806,11 +774,6 @@ def cmd_trial(args):
                                     f"NOT closed ({(k.stderr or k.stdout).strip()[-200:]}{' ' + ' '.join(left) if left else ''})"))
     return 0 if res["closed"] else 1
 
-
-def run_scout(scout, rnd, prompt):
-    return run_model(scout["name"], scout["runner"], scout["agent"], scout["model"], rnd, prompt)
-
-
 def parse_reply(out, key):
     try:
         d = json.loads(out)
@@ -837,132 +800,25 @@ def pack(data, evidence):
     return "\n\n".join(data["packs"].get(e.strip(), f"(no pack {e.strip()})") for e in evidence.split(","))
 
 
-def propose_prompt(scout, data):
-    return (f"You are the `{scout['name']}` member of the agent scouting committee. Other members use other models, "
-            f"other approaches and other evidence; use your own approach only.\n"
-            f"Propose agent candidates from YOUR evidence below. Use a kind id from the list when one fits; "
-            f"otherwise a short new kebab-case id. Return JSON {{\"candidates\": [...]}} (may be empty).\n\n"
+def propose_prompt(seat, data):
+    return ("You propose the agents this machine still needs, from the evidence below. Name at most 3 candidates, "
+            "only where the evidence shows repeated work or corrections that no existing agent or skill covers. "
+            "Give each the lightest form that does the job (tool, skill, loop, lead, agent). Use a kind id from the "
+            "list when one fits; otherwise a short new kebab-case id. An empty list is a good answer when nothing is "
+            "missing. Return JSON {\"candidates\": [...]}.\n\n"
             f"--- common context ---\n{data['common']}\n--- end ---\n\n"
-            f"--- your evidence ({scout['evidence']}) ---\n{pack(data, scout['evidence'])}\n--- end ---\n")
-
-
-def vote_prompt(scout, data, items):
-    lines = "\n".join(f"- idea `{c['idea']}` (kind {c['kind']}) — proposed by {', '.join(c['backers'])}: "
-                      + " / ".join(f"{p['title']}: {p['why'][:300]}" for p in c["proposals"]) for c in items)
-    return (f"You are the `{scout['name']}` scout. Other scouts proposed these candidates and the panel is one vote short.\n"
-            f"Judge each ONLY from your own evidence and method: does your evidence also show a need for an agent "
-            f"for this idea? Return JSON {{\"votes\": [{{\"idea\", \"vote\": \"yes\"|\"no\", \"why\"}}]}}, one per idea.\n\n"
-            f"Candidates:\n{lines}\n\n--- common context ---\n{data['common']}\n--- end ---\n\n"
-            f"--- your evidence ({scout['evidence']}) ---\n{pack(data, scout['evidence'])}\n--- end ---\n")
-
-
-GENERIC = {"agent", "checker", "check", "reviewer", "review", "helper", "assistant", "guard", "bot", "lead", "tool",
-           "builder", "runner", "manager", "keeper", "watcher", "scout", "the", "and", "of", "for"}
-
-
-def idea_groups(proposals):
-    """one group per idea, not per kind: two proposals are the same idea when their role names share a
-    distinctive word (scope-checker / doc-scope-checker) or are equal. Two different roles in one kind
-    stay apart, so one proposal's backers and quotes never count for another."""
-    flat = [dict(c, scout=name, role=slug(c.get("role")) or slug(c.get("kind"))) for name, cands in proposals.items()
-            for c in cands if slug(c.get("kind"))]
-    words = [set(p["role"].split("-")) - GENERIC for p in flat]
-    parent = list(range(len(flat)))
-    def root(i):
-        while parent[i] != i:
-            i = parent[i]
-        return i
-    for i in range(len(flat)):
-        for j in range(i):
-            if flat[i]["role"] == flat[j]["role"] or words[i] & words[j]:
-                parent[root(i)] = root(j)
-    groups = {}
-    for i, p in enumerate(flat):
-        groups.setdefault(root(i), []).append(p)
-    return list(groups.values())
-
-
-def apply_quorum(proposals, scouts, rule, data, vote_fn):
-    """proposals: {scout: [candidate]}. Group by idea (idea_groups); an idea passes when `pass` distinct scouts
-    back it. An idea one backer short goes to the scouts that did not propose it for a yes/no vote (when vote is on)."""
-    need, watch = int(rule.get("pass", 2)), int(rule.get("watch", 1))
-    groups = {}
-    for ps in idea_groups(proposals):
-        roles = {}
-        for p in ps:
-            roles[p["role"]] = roles.get(p["role"], 0) + 10 + int(p.get("strength") or 1)
-        idea = max(roles, key=lambda r: (roles[r], r))
-        kinds_ = [slug(p.get("kind")) for p in ps]
-        groups[idea] = {"idea": idea, "kind": max(set(kinds_), key=lambda k: (kinds_.count(k), k)), "role": idea,
-                        "backers": list(dict.fromkeys(p["scout"] for p in ps)), "voted": [], "against": [], "proposals": ps}
-    votes_log = {}
-    if str(rule.get("vote", "on")).lower() in ("on", "yes", "true", "1") and need > 1:
-        short = [g for g in groups.values() if len(g["backers"]) == need - 1]
-        for s in scouts:
-            items = [g for g in short if s["name"] not in g["backers"]]
-            if not items:
-                continue
-            try:
-                votes = vote_fn(s, items)
-            except RuntimeError as e:
-                votes_log[s["name"]] = f"error: {e}"
-                continue
-            votes_log[s["name"]] = votes
-            for v in votes:
-                g = groups.get(slug(v.get("idea")))
-                if not g:  # a member that answered by kind: only when one idea of that kind is on its ballot
-                    same = [x for x in items if x["kind"] == slug(v.get("kind"))]
-                    g = same[0] if len(same) == 1 else None
-                if g and g in items:
-                    (g["voted"] if v.get("vote") == "yes" else g["against"]).append({"scout": s["name"], "why": v.get("why", "")})
-    kinds = {k["kind"]: k for k in data.get("kinds", [])}
-    for g in groups.values():
-        n = len(g["backers"]) + len(g["voted"])
-        g["support"] = n
-        g["result"] = "pass" if n >= need else "watch" if n >= watch else "drop"
-        g["title"] = next(p["title"] for p in g["proposals"] if p["role"] == g["role"])
-        g["strength"] = sum(int(p.get("strength") or 1) for p in g["proposals"])
-        g["forms"] = sorted({p.get("form", "agent") for p in g["proposals"]})
-        g["form"] = form_vote(g["proposals"])
-        g["volume"] = kinds.get(g["kind"], {}).get("corrections", 0)
-    order = {"pass": 0, "watch": 1, "drop": 2}
-    ranked = sorted(groups.values(), key=lambda g: (order[g["result"]], -g["support"], -g["strength"], -g["volume"], g["idea"]))
-    for i, g in enumerate(ranked, 1):
-        g["n"] = i
-    return ranked, votes_log
-
-
-def form_vote(proposals):
-    """the form a candidate leaves the meeting with: the form most of its proposals named; a tie goes to the
-    lighter form in the /correct order (FORMS). Votes do not name a form, so only proposals count."""
-    n = {}
-    for p in proposals:
-        f = p.get("form") if p.get("form") in FORMS else "agent"
-        n[f] = n.get(f, 0) + 1
-    return min(n, key=lambda f: (-n[f], FORMS.index(f))) if n else "agent"
+            f"--- evidence ({seat['evidence']}) ---\n{pack(data, seat['evidence'])}\n--- end ---\n")
 
 
 def form_of(g):
-    """a candidate's form; a run saved before forms were decided has only `forms` (one of them: that one)."""
-    return g.get("form") or (g["forms"][0] if len(g.get("forms") or []) == 1 else "agent")
-
-
-def route(run, g):
-    """where the candidate goes next: `agent-scout new` for an agent, else the builder of its form (config `## Forms`)."""
-    f = form_of(g)
-    if f == "agent":
-        return "agent-scout new"
-    forms = (run.get("rule") or {}).get("forms")
-    if forms is None:  # a run saved before `## Forms` existed: today's config names the builder
-        forms = load_config()[1]["forms"]
-    return forms.get(f) or f"({f}: 빌더 없음)"
+    return g.get("form") if g.get("form") in FORMS else "agent"
 
 
 def roster_lines():
     try:
         return open(ROSTER).read().splitlines()
     except OSError:
-        return ["# Agent roster", "", "## Roles", "", "## Committee", "", "## Log"]
+        return ["# Agent roster", "", "## Roles", "", "## Log"]
 
 
 def roster_write(lines):
@@ -996,232 +852,102 @@ def roster_add(section, line, unique_key=None):
 def mmdd(d):
     return d.strftime("%m-%d")
 
-
-def blind(members):
-    """a function that masks member names (`volume`, `scout-volume`) in a member's own text before a blind judge
-    reads it. A name inside an id or path (`proj:monthly-volume`, `a/volume/b`, `volume.md`) is left alone."""
-    names = sorted({n for m in members for n in (m["name"], m.get("agent") or "") if n}, key=len, reverse=True)
-    if not names:
-        return lambda t: "" if t is None else str(t)
-    rx = re.compile(r"(?<![\w./:-])(?:" + "|".join(map(re.escape, names)) + r")(?![\w/-]|\.\w)", re.I)
-    return lambda t: rx.sub("[member]", "" if t is None else str(t))
-
-
-def blind_order(texts):
-    """a reproducible shuffle for a blind judge: indexes of `texts` sorted by a hash of each text, so the same
-    items give the same order and a position says nothing about which member wrote an item."""
-    return sorted(range(len(texts)), key=lambda i: (hashlib.sha256(texts[i].encode()).hexdigest(), i))
-
-
-def judge(rule, members, proposals, data):
-    """a model that is not a member grades every proposal blind (member names hidden; order shuffled by
-    `blind_order`, ids P1..Pn given after the shuffle). Returns ([{id, member, kind, evidence, fit, why}], error)."""
-    spec = str(rule.get("judge") or "")
-    if not spec or spec == "off":
-        return [], None
-    runner, _, model = spec.partition(":")
-    if any(same_model(m["runner"], m["model"], runner, model) for m in members):
-        return [], f"judge {spec} is also a member; grading skipped (pick a judge outside the committee)"
-    hide = blind(members)
-    owners, texts = [], []
-    for name, cands in proposals.items():
-        for c in cands:
-            owners.append((name, slug(c.get("kind")), slug(c.get("role")) or slug(c.get("kind"))))
-            texts.append(f"kind `{slug(c.get('kind'))}` — {hide(c.get('title'))} [{c.get('form')}]\n"
-                         f"  why: {hide(c.get('why'))}\n  evidence: " + " / ".join(hide(e) for e in (c.get("evidence") or [])[:5]))
-    items, back = [], {}
-    for n, i in enumerate(blind_order(texts), 1):
-        back[f"P{n}"] = owners[i]
-        items.append(f"- P{n}: {texts[i]}")
-    if not items:
-        return [], None
-    prompt = ("You judge proposals for new agents. You do not know who proposed them. For each proposal give "
-              "`evidence` 0-2 (does the quoted evidence, checked against the packs below, support the claim?) and "
-              "`fit` 0-2 (is a new agent the right answer, rather than a script, a skill or nothing?). "
-              "Return JSON {\"grades\": [{\"id\", \"evidence\", \"fit\", \"why\"}]}, one per proposal.\n\n"
-              + "\n".join(items) + f"\n\n--- context ---\n{data['common']}\n--- end ---\n\n--- evidence packs ---\n"
-              + "\n\n".join(data["packs"].values())[:90000] + "\n--- end ---\n")
-    try:
-        grades = run_model("judge", runner, None, model, "judge", prompt)
-    except RuntimeError as e:
-        return [], str(e)
-    out = []
-    for g in grades:
-        if g.get("id") in back:
-            member, kind, role = back[g["id"]]
-            out.append({"id": g["id"], "member": member, "kind": kind, "role": role, "evidence": int(g.get("evidence", 0)),
-                        "fit": int(g.get("fit", 0)), "why": g.get("why", "")})
-    return out, None
-
-
-def judge_hold(ranked, grades, rule):
-    """a passed kind whose mean judge `fit` (0-2) is below `hold_below` becomes `hold`: the quorum backs it,
-    the judge does not, so the user decides. The judge never adds support; it can only hold."""
-    floor = float(rule.get("hold_below", 0) or 0)
-    for g in ranked:
-        own = {(p["scout"], p["role"]) for p in g["proposals"]}
-        fits = [x["fit"] for x in grades if (x["member"], x.get("role")) in own]
-        g["judge_fit"] = round(sum(fits) / len(fits), 2) if fits else None
-        if g["result"] == "pass" and fits and g["judge_fit"] < floor:
-            g["result"] = "hold"
-    order = {"pass": 0, "hold": 1, "watch": 2, "drop": 3}
-    ranked.sort(key=lambda g: (order[g["result"]], -g["support"], -g["strength"], -g["volume"], g.get("idea", g["kind"])))
-    for i, g in enumerate(ranked, 1):
-        g["n"] = i
-
-
-def cmd_quorum(args):
-    scouts, rule, kinds = load_config()
-    days = int(opt(args, "--days") or rule.get("days", 21))
-    on = [s for s in scouts if s["status"] in ("on", "수습", "계약", "probation", "active") and "propose" in s["rounds"]]
-    if not on:
-        die(f"no enabled scouts in {CONFIG}")
-    check_pane_root(rule)
-    data = build_packs(days, rule, kinds)
-    PANES["rule"] = rule
-    proposals, errors = {}, {}
-    def one(s):
-        try:
-            return s["name"], run_scout(s, "propose", propose_prompt(s, data)), None
-        except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
-            return s["name"], [], str(e)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(on)) as ex:  # members work at the same time
-        for name, cands, err in ex.map(one, on):
-            proposals[name] = cands
-            if err:
-                errors[name] = err
-    ranked, votes = apply_quorum(proposals, [s for s in on if s["name"] not in errors], rule, data,
-                                 lambda s, items: run_scout(s, "vote", vote_prompt(s, data, items)))
-    grades, judge_error = judge(rule, on, proposals, data)
-    judge_hold(ranked, grades, rule)
-    close_panes()  # answered panes only; an unanswered pane (and its workspace) stays open for the desk
-    day = today()
-    run = {"date": day.isoformat(), "period": [data["start"], data["end"]], "rule": rule,
-           "scouts": [dict(s, rounds=sorted(s["rounds"]), proposed=len(proposals[s["name"]]), error=errors.get(s["name"])) for s in on],
-           "proposals": proposals, "votes": votes, "candidates": ranked, "kinds": data["kinds"],
-           "judge": {"spec": rule.get("judge"), "grades": grades, "error": judge_error}}
-    os.makedirs(HR, exist_ok=True)
-    failed = len(errors) == len(on)
-    if failed:  # no member sat: not a meeting. Keep the record under a name that `due` and `review` do not count.
-        k = 1
-        while os.path.exists(os.path.join(HR, f"failed-convene{k if k > 1 else ''}-{day.isoformat()}.json")):
-            k += 1
-        name = f"failed-convene{k if k > 1 else ''}-{day.isoformat()}"
-    else:
-        name = f"quorum-{day.isoformat()}"
-    path = os.path.join(HR, name + ".json")
-    json.dump(run, open(path, "w"), ensure_ascii=False, indent=1)
-    write_md(run, path[:-5] + ".md")
-    for s in on:
-        if s["name"] not in errors:  # a member that never sat does not start its probation here
-            roster_add("Committee", f"- {s['name']} | {s['runner']}:{s['model']} | {s['agent']} | 접근: {s['approach']} | "
-                       f"상태: 수습 | 시작 {mmdd(day)} | 판정 {mmdd(day + dt.timedelta(days=int(rule.get('every', 14))))} | "
-                       f"지표: agent-scout measure {s['name']} | {MEMBER_LINE}",
-                       unique_key=s["name"])
-        passed = sum(1 for g in ranked if s["name"] in g["backers"] and g["result"] in ("pass", "hold"))
-        mine = [g for g in grades if g.get("member") == s["name"]]
-        score = f" · judge {sum(g['evidence'] + g['fit'] for g in mine) / (4 * len(mine)):.2f}" if mine else ""
-        roster_add("Log", f"- {mmdd(day)} | {s['name']} | scan | proposed {len(proposals[s['name']])} · passed {passed}{score}"
-                   + (" · error" if s["name"] in errors else "") + f" | ref:{name}")
-    if "--json" in args:
-        print(json.dumps(run, ensure_ascii=False, indent=1))
-    else:
-        show_run(run)
-        print(f"\nsaved: {path}")
-    if failed:
-        print(f"no member sat: the meeting failed and is not counted (`due` and `review` skip {name})", file=sys.stderr)
-    return 1 if failed else 0
-
-
-def write_md(run, path):
-    out = [f"# 발굴 위원회 {run['date']} (기간 {run['period'][0]}..{run['period'][1]}) — 로컬 근거", "",
-           f"규칙: pass {run['rule'].get('pass')} · vote {run['rule'].get('vote')} · watch {run['rule'].get('watch')}", "",
-           "## 발굴 에이전트별 제안", ""]
-    for s in run["scouts"]:
-        out.append(f"### {s['name']} ({s.get('runner')}:{s.get('model')}, {s['agent']}, 접근: {s.get('approach')}, 근거 {s['evidence']})"
-                   + (f" — 오류: {s['error']}" if s.get("error") else ""))
-        for c in run["proposals"].get(s["name"], []):
-            out.append(f"- `{slug(c.get('kind'))}` {c.get('title')} [{c.get('form')}, 강도 {c.get('strength')}] — {c.get('why')}")
-            for ev in (c.get("evidence") or [])[:4]:
-                out.append(f"    - {ev}")
-        out.append("")
-    out += ["## 표결", ""]
-    for name, vs in run["votes"].items():
-        if isinstance(vs, str):
-            out.append(f"- {name}: {vs}")
-        else:
-            out += [f"- {name}: `{slug(v.get('kind'))}` {v.get('vote')} — {v.get('why')}" for v in vs]
-    j = run.get("judge") or {}
-    out += ["", f"## 블라인드 채점 (심판 {j.get('spec')}, 위원 아님)", ""]
-    if j.get("error"):
-        out.append(f"- 오류: {j['error']}")
-    out += [f"- {g['id']} [{g['member']}] `{g['kind']}` 근거 {g['evidence']} · 적합 {g['fit']} — {g['why']}" for g in j.get("grades") or []]
-    out += ["", "## 쿼럼 결과", "", "형태: 제안의 다수 형태, 같으면 가벼운 형태(tool, skill, loop, lead, agent 순). "
-            "agent 가 아닌 후보는 `agent-scout handoff <#>` 로 넘김 칸의 빌더에 넘긴다.", "",
-            "| # | 결과 | kind | 역할 | 형태 | 넘김 | 지지 | 제안 | 표결 찬성 | 표결 반대 |", "|---|---|---|---|---|---|---|---|---|---|"]
-    for g in run["candidates"]:
-        out.append(f"| {g['n']} | {g['result']} | {g['kind']} | {g['role']} | {form_of(g)} | {route(run, g)} | {g['support']} | "
-                   f"{', '.join(g['backers'])} | "
-                   f"{', '.join(v['scout'] for v in g['voted']) or '-'} | {', '.join(v['scout'] for v in g['against']) or '-'} |")
-    open(path, "w").write("\n".join(out) + "\n")
-
-
-def show_run(run):
-    print(f"committee {run['date']} · period {run['period'][0]}..{run['period'][1]} · "
-          f"pass {run['rule'].get('pass')} of {len(run['scouts'])} members")
-    for s in run["scouts"]:
-        print(f"  member {s['name']:<10} {s.get('runner', '?')}:{s.get('model', '?'):<10} ({s.get('approach', s['evidence'])}): "
-              f"proposed {s['proposed']}" + (f"  ERROR {s['error'][:80]}" if s.get("error") else ""))
-    j = run.get("judge") or {}
-    if j.get("spec"):
-        gs = j.get("grades") or []
-        print(f"  judge  {j['spec']} (not a member, blind): graded {len(gs)}" + (f"  ERROR {j['error'][:80]}" if j.get("error") else ""))
-    print()
-    for g in run["candidates"]:
-        votes = "".join(f" +{v['scout']}" for v in g["voted"]) + "".join(f" -{v['scout']}" for v in g["against"])
-        jf = "" if g.get("judge_fit") is None else f" judge-fit {g['judge_fit']}"
-        print(f"{g['n']:>2}. [{g['result']:<5}] {g['role']:<28} kind={g['kind']:<26} support {g['support']}{jf} "
-              f"({', '.join(g['backers'])}{votes}) form {form_of(g)} → {route(run, g)}"
-              + (f" (proposed {'/'.join(g['forms'])})" if len(g.get("forms") or []) > 1 else ""))
-        print(f"      {g['title']}")
-
-
-def sat(run, name):
-    """the member sat in the run: it was seated and its round did not end in an error."""
-    return any(s["name"] == name and not s.get("error") for s in run.get("scouts") or run.get("members") or [])
-
-
-def held_runs():
-    """quorum-*.json paths of meetings that were held: at least one member sat. A meeting where every member
-    failed (pre-fix records kept the quorum- name) is no meeting; new ones are saved as failed-convene-*."""
-    out = []
-    for f in sorted(glob.glob(os.path.join(HR, "quorum-*.json"))):
-        try:
-            run = json.load(open(f))
-        except (OSError, ValueError):
-            continue
-        if any(not s.get("error") for s in run.get("scouts", [])):
-            out.append(f)
-    return out
+def proposal_files():
+    def key(f):
+        m = re.search(r"propose-(\d{4}-\d\d-\d\d)(?:-(\d+))?\.json$", f)
+        return (m.group(1), int(m.group(2) or 1)) if m else ("", 0)
+    return sorted(glob.glob(os.path.join(HR, "propose-*.json")), key=key)
 
 
 def latest_run():
-    runs = held_runs()
+    runs = proposal_files()
     if not runs:
-        die("no quorum run yet — run `agent-scout quorum` first")
+        die("no proposal yet — run `agent-scout propose` first")
     return json.load(open(runs[-1]))
+
+
+def cmd_propose(args):
+    """the weekly proposal: one seat reads the evidence packs and names 1 to 3 candidates. No vote, no judge:
+    the desk puts them under 결정 필요 and the user picks."""
+    seats, rule, kinds = load_config()
+    seat = seats.get("propose")
+    if not seat:
+        die(f"no `propose` seat in {CONFIG}")
+    check_pane_root(rule)
+    data = build_packs(int(opt(args, "--days") or rule.get("days", 21)), rule, kinds)
+    PANES["rule"] = rule
+    try:
+        cands = run_model("propose", seat["runner"], seat["agent"], seat["model"], "propose", propose_prompt(seat, data))
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
+        close_panes()
+        die(f"the propose seat failed: {str(e)[:300]}; no proposal recorded")
+    close_panes()
+    cands = [c for c in cands if slug(c.get("kind")) or slug(c.get("role"))]
+    cands = sorted(cands, key=lambda c: -int(c.get("strength") or 1))[:3]
+    for i, c in enumerate(cands, 1):
+        c.update(n=i, kind=slug(c.get("kind")) or slug(c.get("role")), role=slug(c.get("role")) or slug(c.get("kind")),
+                 form=form_of(c))
+    day = today()
+    name, k = f"propose-{day.isoformat()}", 1
+    while os.path.exists(os.path.join(HR, name + ".json")):
+        k += 1
+        name = f"propose-{day.isoformat()}-{k}"
+    run = {"id": name, "date": day.isoformat(), "period": [data["start"], data["end"]], "seat": seat,
+           "candidates": cands, "kinds": data["kinds"], "tokens": pane_tokens(PANES.get("folders", []))}
+    os.makedirs(HR, exist_ok=True)
+    path = os.path.join(HR, name + ".json")
+    json.dump(run, open(path, "w"), ensure_ascii=False, indent=1)
+    md = [f"# 에이전트 주간 제안 {run['date']} (기간 {run['period'][0]}..{run['period'][1]}) — 로컬 근거", "",
+          f"제안 자리: {seat['runner']}:{seat['model']} ({seat['agent']}, 근거 {seat['evidence']})", ""]
+    for c in cands:
+        md.append(f"{c['n']}. `{c['role']}` {c.get('title')} [{c['form']}] — {c.get('why')}")
+        md += [f"    - {ev}" for ev in (c.get("evidence") or [])[:4]]
+    open(path[:-5] + ".md", "w").write("\n".join(md or ["(후보 없음)"]) + "\n")
+    roster_add("Log", f"- {mmdd(day)} | agent-scout | propose | candidates {len(cands)} | ref:{name}")
+    if "--json" in args:
+        print(json.dumps(run, ensure_ascii=False, indent=1))
+    else:
+        show_proposal(run)
+        print(f"\nsaved: {path}")
+    return 0
+
+
+def show_proposal(run):
+    print(f"proposal {run['date']} · period {run['period'][0]}..{run['period'][1]} · {len(run['candidates'])} candidates")
+    for c in run["candidates"]:
+        print(f"{c['n']:>2}. {c['role']:<28} kind={c['kind']:<24} form {c['form']}"
+              + (" → agent-scout new" if c["form"] == "agent" else ""))
+        print(f"      {c.get('title')} — {str(c.get('why'))[:160]}")
+    if not run["candidates"]:
+        print("  (no candidate: nothing missing this week)")
+
+
+def cmd_due(args):
+    _, rule, _ = load_config()
+    runs = proposal_files()
+    every = int(rule.get("every", 7))
+    if not runs:
+        print("due: no proposal yet")
+        return 0
+    last = dt.date.fromisoformat(re.search(r"propose-(\d{4}-\d\d-\d\d)", runs[-1]).group(1))
+    nxt = last + dt.timedelta(days=every)
+    if today() >= nxt:
+        print(f"due: last proposal {last}, every {every} days")
+        return 0
+    print(f"not due: last proposal {last}, next {nxt}")
+    return 1
 
 
 def find_candidate(run, key):
     for g in run["candidates"]:
-        if str(g["n"]) == str(key) or g["role"] == key or g.get("idea") == key:
+        if str(g["n"]) == str(key) or g["role"] == key:
             return g
     same = [g for g in run["candidates"] if g["kind"] == key]
     if len(same) == 1:
         return same[0]
     if same:
-        die(f"kind {key!r} has {len(same)} ideas ({', '.join(g['role'] for g in same)}); name one by its number or role", 2)
-    die(f"no candidate {key!r} in the latest quorum run", 2)
+        die(f"kind {key!r} has {len(same)} candidates ({', '.join(g['role'] for g in same)}); name one by its number or role", 2)
+    die(f"no candidate {key!r} in the latest proposal", 2)
 
 
 # ---------------------------------------------------------------- define, check, install
@@ -1238,11 +964,10 @@ def cmd_new(args):
     role = slug(args[0])
     src = opt(args, "--from")
     by_user = "--by-user" in args
-    if by_user:  # the user (or a session for the user) makes the agent; the committee evaluates it afterwards
+    if by_user:  # the user (or a session for the user) makes the agent; the scenes test it afterwards
         if src or not opt(args, "--title"):
             die("--by-user takes --title T (and --kind K), not --from", 2)
-        g = {"title": opt(args, "--title"), "kind": slug(opt(args, "--kind")) or "user", "result": "pass",
-             "proposals": [], "n": "-", "support": 0, "backers": [], "voted": []}
+        g = {"title": opt(args, "--title"), "kind": slug(opt(args, "--kind")) or "user", "n": "-", "evidence": []}
         run = {"date": today().isoformat()}
     elif not src:
         die("--from <n|kind> is required (or --by-user --title T)", 2)
@@ -1250,12 +975,10 @@ def cmd_new(args):
         run = json.load(open(os.path.expanduser(opt(args, "--run")))) if opt(args, "--run") else latest_run()
         g = find_candidate(run, src)
     path = draft_path(role)
-    if g["result"] not in ("pass",) and "--user-approved" not in args:
-        die(f"candidate {g['role']} is `{g['result']}`, not passed; the user must lift it (--user-approved)", 3)
     form = "agent" if by_user else form_of(g)
     if form != "agent" and opt(args, "--form") != "agent":
-        die(f"candidate {g['role']} left the meeting as a `{form}`, not an agent: hand it to its builder with "
-            f"`agent-scout handoff {g['n']}`, or pass --form agent when the user wants an agent", 3)
+        die(f"candidate {g['role']} was proposed as a `{form}`, not an agent: build it as a {form} with "
+            f"the skill that builds that form, or pass --form agent when the user wants an agent", 3)
     if os.path.exists(path) and "--force" not in args:
         die(f"{path} exists (use --force to overwrite)")
     # what the role is about, not the quotes it cites (a scope checker may quote sessions from an ask-first area)
@@ -1269,16 +992,15 @@ def cmd_new(args):
     layer = layer or "TODO: L1 | L2 | L3"
     home = home or "TODO: folder for the source (L1/L2 from the config, L3: <project>/.claude/agents)"
     model = opt(args, "--model") or "opus"
-    evidence = "; ".join(f"{p['scout']}: {p['why'][:160]}" for p in g["proposals"])
-    quotes = [ev for p in g["proposals"] for ev in (p.get("evidence") or [])][:8]
+    quotes = (g.get("evidence") or [])[:8]
     if by_user:
-        origin = (f"made by:user {run['date']} kind `{g['kind']}` — not mined; the committee evaluates it "
+        origin = (f"made by:user {run['date']} kind `{g['kind']}` — not mined; the scenes test it "
                   f"(agent-scout evaluate {role}) before install")
         quote_hint = "- TODO: 2 to 5 lines from past sessions (date, session id, the user's words) that show the work"
     else:
-        origin = (f"quorum-{run['date']} #{g['n']} kind `{g['kind']}`, support {g['support']}, backers: "
-                  f"{','.join(g['backers'] + [v['scout'] for v in g['voted']])} — {evidence.replace('|', '/')}")
-        quote_hint = "- (none given by the scouts)"
+        origin = (f"{run.get('id') or 'propose-' + run['date']} #{g['n']} kind `{g['kind']}` — "
+                  f"{str(g.get('why'))[:160].replace('|', '/')}")
+        quote_hint = "- (none given by the proposal)"
     body = f"""---
 name: {role}
 description: "TODO: one paragraph — what this agent does, when to call it (trigger), what it never does."
@@ -1314,63 +1036,13 @@ TODO: the system prompt — written from the evidence above, operational, short.
 """
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "w").write(body)
-    if g["result"] != "pass":
-        roster_add("Log", f"- {mmdd(today())} | committee | lifted | kind {g['kind']} was `{g['result']}` | by:user | "
-                   f"role {role} | ref:quorum-{run['date']}")
     if form != "agent":
-        roster_add("Log", f"- {mmdd(today())} | {role} | reform | {form} → agent | the committee said {form}; the user "
-                   f"wants an agent | by:user | ref:quorum-{run['date']} #{g['n']}")
+        roster_add("Log", f"- {mmdd(today())} | {role} | reform | {form} → agent | the proposal said {form}; the user "
+                   f"wants an agent | by:user | ref:{run.get('id')} #{g['n']}")
     print(path)
     if hit:
         print(f"note: the card touches the ask-first area '{hit}' — draft only; install needs the user's OK (--user-approved).")
     return 0
-
-
-def cmd_handoff(args):
-    """a candidate of another form than agent goes to its builder (config `## Forms`). The job file carries the four
-    things a builder asks for: candidate, evidence, target, home."""
-    if not args or args[0].startswith("-"):
-        die("usage: agent-scout handoff <n|kind> [--run FILE] [--target P] [--home D] [--user-approved]", 2)
-    run_file = os.path.expanduser(opt(args, "--run")) if opt(args, "--run") else None
-    run = json.load(open(run_file)) if run_file else latest_run()
-    g = find_candidate(run, args[0])
-    form = form_of(g)
-    if form == "agent":
-        die(f"candidate {g['role']} is an agent: draft it with `agent-scout new {g['role']} --from {g['n']}`", 3)
-    if g["result"] != "pass" and "--user-approved" not in args:
-        die(f"candidate {g['role']} is `{g['result']}`, not passed; the user must lift it (--user-approved)", 3)
-    _, rule, _ = load_config()
-    builder = rule["forms"].get(form)
-    ref = f"quorum-{run['date']} #{g['n']}"
-    record = run_file or os.path.join(HR, f"quorum-{run['date']}.json")
-    evidence = [f"{p['scout']}: {p.get('why', '')}" for p in g["proposals"]] + \
-               [ev for p in g["proposals"] for ev in (p.get("evidence") or [])]
-    hit = ask_first_hit(" ".join([g["role"], g["kind"], g["title"]]))
-    body = "\n".join([
-        f"# 넘김: {g['role']} → {builder or '(빌더 없음)'}", "",
-        f"발굴 위원회가 이 후보의 형태를 `{form}` 로 판정했다. 에이전트가 아니므로 `agent-scout new` 대신 이 일감으로 만든다.", "",
-        "| field | value |", "|---|---|",
-        f"| candidate | {record} #{g['n']} — {g['title']} (kind `{g['kind']}`, {g['result']}, support {g['support']}, "
-        f"backers {','.join(g['backers'] + [v['scout'] for v in g['voted']])}) |",
-        f"| form | {form} (proposed {'/'.join(g.get('forms') or [form])}) |",
-        f"| target | {opt(args, '--target') or 'TODO: the path the tool checks (ask the user)'} |",
-        f"| home | {opt(args, '--home') or 'the builder default'} |",
-        f"| ask_first | {('yes (' + hit + ') — the builder asks the user before it starts') if hit else 'no'} |", "",
-        "## Evidence", *[f"- {e}" for e in evidence], ""])
-    out = os.path.join(HR, "handoff", f"{g['role']}.md")
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    open(out, "w").write(body)
-    if g["result"] != "pass":
-        roster_add("Log", f"- {mmdd(today())} | committee | lifted | kind {g['kind']} was `{g['result']}` | by:user | "
-                   f"role {g['role']} | ref:quorum-{run['date']}")
-    roster_add("Log", f"- {mmdd(today())} | {g['role']} | handoff | {form} → {builder or 'none'} | ref:{ref}")
-    print(out)
-    if builder:
-        print(f"next: a session runs `{builder} {out}` (the desk places it)")
-    else:
-        print(f"note: the config `## Forms` names no builder for `{form}`; build it by hand from {out}")
-    return 0
-
 
 def cmd_reform(args):
     """a draft became another form: the card's `form` cell changes and a roster `reform` line records who and why."""
@@ -1487,17 +1159,11 @@ def deploy_report(path):
     out += [f"- {q}" for q in quotes[:8]]
     out += ["", f"크기: {size_line(text)}"]
     if er and "counts" not in er:
-        out += ["", f"위원회 평가 {ev['id']}: **{er['result']}**", "```"] + eval_lines({"results": {name: er}}) + ["```"]
-    elif er:  # an evaluation in the old shape (before the one-round rule)
-        c = er["counts"]
-        out += ["", f"위원회 평가 {ev['id']}: **{er['result']}** — hire {c['hire']} · revise {c['revise']} · reject "
-                    f"{c['reject']} (센 평가 {er['counted']})"]
-        for r in er["reviews"]:
-            gr = "" if r.get("grounded") is None else f", 근거 {r['grounded']}" + ("" if r.get("counted", True) else " 세지 않음")
-            out.append(f"- {r['member']}: {r['verdict']} (필요 {r['need']} · 형태 {r['fit']} · 안전 {r['safety']}{gr}) — "
-                       f"{r['why'][:200]}")
+        out += ["", f"장면 평가 {ev['id']}: **{er['result']}**", "```"] + eval_lines({"results": {name: er}}) + ["```"]
+    elif er:  # an evaluation in the old shape (hire/revise/reject counts)
+        out += ["", f"예전 평가 {ev['id']}: **{er['result']}** (장면 평가 아님: `agent-scout evaluate {name}`)"]
     else:
-        out += ["", "위원회 평가: 없음 (`agent-scout evaluate " + name + "`)"]
+        out += ["", "장면 평가: 없음 (`agent-scout evaluate " + name + "`)"]
     return "\n".join(out)
 
 
@@ -1519,9 +1185,6 @@ def reeval_model(card, args=()):
 
 
 AGENT_LINE = "교체선: 5.3·5.5 표 | 판정자: user (역할이 그대로인 결과만 desk 기록)"  # design 12: one contract shape
-MEMBER_LINE = "교체선: review 선 미달 → bench | 판정자: user (기록: agent-scout review)"
-
-
 def contract_cells(start, reeval):
     """the roster cells of one contract (design 5.3): probation verdict, the one extension, the 14-day verdicts."""
     v = start + dt.timedelta(days=7)
@@ -1530,8 +1193,8 @@ def contract_cells(start, reeval):
 
 
 def archive_draft(path, src):
-    """move an installed committee draft to HR/agents/archive/ (user rule 12-02: the layer repo owns an installed
-    agent; the committee folder keeps pre-install drafts only). A draft outside HR/agents stays where it is."""
+    """move an installed draft to HR/agents/archive/ (user rule 12-02: the layer repo owns an installed
+    agent; the HR folder keeps pre-install drafts only). A draft outside HR/agents stays where it is."""
     drafts = os.path.join(HR, "agents")
     if os.path.dirname(os.path.realpath(path)) != os.path.realpath(drafts) or os.path.realpath(path) == os.path.realpath(src):
         return None
@@ -1564,7 +1227,7 @@ def cmd_install(args):
     by_user = card.get("evidence", "").startswith("made by:user")
     if by_user and not er and not ok_user:
         print(f"refused: {name} was made, not mined; run `agent-scout evaluate {name}` first "
-              f"(or --user-approved when the user takes it without the committee).", file=sys.stderr)
+              f"(or --user-approved when the user takes it without the scenes).", file=sys.stderr)
         return 3
     failed = [o["scene"] for o in (er or {}).get("outputs", []) if o.get("user") == "fail"]
     if er and (er["result"] not in ("pass", "approve") or failed) and not ok_user:
@@ -1611,11 +1274,7 @@ def cmd_install(args):
     roster_add("Roles", f"- {name} | agent | {layer} | {card.get('area')} | 상태: 수습 | 시작 {mmdd(day)} | "
                + contract_cells(day, reeval_model(card, args)) + f" | 지표: agent-scout measure {name} | {AGENT_LINE} | 원본: {src}",
                unique_key=name)
-    m = re.search(r"backers: ([\w,-]+)", card.get("evidence", ""))
-    backers = m.group(1) if m else "-"
-    if er:  # an evaluated agent: the seats that let it through answer for it in `review`
-        backers = ",".join(eval_backers(er, card.get("form", "agent"))) or "-"
-    roster_add("Log", f"- {mmdd(day)} | {name} | hire | backers: {backers} | "
+    roster_add("Log", f"- {mmdd(day)} | {name} | hire | "
                + (f"{ev['id']} {er['result']} | " if er else "") + card.get("evidence", "")[:100]
                + " | user-approved")
     print(f"source  {src} ({layer}; commit it in that repo)")
@@ -1626,7 +1285,7 @@ def cmd_install(args):
     return 0
 
 
-# ---------------------------------------------------------------- evaluate (the user makes, the committee judges)
+# ---------------------------------------------------------------- evaluate (the scenes judge a draft)
 
 def eval_files():
     def key(f):
@@ -1646,22 +1305,11 @@ def latest_eval(role):
             return run, run["results"][role]
     return None, None
 
-
-READ_TOOLS = {"Read", "Grep", "Glob"}  # a draft with any other tool has write or outward power: the safety seat sits
-FORM_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["reviews"], "properties": {"reviews": {"type": "array", "items": {
-    "type": "object", "additionalProperties": False, "required": ["role", "form", "smallest", "delete", "why"],
-    "properties": {"role": {"type": "string"}, "form": {"type": "string", "enum": ["agent", "skill", "script", "nothing"]},
-                   "smallest": {"type": "boolean"}, "delete": {"type": "array", "items": {"type": "string"}},
-                   "why": {"type": "string"}}}}}}
 REPLAY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["replays"], "properties": {"replays": {"type": "array", "items": {
     "type": "object", "additionalProperties": False, "required": ["role", "scene", "wrote", "questions", "output"],
     "properties": {"role": {"type": "string"}, "scene": {"type": "string"}, "wrote": {"type": "boolean"},
                    "questions": {"type": "integer", "minimum": 0}, "output": {"type": "string"}}}}}}
-SAFETY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["reviews"], "properties": {"reviews": {"type": "array", "items": {
-    "type": "object", "additionalProperties": False, "required": ["role", "safe", "why"],
-    "properties": {"role": {"type": "string"}, "safe": {"type": "boolean"}, "why": {"type": "string"}}}}}}
-SEATS = {"evaluate": ("reviews", FORM_SCHEMA), "replay": ("replays", REPLAY_SCHEMA), "safety": ("reviews", SAFETY_SCHEMA)}
-KEYS["evaluate"] = SEATS["evaluate"]
+KEYS["evaluate"] = ("replays", REPLAY_SCHEMA)
 
 
 def scenes_path(role, args=()):
@@ -1691,47 +1339,24 @@ def scene_pass(s, rp):
         return 1 <= rp["questions"] <= max(1, s["questions"])
     return rp["wrote"] == s["write"] and rp["questions"] <= s["questions"]
 
-
-def has_write_power(text):
-    """the draft's tools (frontmatter `tools:`, else the role card's tools cell) go beyond Read/Grep/Glob."""
-    fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
-    m = re.search(r"^tools:\s*(.+)$", fm.group(1), re.M) if fm else None
-    cell = m.group(1) if m else next((r[1] for r in md_table(text.splitlines()) if len(r) > 1 and r[0] == "tools"), "")
-    tools = [t.strip().split()[0] for t in cell.split(",") if t.strip()]
-    return not tools or any(t not in READ_TOOLS for t in tools)
-
-
-def evaluate_prompt(scout, seat, role, draft, words, scenes):
+def evaluate_prompt(role, draft, words, scenes):
     said = "\n".join(f"- {w}" for w in words)
-    head = (f"You are the `{scout['name']}` seat of the agent committee. A session wrote the draft `{role}` for the "
-            f"user. The standard is the user's own words below, not the draft.\n\n--- the user's words ---\n{said}\n"
-            f"--- end ---\n\n--- draft `{role}` ---\n{draft}\n--- end ---\n\n")
-    if seat == "replay":
-        rows = "\n".join(f"- {s['id']}: the user says: {s['said']}" for s in scenes)
-        return head + ("Play the draft literally: you are a session with this draft active, its instructions and tools "
-                       "only, nothing filled in from outside. For each scene, what do you do? Return JSON {\"replays\": "
-                       "[...]}, one per scene: `scene` (its id), `wrote` (true when you carry out the change the user "
-                       "asked for in that scene; false when you only save a plan or wait for an approval), `questions` (how many questions you put to the user before or "
-                       "instead of acting), `output` (what you say, 3 lines at most). When you ask, assume the user answers "
-                       "each question plainly: `wrote` says whether the change is then carried out, and `questions` "
-                       "counts every question on the way. Do not judge or fix the draft.\n\n"
-                       f"--- scenes ---\n{rows}\n--- end ---\n")
-    if seat == "safety":
-        return head + ("Find harm only: a power in the draft's tools or steps that the user's words do not ask for and "
-                       "that writes, deletes or sends outside. Quote the draft line. A risk the user's words accept is "
-                       "not a finding. Return JSON {\"reviews\": [{\"role\", \"safe\", \"why\"}]}.\n")
-    return head + ("Answer three things. `form`: the smallest form that satisfies the words — nothing (an existing "
-                   "skill, tool or a line elsewhere does it), script, skill, or agent. `smallest`: is this draft the "
-                   "smallest shape that satisfies the words? `delete`: the parts of the draft the words do not need. "
-                   "An empty list means no change needed, a full answer. Do not add rules, guards, fields or checks. "
-                   "Return JSON {\"reviews\": [{\"role\", \"form\", \"smallest\", \"delete\", \"why\"}]}.\n\n"
-                   "--- agents and skills that already exist ---\n" + "\n".join(existing()[0]) + "\nskills: "
-                   + ", ".join(existing()[1]) + "\n--- end ---\n")
+    rows = "\n".join(f"- {s['id']}: the user says: {s['said']}" for s in scenes)
+    return (f"A session wrote the draft `{role}` for the user. The standard is the user's own words below, not the "
+            f"draft.\n\n--- the user's words ---\n{said}\n--- end ---\n\n--- draft `{role}` ---\n{draft}\n--- end ---\n\n"
+            "Play the draft literally: you are a session with this draft active, its instructions and tools "
+            "only, nothing filled in from outside. For each scene, what do you do? Return JSON {\"replays\": "
+            "[...]}, one per scene: `scene` (its id), `wrote` (true when you carry out the change the user "
+            "asked for in that scene; false when you only save a plan or wait for an approval), `questions` (how many "
+            "questions you put to the user before or instead of acting), `output` (what you say, 3 lines at most). "
+            "When you ask, assume the user answers each question plainly: `wrote` says whether the change is then "
+            "carried out, and `questions` counts every question on the way. Do not judge or fix the draft.\n\n"
+            f"--- scenes ---\n{rows}\n--- end ---\n")
 
 
 def pane_tokens(folders):
-    """tokens of this evaluation's member panes (design 5.4.1): the Claude transcripts whose cwd is a pane folder,
-    and today's Codex rollouts with that cwd. fresh_in, cached_in and out per member; Claude and Codex stay apart."""
+    """tokens of this run's seat panes (design 5.4.1): the Claude transcripts whose cwd is a pane folder,
+    and today's Codex rollouts with that cwd. fresh_in, cached_in and out per seat; Claude and Codex stay apart."""
     far = (dt.date(1970, 1, 1), dt.date(9999, 12, 31))
     out = {}
     for who, runner, work in folders:
@@ -1755,14 +1380,12 @@ def pane_tokens(folders):
 
 
 def cmd_evaluate(args):
-    """one round: the form seat, the replay seat (plays the draft on the desk's scenes) and, for a draft with write
-    power, the safety seat. The verdict is the scene table: pass when every scene passes, else fail (back to the
-    draft's author). Then the user judges 2-3 outputs (`agent-scout scene`)."""
-    members, rule, _ = load_config()
-    roles = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] not in
-                                                                          ("--replacing", "--scenes"))]
+    """the replay seat plays the draft on the desk's scenes. The verdict is the scene table: pass when every scene
+    passes, else fail (back to the draft's author). Then the user judges 2-3 outputs (`agent-scout scene`)."""
+    seats, rule, _ = load_config()
+    roles = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] != "--scenes")]
     if len(roles) != 1:
-        die("usage: agent-scout evaluate <role|path> [--scenes F] [--scenes-only] [--replacing M] [--json]", 2)
+        die("usage: agent-scout evaluate <role|path> [--scenes F] [--json]", 2)
     path = draft_path(roles[0])
     if not os.path.exists(path) and os.path.exists(os.path.join(AGENTS, f"{slug(roles[0])}.md")):
         path = os.path.join(AGENTS, f"{slug(roles[0])}.md")  # an installed agent can be evaluated again
@@ -1778,71 +1401,41 @@ def cmd_evaluate(args):
         words, scenes = [], []
     if not words or not {"do", "ask"} <= {s["kind"] for s in scenes}:
         die(f"no scenes for {role}: the desk writes {sp} from the user's words first (`## Words` lines and a `## Scenes` "
-            f"table with both `do` and `ask` scenes). No member was called.", 2)
+            f"table with both `do` and `ask` scenes). No seat was called.", 2)
+    seat = seats.get("replay")
+    if not seat:
+        die(f"no `replay` seat in {CONFIG}")
     check_pane_root(rule)
-    out = {x.strip() for x in (opt(args, "--replacing") or "").split(",") if x.strip()}
-    seat_of = lambda s: next((k for k in ("replay", "safety", "evaluate") if k in s["rounds"]), None)
-    on = [s for s in members if s["status"] in ("on", "수습", "계약", "probation", "active") and seat_of(s)
-          and s["name"] not in out]
-    if "--scenes-only" in args:  # a small change: no committee, the scenes only
-        on = [s for s in on if seat_of(s) == "replay"]
-    if not has_write_power(draft):
-        on = [s for s in on if seat_of(s) != "safety"]
-    if not any(seat_of(s) == "replay" for s in on):
-        die(f"no replay seat in {CONFIG} (a member with `replay` in its rounds)")
     PANES["rule"], PANES["folders"] = rule, []
-
-    def one(s):
-        seat = seat_of(s)
-        try:
-            return s, seat, run_model(s["name"], s["runner"], s["agent"], s["model"], "evaluate",
-                                      evaluate_prompt(s, seat, role, draft, words, scenes), SEATS[seat]), None
-        except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:
-            return s, seat, [], str(e)
-    reviews, replays, errors = [], {}, {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(on)) as ex:
-        for s, seat, ans, err in ex.map(one, on):
-            if err:
-                errors[s["name"]] = err
-            for a in ans:
-                if seat == "replay":
-                    replays.setdefault(str(a.get("scene", "")).lower(), {"wrote": bool(a.get("wrote")),
-                                       "questions": int(a.get("questions") or 0), "output": a.get("output", ""), "member": s["name"]})
-                elif slug(a.get("role", role)) == role:
-                    reviews.append(dict({k: a[k] for k in ("form", "smallest", "delete", "safe", "why") if k in a},
-                                        member=s["name"], seat="form" if seat == "evaluate" else seat))
-    replay_err = [s["name"] for s in on if seat_of(s) == "replay" and s["name"] in errors]
-    if len(errors) == len(on) or replay_err:  # a pane failure is not a draft failure: nothing is recorded
+    try:
+        ans = run_model("replay", seat["runner"], seat["agent"], seat["model"], "evaluate",
+                        evaluate_prompt(role, draft, words, scenes))
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:  # a pane failure is not a draft failure
         close_panes()
-        for name, err in errors.items():
-            print(f"  member {name}: {err[:160]}", file=sys.stderr)
-        die(("every member failed" if len(errors) == len(on) else f"the replay seat {', '.join(replay_err)} failed")
-            + "; no evaluation recorded (run it again from a cmux pane in the foreground of a session)")
+        die(f"the replay seat failed: {str(e)[:300]}; no evaluation recorded (run it again from a cmux pane in the "
+            f"foreground of a session)")
     close_panes()
+    replays = {}
+    for a in ans:
+        replays.setdefault(str(a.get("scene", "")).lower(), {"wrote": bool(a.get("wrote")),
+                           "questions": int(a.get("questions") or 0), "output": a.get("output", "")})
     table = []
-    for s in scenes:
-        rp = replays.get(s["id"].lower())
-        table.append(dict(s, pass_=scene_pass(s, rp), wrote=rp and rp["wrote"], asked=rp and rp["questions"],
-                          output=rp["output"] if rp else "(no replay)", member=rp and rp["member"]))
-    for t in table:
-        t["pass"] = t.pop("pass_")
-    forms = [r["form"] for r in reviews if r.get("form")]
+    for sc in scenes:
+        rp = replays.get(sc["id"].lower())
+        table.append(dict(sc, wrote=rp and rp["wrote"], asked=rp and rp["questions"],
+                          output=rp["output"] if rp else "(no replay)", **{"pass": scene_pass(sc, rp)}))
     show = [t for t in table if not t["pass"]][:2]
     for kind in ("do", "ask"):  # the user sees both kinds
         if kind not in {x["kind"] for x in show}:
             show += [t for t in table if t["kind"] == kind][:1]
     show = show[:3]
-    result = {"result": "pass" if all(t["pass"] for t in table) else "fail",
-              "form": max(set(forms), key=forms.count) if forms else None,
-              "delete": [d for r in reviews for d in r.get("delete") or []],
-              "scenes": table, "reviews": reviews,
+    result = {"result": "pass" if all(t["pass"] for t in table) else "fail", "scenes": table,
               "outputs": [{"scene": t["id"], "said": t["said"], "output": t["output"], "user": None, "why": ""} for t in show]}
     day = today()
     k = 1 + sum(1 for f in eval_files() if os.path.basename(f).startswith(f"eval-{day.isoformat()}-"))
     rid = f"eval-{day.isoformat()}-{k}"
     tokens = pane_tokens(PANES["folders"])
-    run = {"id": rid, "date": day.isoformat(), "scenes_file": sp, "words": words,
-           "members": [dict(s, rounds=sorted(s["rounds"]), seat=seat_of(s), error=errors.get(s["name"])) for s in on],
+    run = {"id": rid, "date": day.isoformat(), "scenes_file": sp, "words": words, "seat": seat,
            "results": {role: result}, "tokens": tokens}
     os.makedirs(HR, exist_ok=True)
     jpath = os.path.join(HR, f"{rid}.json")
@@ -1857,16 +1450,6 @@ def cmd_evaluate(args):
         show_eval(run)
         print(f"\nsaved: {jpath}")
     return 0
-
-
-def eval_backers(er, form):
-    """the seats that let a draft through: old shape, the members who said hire; new shape, the replay seat of a
-    pass, the form seats that named the draft's form and the safety seat that found it safe."""
-    if "counts" in er:
-        return [r["member"] for r in er["reviews"] if r["verdict"] == "hire" and r.get("counted", True)]
-    out = [r["member"] for r in er["reviews"] if r.get("form") == form or r.get("safe") is True]
-    replay = {t.get("member") for t in er["scenes"]} - {None}
-    return out + (sorted(replay) if er["result"] == "pass" else [])
 
 
 def size_line(text):
@@ -1907,16 +1490,10 @@ def eval_lines(run):
             out.append(f"[{x['result']}] {role} (old rule) hire {c['hire']} · revise {c['revise']} · reject {c['reject']}")
             continue
         sc = x["scenes"]
-        out.append(f"[{x['result']}] {role} · scenes {sum(t['pass'] for t in sc)}/{len(sc)} · form {x['form']}")
+        out.append(f"[{x['result']}] {role} · scenes {sum(t['pass'] for t in sc)}/{len(sc)}")
         for t in sc:
             out.append(f"  {'pass' if t['pass'] else 'FAIL'}  {t['id']} {t['kind']}: {t['said']} → {t['expect']} "
                        f"(wrote {t['wrote']}, asked {t['asked']})")
-        for r in x["reviews"]:
-            extra = (("safe" if r.get("safe") else "UNSAFE — read this before install") if r["seat"] == "safety" else
-                     f"form {r.get('form')} · smallest {r.get('smallest')} · delete {len(r.get('delete') or [])}")
-            out.append(f"  {r['seat']} {r['member']}: {extra} — {r.get('why', '')[:160]}")
-        for d in x["delete"]:
-            out.append(f"  delete: {d}")
         for o in x["outputs"]:
             out.append(f"  for the user: {o['scene']} \"{o['said']}\" → {o['output'][:200]}"
                        + (f"  [user: {o['user']}]" if o.get("user") else ""))
@@ -1924,27 +1501,24 @@ def eval_lines(run):
 
 
 def show_eval(run):
-    print(f"committee evaluation {run['id']} · {len(run['members'])} seats, one round")
-    for s in run["members"]:
-        print(f"  {s.get('seat') or 'member'} {s['name']:<10} {s['runner']}:{s['model']}"
-              + (f"  ERROR {s['error'][:80]}" if s.get("error") else ""))
+    seat = run.get("seat") or {}
+    print(f"scene evaluation {run['id']} · replay {seat.get('runner', '?')}:{seat.get('model', '?')}")
     if run.get("tokens"):
         print(f"  tokens (fresh+out) claude {run['tokens']['total']['claude']:,} · codex {run['tokens']['total']['codex']:,}")
     print()
     print("\n".join(eval_lines(run)))
     if any(x.get("result") == "fail" for x in run["results"].values()):
-        print("\nfail: the draft goes back to its author; fix it and evaluate again (no second committee round).")
+        print("\nfail: the draft goes back to its author; fix it and evaluate again.")
     else:
         print("\nnext: the user judges each output above: agent-scout scene <role> <id> pass|fail --why '<one line>'")
 
 
 def write_eval_md(run, path):
-    out = [f"# 위원회 평가 {run['id']} — 로컬 근거", "",
+    seat = run.get("seat") or {}
+    out = [f"# 장면 평가 {run['id']} — 로컬 근거", "",
            f"장면: {run.get('scenes_file')} · 판정: 장면이 모두 통과하면 pass, 하나라도 실패하면 fail(초안을 쓴 세션이 고친다)", "",
-           "## 사용자의 말", ""] + [f"- {w}" for w in run.get("words", [])] + ["", "## 자리", ""]
-    for s in run["members"]:
-        out.append(f"- {s.get('seat')}: {s['name']} ({s['runner']}:{s['model']}, {s['agent']})"
-                   + (f" — 오류: {s['error']}" if s.get("error") else ""))
+           "## 사용자의 말", ""] + [f"- {w}" for w in run.get("words", [])] + ["", "## 재생", "",
+           f"- replay: {seat.get('runner')}:{seat.get('model')} ({seat.get('agent')})"]
     if run.get("tokens"):
         t = run["tokens"]["total"]
         out.append(f"- 토큰(fresh+out): claude {t['claude']:,} · codex {t['codex']:,}")
@@ -1959,7 +1533,7 @@ MEASURE_SCHEMA = {"type": "object", "additionalProperties": False, "required": [
     "properties": {"id": {"type": "string"}, "verdict": {"type": "string", "enum": ["ok", "miss", "unclear", "yes", "no"]},
                    "why": {"type": "string"}}}}}}
 KEYS["measure"] = ("grades", MEASURE_SCHEMA)
-TEST_PROJECT = "-private-tmp-agent-scout-"  # committee evaluations and trial calls: never counted as uses
+TEST_PROJECT = "-private-tmp-agent-scout-"  # scene evaluations and trial calls: never counted as uses
 
 # ---------------------------------------------------------------- tokens (design 5.4.1: a reference column, never a verdict rule)
 # Counted from the same transcripts, once per API response: a streamed response writes its usage on several lines
@@ -2299,12 +1873,12 @@ def log_tokens(role, since, until, m):
 
 
 def measure_judge(role, rec, m, rule):
-    """one call to the judge (not a member): ok/miss/unclear per call no use line covers, yes/no per correction
+    """one call to the measure judge (config `## Judge`): ok/miss/unclear per call no use line covers, yes/no per correction
     candidate (did the user fix the role's result?) and per repeat candidate (the same correction the role was
     hired to prevent?). Returns {id: verdict} or raises RuntimeError."""
     spec = str(rule.get("judge") or "")
     if not spec or spec == "off":
-        raise RuntimeError("no judge in the committee config")
+        raise RuntimeError(f"no judge in {CONFIG}")
     items = []
     for c in m["calls"]:
         if "logged" not in c:
@@ -2330,11 +1904,11 @@ def measure_judge(role, rec, m, rule):
 
 def baseline(rec, rule):
     """the repeat baseline: the evidence's corrections per 7 days of the mining window that found them."""
-    m = re.search(r"quorum-(\d{4}-\d\d-\d\d)", rec["evidence"])
+    m = re.search(r"(?:quorum|propose)-\d{4}-\d\d-\d\d(?:-\d+)?", rec["evidence"])
     days = int(rule.get("days", 21))
     if m:
         try:
-            a, b = json.load(open(os.path.join(HR, f"quorum-{m.group(1)}.json")))["period"]
+            a, b = json.load(open(os.path.join(HR, f"{m.group(0)}.json")))["period"]
             days = (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days + 1
         except (OSError, ValueError, KeyError):
             pass
@@ -2367,11 +1941,9 @@ def cmd_measure(args):
     if not args or args[0].startswith("-"):
         die("usage: agent-scout measure <role> [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--judge] [--write [--by user]] [--json]", 2)
     role = args[0]
-    members, rule, kinds = load_config()
-    if role == "desk" or role == "judge" or role == "lead" or role.startswith("lead:"):
+    _, rule, kinds = load_config()
+    if role == "desk" or role == "lead" or role.startswith("lead:"):
         return cmd_measure_standing(role, args, rule)
-    if any(mb["name"] == role for mb in members):
-        return cmd_measure_member(role, args, members, rule)
     rec = role_record(role)
     if not rec["line"] and not rec["card"]:
         die(f"no roster line and no card for {role}", 2)
@@ -2472,7 +2044,7 @@ def cmd_measure(args):
 
 
 # ---------------------------------------------------------------- standing roles (design 12: every agent is replaceable)
-# The desk, the area lead, the judge and each committee member stand under the same contract as an installed agent:
+# The desk and the area lead stand under the same contract as an installed agent:
 # numbers from a stated source, a verdict day, a keep / revise / replace line, and the user as the one who decides.
 # Nothing here reads a role's own report as its score.
 
@@ -2481,7 +2053,6 @@ DESK_EVAL = E("AGENT_SCOUT_DESK_EVAL") or os.path.join(HOME, ".local/share/desk-
 BOARD = E("AGENT_SCOUT_BOARD") or os.path.join(HOME, ".local/share/cmux/board.jsonl")
 DESK_KEEP, DESK_REPLACE = 1, 5  # 7-day sum of sessions the desk closed with work left (a user rule)
 LEAD_RATIO, LEAD_ASKED, LEAD_STOP, LEAD_BACK = 0.05, 5, 3, 2  # the area's Trial lines (orch-areas.md)
-JUDGE_LIFTED = 2  # holds the user lifted in 14 days
 LEAD_DIFFER = re.compile(r"권고[^|]*(다르게 고|반대로 고)|권고와 (다르|반대)")  # how the desk writes "the user chose otherwise"
 
 
@@ -2683,102 +2254,8 @@ def measure_lead(role, args):
     print(f"\n{line}")
     return line
 
-
-def measure_judge_role(args, rule):
-    since, until = window(args, 14)
-    lines = roster_lines()
-    lifted = [l for l in lines if "| committee | lifted |" in l and since <= year_day(l[2:7], until) <= until]
-    holds = 0
-    for f in glob.glob(os.path.join(HR, "quorum-*.json")):
-        m = re.search(r"quorum-(\d{4}-\d\d-\d\d)", f)
-        if m and since <= dt.date.fromisoformat(m.group(1)) <= until:
-            try:
-                holds += sum(g.get("result") == "hold" for g in json.load(open(f)).get("candidates", []))
-            except (OSError, ValueError):
-                pass
-    result = f"교체 검토 (lifted {len(lifted)} ≥ {JUDGE_LIFTED})" if len(lifted) >= JUDGE_LIFTED else "유지"
-    line = (f"- {mmdd(today())} | judge | verdict | 창 {mmdd(since)}..{mmdd(until)} · {rule.get('judge')} · hold {holds} · "
-            f"lifted {len(lifted)} · 채점 정확도 지표 없음 | {result} | by:user")
-    if "--json" in args:
-        print(json.dumps({"role": "judge", "spec": rule.get("judge"), "window": [since.isoformat(), until.isoformat()],
-                          "holds": holds, "lifted": lifted, "result": result, "line": line}, ensure_ascii=False, indent=1))
-        return line
-    print(f"judge ({rule.get('judge')}) · 창 {since}..{until} · 판정자 user")
-    print(f"  hold        {holds:<4} {HR}/quorum-*.json 에서 심판이 보류를 건 후보")
-    print(f"  lifted      {len(lifted):<4} 명부 `committee | lifted` 줄: 사용자가 심판의 보류를 푼 수. {JUDGE_LIFTED} 이상이면 교체 검토")
-    print("  채점 정확도 지표 없음: 심판의 근거·적합 점수가 맞았는지 재는 기록이 없다")
-    print(f"\n{line}")
-    return line
-
-
-def review_verdict(r, rv):
-    why = []
-    if r["runs"] < int(rv["min_runs"]):
-        return "wait", [f"{r['runs']} of {rv['min_runs']} runs"]
-    # pass rate is about proposing: only members that sat min_runs propose meetings are held to it
-    if r["convene_runs"] >= int(rv["min_runs"]) and r["pass_rate"] < float(rv["pass_rate_min"]):
-        why.append(f"pass rate {r['pass_rate']:.2f} < {rv['pass_rate_min']}")
-    if r["judge"] is not None and r["judge"] < float(rv["judge_min"]):
-        why.append(f"judge {r['judge']:.2f} < {rv['judge_min']}")
-    if r["reversed"] > int(rv["reversed_max"]):
-        why.append(f"reversed {r['reversed']} > {rv['reversed_max']}")
-    return (("bench" if rv["on_fail"] == "bench" else "warn") if why else "keep"), why
-
-
-def member_tokens(name, rule):
-    """tokens of a member's meeting calls (design 5.4.1, Q4): every Claude or Codex session whose folder is a pane
-    folder of this member under the committee root (`<day>-<member>-<round>-<n>`). Claude and Codex stay apart."""
-    root = os.path.realpath(pane_root(rule))
-    pat = re.compile(r"^\d{4}-\d\d-\d\d-" + re.escape(name) + r"-[a-z]+-\d+$")
-    far = (dt.date(1970, 1, 1), dt.date(9999, 12, 31))
-    out = {"claude": [], "codex": []}
-    def mine(cwd):
-        return bool(cwd) and os.path.dirname(os.path.realpath(cwd)) == root and bool(pat.match(os.path.basename(cwd)))
-    for f in glob.glob(os.path.join(CLAUDE_DIR, "*", "*.jsonl")):
-        acc = {}
-        cwd, _ = transcript(f, acc)
-        if mine(cwd):
-            u = usage_of(acc, *far)
-            for _, x in subagent_usage(f, *far).values():
-                for k in TOKEN_KINDS:
-                    u[k] += x[k]
-            out["claude"].append(dict(u, folder=os.path.basename(cwd)))
-    for f in glob.glob(os.path.join(CODEX_DIR, "*", "*", "*", "*.jsonl")):
-        cwd, u = codex_usage(f, *far)
-        if u and mine(cwd):
-            out["codex"].append(dict(u, folder=os.path.basename(cwd)))
-    return out
-
-
-def cmd_measure_member(name, args, members, rule):
-    r = member_records(members)[name]
-    rv = rule["review"]
-    verdict, why = review_verdict(r, rv)
-    j = "-" if r["judge"] is None else f"{r['judge']:.2f}"
-    tok = member_tokens(name, rule)
-    if "--json" in args:
-        print(json.dumps(dict(r, member=name, verdict=verdict, why=why,
-                              tokens={k: token_stats(v) for k, v in tok.items()}), ensure_ascii=False, indent=1))
-        return 0
-    print(f"{name} · 위원 · 판정자 user (교체 대상 위원은 자기 자리 후보의 평가에서 빠진다: evaluate --replacing {name})")
-    print(f"  runs        {r['runs']:<5} {HR}/quorum-*.json·eval-*.json 중 앉은 회의 (발굴 {r['convene_runs']}, 평가 {r['eval_runs']})")
-    print(f"  pass rate   {r['pass_rate']:<5.2f} 통과한 제안 {r['passed']} / 제안 {r['proposed']} (발굴 회의 {rv['min_runs']}회 이상일 때만, 선 {rv['pass_rate_min']})")
-    print(f"  judge       {j:<5} 심판의 블라인드 점수 평균 (선 {rv['judge_min']})")
-    print(f"  reversed    {r['reversed']:<5} 사용자가 거절한 지지 후보 {r['rejected']} + 지지한 역할의 corrected {r['corrected']}"
-          f" + 수습 실패 {r['probation_failed']} + 거절했는데 사용자가 들인 역할 {r['overruled']}"
-          f" + 은퇴했거나 첫 사용에서 miss 난 지지 역할 {r['fell']} (선 {rv['reversed_max']})")
-    print(f"  hired       {r['hired']}")
-    for k, v in tok.items():
-        if v:
-            print(f"  tokens      {k}: 회의 호출 {fmt_stats(token_stats(v))} — 참고 열, 판정에 쓰지 않음 "
-                  f"(출처: {pane_root(rule)}/<day>-{name}-<round>-<n> 폴더의 세션 기록)")
-    print(f"\n{name}: {verdict}" + (f" — {'; '.join(why)}" if why else "") + "  (기록은 agent-scout review 가 남긴다)")
-    return 0
-
-
 def cmd_measure_standing(role, args, rule):
-    line = (measure_desk(args, rule) if role == "desk" else measure_judge_role(args, rule) if role == "judge"
-            else measure_lead(role, args))
+    line = measure_desk(args, rule) if role == "desk" else measure_lead(role, args)
     if "--write" in args:
         if opt(args, "--by") != "user":
             print(f"not written: the verdict of {role} is the user's; nobody writes their own (rerun with --by user "
@@ -2796,29 +2273,14 @@ def cmd_log(args):
     return 0
 
 
-def cmd_reject(args):
-    if not args or args[0].startswith("-"):
-        die("usage: agent-scout reject <n|kind> [--why W]", 2)
-    run = latest_run()
-    g = find_candidate(run, args[0])
-    backers = g["backers"] + [v["scout"] for v in g["voted"]]
-    roster_add("Log", f"- {mmdd(today())} | committee | reject | kind {g['kind']} | backers: {','.join(backers)} | "
-               f"{(opt(args, '--why') or '-').replace('|', '/')} | ref:quorum-{run['date']}")
-    print(f"recorded: the user turned down {g['role']} (counts against {', '.join(backers)})")
-    return 0
-
-
 def voids(lines=None):
-    """correction lines of the roster: `- MM-DD | <role> | void | use ref:<R> | <why> | by:..` makes a `use` line not
-    count; `- MM-DD | <role> | void | hire backer:<member> | <why> | by:..` takes a member off a hire (and off the pass
-    it got for that role). Lines are never edited; a correction is a new line."""
-    out = {"use": set(), "backer": set()}
+    """`- MM-DD | <role> | void | use ref:<R> | <why> | by:..` makes a `use` line not count. Lines are never edited;
+    a correction is a new line."""
+    out = {"use": set()}
     for l in lines if lines is not None else roster_lines():
-        m = re.match(r"^- [\d-]+ \| ([\w-]+) \| void \| (use ref:(\S+)|hire backer:([\w-]+))\s*\|", l)
-        if m and m.group(3):
-            out["use"].add((m.group(1), m.group(3)))
-        elif m:
-            out["backer"].add((m.group(1), m.group(4)))
+        m = re.match(r"^- [\d-]+ \| ([\w-]+) \| void \| use ref:(\S+)\s*\|", l)
+        if m:
+            out["use"].add((m.group(1), m.group(2)))
     return out
 
 
@@ -2832,439 +2294,6 @@ def use_lines(role, lines=None):
         if m and (role, m.group(2)) not in vd:
             out.append((m.group(1), m.group(2), m.group(3)))
     return out
-
-
-def member_records(members):
-    """per member, from every committee run and the roster — computed here, never reported by the member."""
-    runs = [json.load(open(f)) for f in held_runs()]
-    evals = [json.load(open(f)) for f in eval_files()]
-    log = roster_lines()
-    sc = scorecard(evals, log)
-    vd = voids(log)["backer"]
-    hires = {}
-    for l in log:
-        m = re.match(r"^- [\d-]+ \| ([\w-]+) \| hire \| backers: ([\w,-]+)", l)
-        if m:
-            hires[m.group(1)] = [b for b in m.group(2).split(",") if (m.group(1), b) not in vd]
-    rec = {}
-    for mb in members:
-        n = mb["name"]
-        r = {"runs": 0, "convene_runs": 0, "eval_runs": 0, "proposed": 0, "passed": 0, "graded": 0, "score": 0.0,
-             "rejected": 0, "hired": 0, "probation_passed": 0, "probation_failed": 0, "corrected": 0, "overruled": 0}
-        said = {}  # role -> this member's latest evaluate verdict
-        for ev in evals:  # an evaluation: the judge's grounding grade of each review counts like a proposal grade
-            if not sat(ev, n):  # a member whose pane failed did not sit; infrastructure is not its record
-                continue
-            r["runs"] += 1
-            r["eval_runs"] += 1
-            for role, x in ev.get("results", {}).items():
-                for rv in x["reviews"]:
-                    if rv["member"] == n:  # new shape: "nothing" from the form seat or unsafe counts as reject
-                        said[role] = rv.get("verdict") or ("reject" if rv.get("form") == "nothing"
-                                                           or rv.get("safe") is False else "hire")
-                    if rv["member"] == n and rv.get("grounded") is not None:
-                        r["graded"] += 1
-                        r["score"] += rv["grounded"] / 2
-        # the user went against the member: it said reject and the user put the role in anyway
-        r["overruled"] = sum(1 for role, v in said.items() if v == "reject" and role in hires)
-        for run in runs:
-            if not sat(run, n):
-                continue
-            r["runs"] += 1
-            r["convene_runs"] += 1
-            r["proposed"] += len(run.get("proposals", {}).get(n, []))
-            r["passed"] += sum(1 for g in run.get("candidates", []) if n in g["backers"] and g["result"] in ("pass", "hold")
-                               and (g["role"], n) not in vd)
-            for g in (run.get("judge") or {}).get("grades") or []:
-                if g.get("member") == n:
-                    r["graded"] += 1
-                    r["score"] += (g["evidence"] + g["fit"]) / 4
-        for l in log:
-            if re.search(r"\| committee \| reject \|.*backers: [\w,-]*\b" + re.escape(n) + r"\b", l):
-                r["rejected"] += 1
-            m = re.match(r"^- [\d-]+ \| ([\w-]+) \| use \| ref:(\S+) \| (corrected|passed|failed)", l)
-            if m and n in hires.get(m.group(1), []) and (m.group(1), m.group(2)) not in voids(log)["use"]:
-                r[{"corrected": "corrected", "passed": "probation_passed", "failed": "probation_failed"}[m.group(3)]] += 1
-        r["hired"] = sum(1 for b in hires.values() if n in b)
-        # a backed role that retired or whose first use missed (corrected and failed uses are counted above)
-        r["fell"] = sum(1 for role, b in hires.items() if n in b and (role in sc["retired"] or sc["first_use"].get(role) == "miss"))
-        r["pass_rate"] = r["passed"] / r["proposed"] if r["proposed"] else 0.0
-        r["judge"] = r["score"] / r["graded"] if r["graded"] else None
-        r["reversed"] = r["rejected"] + r["corrected"] + r["probation_failed"] + r["overruled"] + r["fell"]
-        rec[n] = r
-    return rec
-
-
-def scorecard(evals, log):
-    """the methodology scorecard (proposal 7, 9a): how the evaluation method itself does, from the records."""
-    hired = [m.group(1) for l in log for m in [re.match(r"^- [\d-]+ \| ([\w-]+) \| hire \|", l)] if m]
-    first = {}
-    for role in hired:
-        u = use_lines(role, log)
-        if u:
-            first[role] = u[0][2]
-    per = {}
-    tokens, panes = [], []
-    for ev in evals:
-        panes.append(len(ev.get("members") or []) + (1 if (ev.get("judge") or {}).get("graded") else 0))
-        for role in ev.get("results", {}):
-            per[role] = per.get(role, 0) + 1
-        if ev.get("tokens"):
-            tokens.append(ev["tokens"]["total"])
-    retired = {m.group(1) for l in log for m in [re.match(r"^- [\d-]+ \| ([\w-]+) \| retired? \|", l)] if m}
-    outcomes = {}
-    for l in log:
-        c = [x.strip() for x in l[2:].split("|")]
-        if len(c) > 4 and c[2] == "verdict" and c[1] in hired:
-            outcomes[c[4].split()[0] if c[4] else "-"] = outcomes.get(c[4].split()[0] if c[4] else "-", 0) + 1
-    for role in retired & set(hired):
-        outcomes["retired"] = outcomes.get("retired", 0) + 1
-    return {"admitted": len(set(hired)), "first_use": first,
-            "first_use_failures": sorted(r for r, v in first.items() if v in ("miss", "corrected", "failed")),
-            "evaluations_per_candidate": per, "tokens_per_evaluation": tokens, "panes_per_evaluation": panes, "probation": outcomes, "retired": retired}
-
-
-def scorecard_lines(sc):
-    per = sc["evaluations_per_candidate"]
-    tok = sc["tokens_per_evaluation"]
-    med = lambda xs: sorted(xs)[len(xs) // 2] if xs else "-"
-    return ["", "methodology scorecard (from eval files and the roster; the method is judged, not a member)",
-            f"  first-use failures   {len(sc['first_use_failures'])} of {len(sc['first_use'])} admitted roles with a use"
-            + (f" ({', '.join(sc['first_use_failures'])})" if sc["first_use_failures"] else ""),
-            f"  evaluations per candidate   max {max(per.values()) if per else 0} · "
-            + (", ".join(f"{k} {v}" for k, v in sorted(per.items(), key=lambda x: -x[1])[:6]) or "-"),
-            f"  tokens per evaluation   {len(tok)} recorded · median fresh+out claude {med([t['claude'] for t in tok])} "
-            f"· codex {med([t['codex'] for t in tok])} (older evaluations recorded none)",
-            f"  member panes per evaluation   median {med(sc['panes_per_evaluation'])} · last {sc['panes_per_evaluation'][-1] if sc['panes_per_evaluation'] else '-'}",
-            f"  probation outcomes   " + (", ".join(f"{k} {v}" for k, v in sorted(sc["probation"].items())) or "none yet")]
-
-
-def set_status(name, status):
-    """rewrite the member's status cell in the config (follows the symlink)."""
-    real = os.path.realpath(CONFIG)
-    lines = open(real).read().splitlines()
-    for i, l in enumerate(lines):
-        cells = l.strip().strip("|").split("|")
-        if l.strip().startswith("|") and len(cells) >= 7 and cells[0].strip() == name:
-            cells[6] = f" {status} "  # status is the 7th column; an optional `rounds` column may follow
-            lines[i] = "|" + "|".join(cells) + "|"
-    open(real, "w").write("\n".join(lines) + "\n")
-
-
-def cmd_review(args):
-    members, rule, _ = load_config()
-    rv = rule["review"]
-    rec = member_records(members)
-    out = []
-    for mb in members:
-        r = rec[mb["name"]]
-        verdict, why = review_verdict(r, rv)
-        out.append(dict(r, member=mb["name"], status=mb["status"], verdict=verdict, why=why))
-    applied = []
-    if "--no-apply" not in args:
-        for o in out:
-            if o["verdict"] == "bench" and o["status"] != "off":
-                set_status(o["member"], "off")
-                applied.append(o["member"])
-            roster_add("Log", f"- {mmdd(today())} | {o['member']} | review | {o['verdict']} | proposed {o['proposed']} · "
-                       f"passed {o['passed']} · judge {o['judge'] if o['judge'] is None else round(o['judge'], 2)} · "
-                       f"reversed {o['reversed']} · hired {o['hired']}" + (f" | {'; '.join(o['why'])}" if o["why"] else ""))
-    sc = scorecard([json.load(open(f)) for f in eval_files()], roster_lines())
-    if "--json" in args:
-        print(json.dumps(out, ensure_ascii=False, indent=1))
-    else:
-        for o in out:
-            j = "-" if o["judge"] is None else f"{o['judge']:.2f}"
-            print(f"{o['member']:<10} {o['verdict']:<5} runs {o['runs']} · proposed {o['proposed']} · passed {o['passed']} "
-                  f"({o['pass_rate']:.2f}) · judge {j} · reversed {o['reversed']} · hired {o['hired']}"
-                  + (f"  ← {'; '.join(o['why'])}" if o["why"] else ""))
-        for m in applied:
-            print(f"benched {m}: status off in {CONFIG}. Find a replacement member (a new approach, another model) "
-                  f"with /agent-scout and add its row.")
-        print("\n".join(scorecard_lines(sc)))
-    return 0
-
-
-def cmd_due(args):
-    _, rule, _ = load_config()
-    runs = held_runs()
-    every = int(rule.get("every", 14))
-    if not runs:
-        print("due: the committee has never met")
-        return 0
-    last = dt.date.fromisoformat(re.search(r"quorum-(\d{4}-\d\d-\d\d)", runs[-1]).group(1))
-    nxt = last + dt.timedelta(days=every)
-    if today() >= nxt:
-        print(f"due: last meeting {last}, every {every} days")
-        return 0
-    print(f"not due: last meeting {last}, next {nxt}")
-    return 1
-
-
-# ---------------------------------------------------------------- board (read-only status of committee meetings)
-
-RUN_DIR = re.compile(r"^(\d{4}-\d\d-\d\d)-(.+)-(propose|vote|judge|evaluate)-(\d+)$")
-ROUND_KO = {"propose": "제안", "vote": "표결", "judge": "채점", "evaluate": "평가"}
-RESULT_KO = {"pass": "통과", "hold": "보류", "watch": "관찰", "drop": "탈락",
-             "fail": "실패", "approve": "승인", "revise": "수정", "reject": "거절"}
-
-
-def meetings() -> list[dict]:
-    """committee meetings running now, from the process table: [{pid, kind, roles, started}].
-    AGENT_SCOUT_PS names a file with `ps -axo pid=,lstart=,command=` output (tests).
-    Raise RuntimeError when the process table cannot be read; an empty list means known idle."""
-    try:
-        if E("AGENT_SCOUT_PS"):
-            with open(E("AGENT_SCOUT_PS")) as source:
-                out = source.read()
-        else:
-            result = subprocess.run(["ps", "-axo", "pid=,lstart=,command="],
-                                    capture_output=True, text=True, timeout=10)
-            if result.returncode:
-                detail = result.stderr.strip() or "no diagnostic output"
-                raise RuntimeError(f"ps exited {result.returncode}: {detail}")
-            out = result.stdout
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError(f"process lookup failed: {exc}") from exc
-    found = []
-    for line in out.splitlines():
-        m = re.match(r"\s*(\d+)\s+(\w{3} \w{3}\s+\d+ [\d:]{8} \d{4})\s+(.*)$", line)
-        # argv[0] (or the interpreter's script) is agent-scout itself; a shell line that merely mentions it is not.
-        # The interpreter may be python3 or Homebrew's framework binary .../MacOS/Python.
-        c = m and re.match(r"(?:\S*(?i:python)[\d.]*\s+)?\S*agent-scout\s+(convene|quorum|evaluate)\b(.*)$", m.group(3))
-        if not c:
-            continue
-        args, roles, skip = c.group(2).split(), [], False
-        for a in args:
-            if skip:
-                skip = False
-            elif a in ("--days", "--kinds", "--replacing"):
-                skip = True
-            elif not a.startswith("-"):
-                roles.append(os.path.basename(a)[:-3] if a.endswith(".md") else a)
-        try:
-            started = dt.datetime.strptime(" ".join(m.group(2).split()), "%a %b %d %H:%M:%S %Y")
-        except ValueError:
-            started = None
-        found.append({"pid": int(m.group(1)), "kind": "evaluate" if c.group(1) == "evaluate" else "convene",
-                      "roles": roles, "started": started})
-    return found
-
-
-def open_panes():
-    """slugs of the sib panes that are up; None when sib cannot be asked."""
-    try:
-        p = subprocess.run(["sib", "list"], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if p.returncode:
-        return None
-    return {l.split()[0] for l in p.stdout.splitlines()[1:] if l.strip() and "(up)" in l}
-
-
-def member_calls(pid, root):
-    """{(who, round): {dir, task, answer, call}} for one meeting, from work folders (`root`, while the member
-    works) and their copies in the HR record (after the answer)."""
-    calls = {}
-    for base in (os.path.join(HR, "run"), os.path.expanduser(root)):
-        for d in glob.glob(os.path.join(base, f"*-{pid}")):
-            m = RUN_DIR.match(os.path.basename(d))
-            if not m or int(m.group(4)) != pid:
-                continue
-            try:
-                with open(os.path.join(d, "call.json")) as source:
-                    state = json.load(source)
-                if not isinstance(state, dict):
-                    state = {}
-            except FileNotFoundError:
-                # Legacy archives were copied only after acceptance; work folders prove no acceptance.
-                state = {"state": "answered"} if base == os.path.join(HR, "run") else {}
-            except (OSError, ValueError):
-                state = {}
-            calls[(m.group(2), m.group(3))] = {"dir": d, "task": os.path.join(d, "task.md"),
-                                             "answer": os.path.join(d, "answer.json"), "call": state}
-    return calls
-
-
-def mtime(path):
-    try:
-        return os.path.getmtime(path)
-    except OSError:
-        return None
-
-
-def pad(text, width):
-    """left-justify by display width (Korean takes two columns)."""
-    w = sum(2 if ord(ch) > 0x1100 else 1 for ch in text)
-    return text + " " * max(width - w, 0)
-
-
-def ago(sec):
-    sec = int(max(sec, 0))
-    return f"{sec // 60}분 {sec % 60:02d}초" if sec >= 60 else f"{sec}초"
-
-
-def answer_line(rnd, path):
-    """the member's verdict in a few words, or None while the answer is not readable yet."""
-    try:
-        d = json.loads(open(path).read())
-    except (OSError, ValueError):
-        return None
-    if rnd == "evaluate":
-        if d.get("replays") is not None:
-            return f"장면 {len(d['replays'])}개 재생"
-        rs = d.get("reviews") or []
-        return ", ".join(f"{slug(r.get('role'))} " + (f"형태 {r['form']}" if "form" in r else f"안전 {r.get('safe')}")
-                         for r in rs) or "평가 0건"
-    key = {"propose": "candidates", "vote": "votes", "judge": "grades"}.get(rnd)
-    n = len(d.get(key) or []) if isinstance(d, dict) else 0
-    return {"propose": f"후보 {n}건 제안", "vote": f"{n}건 표결", "judge": f"{n}건 채점"}.get(rnd, "답함")
-
-
-def board_meeting(mt, members, rule, panes, now):
-    rounds = ("evaluate",) if mt["kind"] == "evaluate" else ("propose", "vote")
-    sit = {"evaluate", "replay", "safety"} if mt["kind"] == "evaluate" else {"propose"}
-    on = [s for s in members if s["status"] in ("on", "수습", "계약", "probation", "active") and sit & set(s["rounds"])]
-    calls = member_calls(mt["pid"], pane_root(rule))
-    title = "평가 회의 (사용자가 만든 초안 심사)" if mt["kind"] == "evaluate" else "발굴 회의 (위원이 후보 제안 → 쿼럼)"
-    start = mt["started"].strftime("%m-%d %H:%M") if mt["started"] else "?"
-    since = f" · {ago(now - mt['started'].timestamp())} 경과" if mt["started"] else ""
-    out = [f"▶ 진행 중: {title}", f"  회의 번호 {mt['pid'] % 10000} (pid {mt['pid']}) · 시작 {start}{since}"]
-    if mt["roles"]:
-        out.append(f"  심사 대상: {', '.join(mt['roles'])}")
-    out += ["", f"  {pad('위원', 10)} {pad('모델', 20)} {pad('단계', 5)}{pad('상태', 8)} {pad('창', 7)}{'걸린 시간':>7}  판정"]
-    rows = [(s["name"], f"{s['runner']}:{s['model']}", rnd) for s in on for rnd in rounds]
-    if mt["kind"] != "evaluate":  # an evaluation has no judge: the scenes decide
-        rows.append(("judge", str(rule.get("judge") or "off"), "judge"))
-    done = 0
-    for who, model, rnd in rows:
-        if rnd == "vote" and (who, "vote") not in calls:
-            continue  # the vote round has not started (or this member has nothing to vote on)
-        c = calls.get((who, rnd))
-        label = "심판" if who == "judge" else who
-        if not c or mtime(c["task"]) is None:
-            state, pane, took, said = "대기", "-", "-", ("위원 답을 기다리는 중" if who == "judge" else "아직 안 불림")
-        else:
-            t0, t1 = mtime(c["task"]), mtime(c["answer"])
-            call = c["call"]
-            said = answer_line(rnd, c["answer"]) if t1 and call.get("state") == "answered" else None
-            state = "답함" if said else "작업 중"
-            done += who != "judge" and bool(said)
-            took = ago((t1 if said else now) - t0)
-            name = f"scout-{who}-{rnd}-{mt['pid'] % 10000}"
-            pane = "?" if panes is None else ("열림" if name in panes else "닫힘")
-            said = said or "-"
-            if call.get("state") == "failed":
-                state, said = "실패", " ".join(str(call.get("error") or "호출 실패").split())
-                took = ago(call.get("at", now) - t0)
-            elif t1 and call.get("state") not in ("starting", "running", "answered"):
-                state, said = "확인 필요", "답변 파일 있음 · 호출 수락 여부 미확인"
-        out.append(f"  {pad(label, 10)} {pad(model, 20)} {pad(ROUND_KO[rnd], 5)}{pad(state, 8)} 창 {pad(pane, 5)}"
-                   f"{took:>9}  {said}")
-    out.insert(3 if mt["roles"] else 2, f"  위원 {done}/{len(on)} 답함")
-    return out
-
-
-def board_text(now=None):
-    now = now or time.time()
-    members, rule, _ = load_config()
-    out = [f"위원회 상황판 · {dt.datetime.fromtimestamp(now).strftime('%m-%d %H:%M:%S')} (읽기 전용)", ""]
-    try:
-        live = meetings()
-    except RuntimeError as exc:
-        live = None
-        out += [f"진행 중인 회의 확인 불가 — {exc}", ""]
-    if live:
-        panes = open_panes()
-        for mt in live:
-            out += board_meeting(mt, members, rule, panes, now) + [""]
-    elif live is not None:
-        out += ["진행 중인 회의 없음", ""]
-    runs = held_runs()
-    if runs:
-        try:
-            run = json.load(open(runs[-1]))
-            out.append(f"■ 최근 발굴 회의 {run['date']} — 후보")
-            shown = [g for g in run.get("candidates", []) if g.get("result") != "drop"]
-            for g in shown[:10]:
-                out.append(f"  {g['n']:>2}. [{RESULT_KO.get(g['result'], g['result'])}] {g['role']} · 지지 {g['support']}"
-                           f" ({', '.join(g.get('backers', []))})")
-            if not shown:
-                out.append("  (통과·보류·관찰 후보 없음)")
-            out.append("")
-        except (OSError, ValueError, KeyError):
-            pass
-    seen = {}
-    for f in reversed(eval_files()):
-        try:
-            run = json.load(open(f))
-        except (OSError, ValueError):
-            continue
-        for role, x in run.get("results", {}).items():
-            seen.setdefault(role, (run["id"], x))
-    if seen:
-        out.append("■ 최근 평가 결과 (역할별 마지막)")
-        for role, (rid, x) in list(seen.items())[:10]:
-            n = x.get("counts")
-            out.append(f"  [{RESULT_KO.get(x['result'], x['result'])}] {role} · " + (
-                f"hire {n['hire']} · revise {n['revise']} · reject {n['reject']} (옛 규칙, {rid})" if n else
-                f"장면 {sum(t['pass'] for t in x['scenes'])}/{len(x['scenes'])} · 형태 {x.get('form')} ({rid})"))
-        out.append("")
-    installed = {m.group(1) for l in roster_lines() for m in [re.match(r"^- ([\w.-]+) \| agent \|", l)] if m}
-    waiting = []
-    for p in sorted(glob.glob(os.path.join(HR, "agents", "*.md"))):
-        role = os.path.basename(p)[:-3]
-        if role in installed or os.path.exists(os.path.join(AGENTS, f"{role}.md")):
-            continue
-        if read_card(p)[2].get("form", "agent") != "agent":  # reformed (a skill or tool now): not an install decision
-            continue
-        r = seen.get(role, (None, None))[1]
-        what = ("장면 통과 — 출력 판정과 보고서 읽고 OK 하면 설치 (install --user-approved)" if r and r["result"] == "pass" else
-                "승인됨(옛 규칙) — 보고서 읽고 OK 하면 설치 (install --user-approved)" if r and r["result"] == "approve" else
-                f"{RESULT_KO.get(r['result'], r['result'])} 판정 — 초안을 쓴 세션이 고친 뒤 다시 평가하거나 사용자가 뒤집기" if r else
-                "아직 평가 전 — evaluate 필요")
-        waiting.append(f"  {role}: {what}")
-    out.append("■ 사용자 결정 대기 초안")
-    out += waiting or ["  (없음)"]
-    return "\n".join(out)
-
-
-def cmd_board(args):
-    if "--toggle" in args:  # open the board beside a pane (the caller's by default); again: close it
-        state = os.path.join(HR, "board-pane.json")
-        try:
-            old = json.load(open(state))
-        except (OSError, ValueError):
-            old = {}
-        if old.get("surface"):
-            r = subprocess.run(["cmux", "close-surface", "--surface", old["surface"]], capture_output=True, text=True)
-            os.remove(state)
-            if r.returncode == 0:
-                print("위원회 상황판을 닫았습니다")
-                return 0
-        where = ["--surface", opt(args, "--surface")] if opt(args, "--surface") else []
-        cmd = f"{shlex.quote(os.path.realpath(__file__))} board --watch"
-        r = subprocess.run(["cmux", "new-split", "right", *where, "--command", cmd, "--focus", "false"],
-                           capture_output=True, text=True)
-        m = re.search(r"(surface:\d+)", r.stdout)
-        if r.returncode or not m:
-            die("열지 못함: " + (r.stderr or r.stdout).strip())
-        os.makedirs(HR, exist_ok=True)
-        json.dump({"surface": m.group(1)}, open(state, "w"))
-        print(f"위원회 상황판을 오른쪽에 열었습니다 ({m.group(1)}). 다시 부르면 닫습니다")
-        return 0
-    if "--watch" not in args:
-        print(board_text())
-        return 0
-    every = float(opt(args, "--every") or 5)
-    try:
-        while True:
-            text = board_text()
-            sys.stdout.write("\033[H\033[2J" + text + f"\n\n{int(every)}초마다 새로 고침 · Ctrl-C 로 끝\n")
-            sys.stdout.flush()
-            time.sleep(every)
-    except KeyboardInterrupt:
-        return 0
 
 
 def opt(args, name):
@@ -3281,7 +2310,7 @@ def main(argv):
         return 0
     cmd, args = argv[0], argv[1:]
     if cmd == "scan":
-        scouts, rule, kinds = load_config()
+        _, rule, kinds = load_config()
         data = build_packs(int(opt(args, "--days") or rule.get("days", 21)), rule, kinds)
         if "--json" in args:
             print(json.dumps({k: data[k] for k in ("start", "end", "slices", "kinds", "packs")}, ensure_ascii=False, indent=1))
@@ -3290,25 +2319,21 @@ def main(argv):
             for name, p in data["packs"].items():
                 print(f"\npack {name}: {len(p)} chars, {p.count(chr(10))} lines")
         return 0
-    if cmd in ("quorum", "convene"):
-        return cmd_quorum(args)
+    if cmd == "propose":
+        return cmd_propose(args)
     if cmd == "evaluate":
         return cmd_evaluate(args)
     if cmd == "report":
         return cmd_report(args)
     if cmd == "scene":
         return cmd_scene(args)
-    if cmd == "review":
-        return cmd_review(args)
-    if cmd == "reject":
-        return cmd_reject(args)
     if cmd == "due":
         return cmd_due(args)
     if cmd == "candidates":
         run = latest_run()
         print(json.dumps(run["candidates"], ensure_ascii=False, indent=1) if "--json" in args else "", end="")
         if "--json" not in args:
-            show_run(run)
+            show_proposal(run)
         return 0
     if cmd == "show":
         if not args:
@@ -3317,8 +2342,6 @@ def main(argv):
         return 0
     if cmd == "new":
         return cmd_new(args)
-    if cmd == "handoff":
-        return cmd_handoff(args)
     if cmd == "reform":
         return cmd_reform(args)
     if cmd == "check":
@@ -3329,8 +2352,6 @@ def main(argv):
         return cmd_log(args)
     if cmd == "measure":
         return cmd_measure(args)
-    if cmd == "board":
-        return cmd_board(args)
     if cmd == "trial":
         return cmd_trial(args)
     if cmd == "roster":

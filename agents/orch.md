@@ -73,6 +73,8 @@ thing.
    When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
+   You MUST pass `sib spawn --role do|hand-off|improve` with every brief.
+   The role says whether the session does the task, passes it on, or fixes the process behind it.
    `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
@@ -241,6 +243,7 @@ On receiving it:
    - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
    - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
    - `backlog_expired` → copy its `line` into the timeline.
+   - `decision_changed` with `order` → decide whether to run the order; the tool only delivers it.
    - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.
      If `check` shows uncommitted or unpushed work, or the session had an open TODO, reopen it with the
@@ -345,6 +348,14 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   the check made when a pane was closed without one. `brief done` refuses to close a pane whose input box
   holds text you did not put there, and prints it: the user is typing. You MUST treat that text as a new
   request and keep the pane open. `--drop-unsent` is the user's override, never yours.
+- Held for cache recreation (`캐시 재생성 우려로 보류`): `brief send` and `brief done` hold a message to an
+  idle Claude session with a large context whose prompt cache has likely expired. One turn there re-writes
+  the whole context. `brief cache-check` lists the sessions it would hold.
+  - When a send is held, the desk MUST hand only the needed content to a new session.
+  - The desk MUST use `--allow-recache` only after the user chose to continue the old session.
+  - When `brief done` is held, the desk MUST park the session with `brief park <ref>` instead.
+  - The desk MUST check the card before it runs the close command that `brief park` prints.
+  - `brief warm-compact` (launchd, every 5 minutes) compacts an idle large session once before its cache expires.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
 - `brief ledger --subscriber desk` — the reports since your last read, in full (text, cwd, title, panel,
   time, and `missing`: required fields a report lacks). The ledger keeps every report; reading removes
@@ -370,8 +381,8 @@ and leave one line in the conversation; do not react to that line.
 3. The morning routine in the local profile, if any.
 4. Create today's desk document (carry over) and upload the TODO. Place work that has no pane yet
    (Placing work) before you upload; do not carry it over under `결정 필요`.
-   Run `agent-scout due`. When it exits 0, place one session in the agent-tooling area that runs `/agent-scout`
-   (the agent scouting committee meets, then reviews its members).
+   Run `agent-scout due`. When it exits 0, place one session in the agent-tooling area that runs
+   `agent-scout propose`. Put each candidate it names under `결정 필요`; the user picks.
    Run `outside-material due`. For each kind it names due, place one one-shot session in the
    agent-tooling area with `outside-material brief <kind>` as its brief. Put each `stalled:` line under `결정 필요`.
    Before a session evaluates an agent draft, write its scenes from the user's own words:
@@ -461,7 +472,7 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
      Layer drift: this framework is L1, and lower layers (L2 persona, L3 domain pack) may hold same-named
      hooks, skills, scripts or agents. When the session's commits touch such a file in one layer and the
      other layer has a file of the same name, layer drift is possible. If no entry that is on covers
-     layer drift, add one line to `결정 필요`: propose a drift-check agent through `/agent-scout`, with
+     layer drift, add one line to `결정 필요`: propose a drift-check agent, with
      this session as evidence.
   7. New-root gate: only the session's own report (`kind: root` or `parked`) makes a task new-root.
      You MUST NOT tell a running session that its task is new-root, or ask it for a card.
