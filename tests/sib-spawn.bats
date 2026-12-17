@@ -1371,3 +1371,44 @@ do the thing"
   [ "$status" -ne 0 ]
   [[ "$output" == *"--role must be do, hand-off or improve"* ]] || false
 }
+
+# --- a failed first prompt names its cause --------------------------------------
+# 12-16 and 12-17: "unexpected failure (exit 1) at line 338: why=..." and an idle
+# pane without its brief. The deliverer's error had no tag, grep found no line,
+# and pipefail ended sib before it showed the error.
+
+# The launch line goes through; every later send fails with $1 (may be empty).
+fail_prompt_send() {
+  mv "$STUBDIR/cmux" "$STUBDIR/cmux-base"
+  printf '%s' "$1" > "$STUBDIR/send-error"
+  cat > "$STUBDIR/cmux" <<'SH'
+#!/usr/bin/env bash
+here="$(dirname "$0")"
+if [[ "$1" == send && "${!#}" != *"exec claude"* ]]; then cat "$here/send-error" >&2; exit 1; fi
+exec "$here/cmux-base" "$@"
+SH
+  chmod +x "$STUBDIR/cmux"
+}
+
+@test "a prompt that cmux does not take is reported with cmux's own error" {
+  fail_prompt_send "Error: Socket closed before reply"
+  run "$SIB" spawn dropped --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1)"*"Socket closed before reply"* ]] || false
+  [[ "$output" == *"retry: sib send dropped"* ]] || false
+  [[ "$output" != *"unexpected failure"* ]] || false
+}
+
+@test "an untagged or empty deliverer error does not end sib without a reason" {
+  copy="$BATS_TEST_TMPDIR/copy"; mkdir -p "$copy/bin" "$copy/skills/pane-msg/scripts"
+  cp "$SIB" "$copy/bin/sib"
+  d="$copy/skills/pane-msg/scripts/pane-deliver.sh"
+  printf '#!/bin/sh\necho "some raw error" >&2\nexit 1\n' > "$d"; chmod +x "$d"
+  run "$copy/bin/sib" spawn untagged --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1): some raw error"* ]] || false
+  printf '#!/bin/sh\nexit 1\n' > "$d"
+  run "$copy/bin/sib" spawn silent --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1): no output"* ]] || false
+}

@@ -38,7 +38,8 @@
 #
 # Exit codes:
 #   0 delivered (submit confirmed, or queued under --queue)
-#   2 usage error                    3 refused: approval prompt or Codex start screen
+#   1 cmux send failed, nothing submitted
+#   2 usage error                    3 refused: approval prompt, open dialog or Codex start screen
 #   4 refused: pane busy (no --queue) 5 submitted but unconfirmed — inspect pane
 #   6 target pane gone               7 refused: input box holds text that is not ours
 #   8 refused: pane under PANE_DELIVER_MIN_COLS (4) columns — arrival cannot be seen
@@ -51,7 +52,7 @@ export CMUX_QUIET=1
 
 STATE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/sib/state"
 
-usage() { sed -n '2,47p' "$0" >&2; exit 2; }
+usage() { sed -n '2,48p' "$0" >&2; exit 2; }
 die() { echo "pane-deliver: $1" >&2; exit "${2:-2}"; }
 
 surface="" workspace="" slug="" queue=0 dry_run=0 msg="" ours=()
@@ -256,9 +257,32 @@ ours_draft() {
   for p in "${ours[@]+"${ours[@]}"}"; do [[ "$d" == "$(tr -d ' ' <<<"$p")"* ]] && return 0; done
   return 1
 }
-try_send() { cmux send --surface "${surface}" --workspace "${workspace}" "${msg_flat}" 2>&1 >/dev/null; }
+# cmux's own view of the input box; "empty" only when it says so.
+box_state() {
+  cmux rpc surface.input_state "{\"surface_id\":\"${surface}\",\"workspace_id\":\"${workspace}\"}" 2>/dev/null \
+    | jq -r '.state // empty' 2>/dev/null || true
+}
+# cmux 0.65 drops about half of the sends whose request is over 4096 bytes
+# ("Socket closed before reply"; --paste too) and types nothing: 27 of 27
+# drops left the box empty (12-17). So send again, but only while cmux says
+# the box is empty: otherwise the text may be in it, or the user is typing.
+try_send() {
+  local out n max=10
+  for (( n = 1; n <= max; n++ )); do
+    out="$(cmux send --surface "${surface}" --workspace "${workspace}" "${msg_flat}" 2>&1 >/dev/null)" && return 0
+    [[ "${out}" == *"Socket closed before reply"* ]] || { echo "${out}"; return 1; }
+    sleep 0.5
+    [[ "$(box_state)" == empty ]] || { echo "${out} (not sent again: the input box is not known to be empty)"; return 1; }
+  done
+  echo "${out} (${max} tries)"; return 1
+}
 if ! err="$(try_send)"; then
-  [[ "${err}" == *"holds text"* ]] || { echo "${err}" >&2; exit 1; }
+  if [[ "${err}" != *"holds text"* ]]; then
+    # Tagged, so that a caller (sib spawn, brief send) can show the reason.
+    echo "REFUSED: cmux send to ${surface} failed, nothing was submitted: ${err:-no error text}" >&2
+    [[ "${err}" == *"question or dialog"* ]] && exit 3
+    exit 1
+  fi
   if ! ours_draft; then
     # A box too narrow to draw its text shows only '…': whose text it is
     # cannot be read, so say that instead of quoting '…' as someone's text.

@@ -447,3 +447,39 @@ codex_box() { printf '› %s\n\n  ? for shortcuts                               
   deliver
   [ "$status" -eq 0 ]
 }
+
+# cmux 0.65 drops about half of the sends whose request is over 4096 bytes:
+# "Socket closed before reply", with nothing typed (measured 2026-12-17).
+@test "a send cmux drops is sent again while the input box is empty" {
+  export CMUX_STUB_FAIL_SEND="Socket closed before reply" CMUX_STUB_FAIL_SEND_TIMES=3 \
+    CMUX_STUB_OUT_RPC='{"state":"empty"}' CMUX_STUB_SCREEN="$IDLE" CMUX_STUB_SCREEN_AFTER_SENDS=1 \
+    CMUX_STUB_SCREEN2=@echo CMUX_STUB_SCREEN_AFTER_ENTERS=1 CMUX_STUB_SCREEN3=$'✻ Cooking…\n──────────────────────\n❯ '
+  deliver
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "^cmux send " "$CMUX_STUB_LOG")" -eq 4 ]
+}
+
+@test "a dropped send is not repeated when the input box is not known to be empty" {
+  export CMUX_STUB_FAIL_SEND="Socket closed before reply" CMUX_STUB_OUT_RPC='{"state":"draft"}' CMUX_STUB_SCREEN="$IDLE"
+  deliver
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REFUSED: cmux send to surface:5 failed"*"Socket closed before reply"* ]] || false
+  [ "$(grep -c "^cmux send " "$CMUX_STUB_LOG")" -eq 1 ]
+  ! grep -q "send-key" "$CMUX_STUB_LOG"
+}
+
+@test "a send that cmux keeps dropping gives up with the reason" {
+  export CMUX_STUB_FAIL_SEND="Socket closed before reply" CMUX_STUB_OUT_RPC='{"state":"empty"}' CMUX_STUB_SCREEN="$IDLE"
+  deliver
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"REFUSED: cmux send to surface:5 failed"*"Socket closed before reply"*"10 tries"* ]] || false
+  ! grep -q "send-key" "$CMUX_STUB_LOG"
+}
+
+@test "a send refused for an open dialog is tagged REFUSED (exit 3) and not repeated" {
+  export CMUX_STUB_FAIL_SEND="send: surface:5 is waiting on a question or dialog, so nothing was sent." CMUX_STUB_SCREEN="$IDLE"
+  deliver
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"REFUSED: cmux send to surface:5 failed"*"waiting on a question or dialog"* ]] || false
+  [ "$(grep -c "^cmux send " "$CMUX_STUB_LOG")" -eq 1 ]
+}

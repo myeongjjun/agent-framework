@@ -754,8 +754,9 @@ ${prompt}"
       :
     else
       rc=$?
-      why="$(grep -E '^(UNCONFIRMED|REFUSED|pane-deliver):' <<<"${out}" | tail -1)"
-      why="${why:-$(tail -1 <<<"${out}")}"
+      # No tagged line must not end sib here (pipefail): show the last line.
+      why="$(grep -E '^(UNCONFIRMED|REFUSED|pane-deliver):' <<<"${out}" | tail -1 || true)"
+      why="${why:-$(tail -1 <<<"${out}")}"; why="${why:-no output}"
       delivery="${why#UNCONFIRMED: }"
       (( rc == 5 )) || delivery="not sent (pane-deliver exit ${rc}): ${why}"
     fi
