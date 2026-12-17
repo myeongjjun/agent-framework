@@ -1412,3 +1412,18 @@ SH
   [ "$status" -eq 5 ]
   [[ "$output" == *"prompt not sent (pane-deliver exit 1): no output"* ]] || false
 }
+
+# --- an unexpected failure names the failing command ---------------------------
+# bash 3.2 gives the line of the enclosing `case` as LINENO, so a line number
+# in the message sends the reader to the wrong place.
+
+@test "an unexpected failure prints the failing command and no line number" {
+  repo="$BATS_TEST_TMPDIR/repo"
+  git init -q "$repo"
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  cd "$repo"
+  run "$SIB" spawn bad-base --worktree --base no-such-ref --no-report --role do -- "task"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sib: spawn: unexpected failure (exit "*"): git worktree add -b "* ]] || false
+  [[ "$output" != *"at line"* ]] || false
+}

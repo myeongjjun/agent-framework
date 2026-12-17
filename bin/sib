@@ -332,7 +332,9 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
 # Last line of defence: no failure path may end sib without a reason on
 # stderr. Expected failures call die (with a message); this catches the rest.
-trap 'echo "sib: ${cmd:-?}: unexpected failure (exit $?) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
+# No line number: bash 3.2 (macOS) gives ${LINENO} of the enclosing `case`,
+# not of the failing command.
+trap 'echo "sib: ${cmd:-?}: unexpected failure (exit $?): ${BASH_COMMAND}" >&2' ERR
 
 case "${cmd}" in
 spawn)
