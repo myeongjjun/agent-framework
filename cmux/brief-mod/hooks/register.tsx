@@ -9,7 +9,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
-import type { AskRow, BoardRow, DeskView, Evals, Event, Gauge, Series, TodoItem } from '../types'
+import type { AskRow, BoardRow, DeskView, Evals, Event, Gauge, ReplyStatus, Series, TodoItem } from '../types'
 
 const PANE = 'desk'
 const desk = atom({ plugin: 'brief-nav', key: 'desk' } as const, null, { shape: 'desk-7' })
@@ -18,7 +18,7 @@ const pick = atom({ plugin: 'brief-nav', key: 'pick' } as const, 0, { shape: 'pi
 const SEP = '\u001e'
 // 가장 최근 데스크 문서와 TODO 파일을 한 번에 읽는다.
 // 문서 경로는 brief 에 묻는다: 세션의 cwd 가 바뀌어도(orch 가 cd 한 경우) 같은 문서를 읽어야 한다.
-const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" evals 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" decisions --json 2>/dev/null`
+const LOAD = `f=$("$HOME/.local/bin/brief" doc 2>/dev/null); printf '%s\\n' "Desk/\${f##*/}"; [ -n "$f" ] && cat "$f"; printf '\\n${SEP}\\n'; cat "$HOME/.cache/cmux/brief-plan.json" 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" board --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" answered 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" evals 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" decisions --json 2>/dev/null; printf '\n${SEP}\n'; "$HOME/.local/bin/brief" reply status --json 2>/dev/null`
 
 const SECTIONS: Record<string, 'decisions' | 'running' | 'standing' | 'finished' | 'shelf'> = {
   '결정 필요': 'decisions',
@@ -206,6 +206,33 @@ export function parseEvals(raw: string): Evals | null {
   }
 }
 
+// `brief reply status --json` 을 읽는다. 모양이 맞지 않으면 null(답 빚 줄을 그리지 않음).
+export function parseReplies(raw: string): ReplyStatus | null {
+  try {
+    const v = JSON.parse(raw) as any
+    if (!v || typeof v.owed !== 'number' || !Array.isArray(v.overdue)) return null
+    const o = v.oldest
+    const r = v.receive
+    return {
+      owed: v.owed, overdue: v.overdue.length, workHours: !!v.work_hours,
+      oldest: o && typeof o.ref === 'string' ? { ref: o.ref, from: String(o.from ?? ''), age: String(o.age ?? ''), title: String(o.title ?? '') } : null,
+      receive: r && typeof r.ok === 'boolean' ? { ok: r.ok, text: String(r.text ?? '') } : null,
+    }
+  } catch {
+    return null
+  }
+}
+
+// 띠의 답 빚 한 줄: 빚이 있거나 받기가 안 될 때만(빚 없고 받기 정상이면 그리지 않는다, R3).
+export function replyParts(r: ReplyStatus | null): { text: string; alert: boolean }[] {
+  if (!r || (r.owed === 0 && (!r.receive || r.receive.ok))) return []
+  const parts = [{ text: r.owed ? `답 빚 ${r.owed}건` : '답 빚 없음', alert: false }]
+  if (r.oldest) parts.push({ text: `가장 오래 ${r.oldest.age}${r.workHours ? '(근무 시간)' : ''} ${r.oldest.from}`.trim(), alert: false })
+  if (r.overdue) parts.push({ text: `기한 넘김 ${r.overdue}`, alert: true })
+  if (r.receive) parts.push({ text: r.receive.ok ? r.receive.text : `받기 안 됨: ${r.receive.text}`, alert: !r.receive.ok })
+  return parts
+}
+
 // 교체선 구간: 유지·수정·교체 가운데 어디인가.
 export const zone = (g: Gauge, value: number): 'keep' | 'revise' | 'replace' =>
   value >= g.replace ? 'replace' : value > g.keep ? 'revise' : 'keep'
@@ -234,11 +261,11 @@ export const verbOf = (text: string): '답' | '직접' | '고름' =>
 
 // 데스크 문서의 위 블록(지금 상태)과 타임라인의 최신 몇 줄을 읽는다.
 export function parseDesk(raw: string): DeskView {
-  const [docPart = '', planPart = '', boardPart = '', answeredPart = '', evalsPart = '', decisionsPart = ''] = raw.split(SEP)
+  const [docPart = '', planPart = '', boardPart = '', answeredPart = '', evalsPart = '', decisionsPart = '', repliesPart = ''] = raw.split(SEP)
   const lines = docPart.split('\n')
   const view: DeskView = {
     file: (lines.shift() ?? '').trim(), updated: '', now: '',
-    decisions: [], asks: null, decisionPanels: [], backlog: 0, running: [], standing: [], finished: [], shelf: [], recent: [], todo: [], board: [], answered: [], evals: null,
+    decisions: [], asks: null, decisionPanels: [], backlog: 0, running: [], standing: [], finished: [], shelf: [], recent: [], todo: [], board: [], answered: [], evals: null, replies: null,
   }
   let section = ''
   let timeline = false
@@ -308,6 +335,7 @@ export function parseDesk(raw: string): DeskView {
     view.board = []
   }
   view.evals = parseEvals(evalsPart)
+  view.replies = parseReplies(repliesPart)
   try {
     const state = JSON.parse(decisionsPart)
     const asks = parseAsks(state.rows ?? state.decisions)
@@ -468,6 +496,7 @@ export const register: Register = on => {
     )
     const first = worse[0]
     const LETTERS = 'abcdefg'
+    const owe = replyParts(view.replies)
 
     return (
       <Box flexDirection="column">
@@ -492,6 +521,14 @@ export const register: Register = on => {
           <Text wrap="truncate-end" color="error">
             {`▲ ${first.label} ${fmt(first.today)}`}
             <Text dimColor>{` 어제 ${fmt(first.prev)}${worse.length > 1 ? ` · 나빠진 지표 ${worse.length - 1}개 더` : ''}`}</Text>
+          </Text>
+        )}
+        {owe.length > 0 && (
+          <Text wrap="wrap">
+            <Text bold color={owe.some(p => p.alert) ? 'error' : 'suggestion'}>✉ </Text>
+            {owe.map((p, k) => (
+              <Text key={`owe-${k}`} color={p.alert ? 'error' : undefined} bold={p.alert}>{`${k ? ' · ' : ''}${p.text}`}</Text>
+            ))}
           </Text>
         )}
         {dec && (

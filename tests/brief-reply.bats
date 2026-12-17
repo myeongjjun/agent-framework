@@ -145,3 +145,64 @@ closed() { grep -q close-surface "$STUB/calls" 2>/dev/null; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"묶인 답 빚이 없습니다"* ]] || false
 }
+
+age() {  # move the debt's arrival back by $2 seconds
+  python3 - "$HOME/.local/share/cmux/replies.json" "$1" "$2" <<'PY'
+import json, sys
+p, ref, sec = sys.argv[1], sys.argv[2], int(sys.argv[3])
+s = json.load(open(p))
+for r in s["items"]:
+    if r["ref"] == ref:
+        r["at"] -= sec
+json.dump(s, open(p, "w"))
+PY
+}
+
+@test "reply status: the band's line counts debts, ages the oldest, and drops an answered one" {
+  owe
+  python3 "$BRIEF" reply owe mail-0002 --cmd "$HOME/bin/answer" --from bob --subject "second"
+  age "$REF" 5400
+  run python3 "$BRIEF" reply status --json
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"owed": 2'* ]] || false
+  [[ "$output" == *'"ref": "mail-0001"'*'"age": "1시간 30분"'* ]] || false
+  [[ "$output" == *'"overdue": []'* ]] || false
+  [[ "$output" == *'"receive": null'* ]] || false
+  python3 "$BRIEF" reply "$REF" rejected "not ours"
+  run python3 "$BRIEF" reply status
+  [[ "$output" == "답 빚 1건 · 가장 오래 "* ]] || false
+}
+
+@test "reply status: an overdue debt goes to patrol once as reply_overdue" {
+  export BRIEF_REPLY_DUE_HOURS=4
+  owe
+  python3 "$BRIEF" patrol --read >/dev/null  # the desk has read patrol once
+  age "$REF" 18000
+  run python3 "$BRIEF" reply status --json
+  [[ "$output" == *'"overdue": ["mail-0001"]'* ]] || false
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"reply_overdue"'*'"id":"mail-0001"'*'답 기한 넘김(5시간, 기한 4시간)'* ]] || false
+  python3 "$BRIEF" reply status --json >/dev/null
+  python3 "$BRIEF" patrol >/dev/null
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" != *reply_overdue* ]] || false
+}
+
+@test "reply status: only working hours count toward the age and the deadline" {
+  export BRIEF_REPLY_DUE_HOURS=4 BRIEF_WORK_HOURS="1-7 00:00-00:00"
+  owe
+  age "$REF" 36000
+  run python3 "$BRIEF" reply status --json
+  [[ "$output" == *'"work_s": 0'* ]] || false
+  [[ "$output" == *'"overdue": []'* ]] || false
+}
+
+@test "reply status: the receive check's first line, and its failure" {
+  printf '#!/bin/sh\necho "받기 정상"\n' > "$HOME/bin/rc-ok"
+  printf '#!/bin/sh\necho "꺼져 있음"; exit 1\n' > "$HOME/bin/rc-bad"
+  chmod +x "$HOME/bin/rc-ok" "$HOME/bin/rc-bad"
+  BRIEF_RECEIVE_CHECK="$HOME/bin/rc-ok" run python3 "$BRIEF" reply status
+  [ "$output" = "답 빚 없음 · 받기 정상" ]
+  BRIEF_RECEIVE_CHECK="$HOME/bin/rc-bad" run python3 "$BRIEF" reply status --json
+  [[ "$output" == *'"ok": false, "text": "꺼져 있음"'* ]] || false
+}

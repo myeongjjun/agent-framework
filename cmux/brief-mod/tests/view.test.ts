@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { band, DOC, harness, pane, RECORD_DOC } from './desk-doc'
 import { keyFindings, lines, paint, recordVisible, show } from './view'
-import { recIndex, sessionOf, stripMd } from '../hooks/register'
+import { parseReplies, recIndex, replyParts, sessionOf, stripMd } from '../hooks/register'
 
 // Run before showing a brief-mod change: `claude plugin test cmux/brief-mod` prints the band and
 // the whole Desk pane as drawn (the lower sections a test pane cannot scroll to), and fails when a
@@ -158,4 +158,35 @@ test('the painter cuts a truncate-end Text with an ellipsis and wraps a wrap Tex
   const long = 'ㄱ'.repeat(10) + ' 다음 낱말'
   expect(paint({ type: 'Text', props: { wrap: 'truncate-end' }, children: [long] }, 12)).toEqual(['ㄱㄱㄱㄱㄱ…'])
   expect(paint({ type: 'Text', props: { wrap: 'wrap' }, children: ['가나 다라 마바'] }, 6)).toEqual(['가나', '다라', '마바'])
+})
+
+// The answer-debt line: `brief reply status --json` is the 7th part of the load.
+const REPLIES = (v: unknown) => DOC() + '\n\u001e\n{}\n\u001e\n' + JSON.stringify(v)
+const OWED = {
+  owed: 2, overdue: ['mail-1'], due_hours: 4, work_hours: true,
+  oldest: { ref: 'mail-1', from: 'peer', work_s: 18000, age: '5시간', panel: '', title: '' },
+  receive: { ok: true, text: '받기 정상', at: 0 },
+}
+
+test('view check: the band shows the answer-debt line, red when one is overdue', async ($, on) => {
+  harness(on, [], { exitCode: 0, stdout: REPLIES(OWED), stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await band($, 80)
+  const tree = (await ui.drawn()) as any
+  const out = show('band, two answers owed, one overdue (80 columns)', tree, 'band')
+  console.log(out)
+  expect(out).toContain('✉ 답 빚 2건 · 가장 오래 5시간(근무 시간) peer · 기한 넘김 1 · 받기 정상')
+  expect(keyFindings(tree, 'band')).toEqual([])
+  await ui.unmount()
+})
+
+test('answer-debt line: hidden when nothing is owed and receiving works; shown when receiving fails', () => {
+  const none = parseReplies(JSON.stringify({ ...OWED, owed: 0, overdue: [], oldest: null }))
+  expect(replyParts(none)).toEqual([])
+  const down = parseReplies(JSON.stringify({ ...OWED, owed: 0, overdue: [], oldest: null, receive: { ok: false, text: '꺼져 있음' } }))
+  expect(replyParts(down).map(p => p.text)).toEqual(['답 빚 없음', '받기 안 됨: 꺼져 있음'])
+  expect(replyParts(down)[1]?.alert).toBe(true)
+  expect(parseReplies('')).toBeNull()
+  const one = parseReplies(JSON.stringify({ ...OWED, owed: 1, overdue: [], receive: null }))
+  expect(replyParts(one).map(p => p.text)).toEqual(['답 빚 1건', '가장 오래 5시간(근무 시간) peer'])
 })

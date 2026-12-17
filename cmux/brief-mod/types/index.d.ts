@@ -20,6 +20,16 @@ export type EvalDue = { name: string; due: string; status: string }
 export type Gauge = { name: string; label: string; metric: string; days: number; keep: number; revise: [number, number]; replace: number }
 export type Evals = { members: number; overdue: EvalDue[]; soon: EvalDue[]; gauges: Gauge[] }
 
+// `brief reply status --json`: 밖에서 온 요청의 답 빚. 띠의 한 줄(빚 수, 가장 오래된 나이, 기한 넘김, 받기).
+export type ReplyStatus = {
+  owed: number
+  oldest: { ref: string; from: string; age: string; title: string } | null
+  overdue: number
+  workHours: boolean
+  // 받기 확인 명령의 결과. 이 기기에 확인 명령이 없으면 null.
+  receive: { ok: boolean; text: string } | null
+}
+
 // 데스크 문서(Desk/YYMMDD.md)의 위 블록과 TODO 목록.
 export type DeskView = {
   file: string
@@ -43,6 +53,8 @@ export type DeskView = {
   answered: string[]
   // 명부의 평가 상태. 읽지 못하면 null.
   evals: Evals | null
+  // 답 빚 한 줄. 읽지 못하면 null(줄을 그리지 않음).
+  replies: ReplyStatus | null
 }
 
 declare module 'claude-code' {
