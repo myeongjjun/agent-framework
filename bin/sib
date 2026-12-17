@@ -19,13 +19,18 @@
 # sibling gets a new workspace. These let a
 # caller put work where it belongs instead of dumping every sibling into the
 # base session's pane (see /dispatch workspace targeting).
+# A workspace holds one task, not one folder: its panes may start in
+# different folders. `--task <name>` joins the open workspace of that task
+# (a live sibling recorded with it, or a workspace titled <name>), else opens
+# a new workspace titled <name>. Without --task a sibling takes the task of
+# the workspace it joins; a sibling in a new workspace is its own task (slug).
 # The desk's workspace (the one a `claude --agent orch` process runs in) is
-# never split: a default spawn from it goes to the workspace rooted at the
-# workdir, else to a new workspace; `--workspace <desk's>` is refused.
+# never split: a default spawn from it opens a new workspace (one task, not
+# one folder); `--workspace <desk's>` is refused.
 #
 # Subcommands:
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
-#             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
+#             [--workdir <path>] [--workspace <id|ref> | --new-workspace] [--task <name>]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
 #             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
 #     --read <dir>        a folder the task only reads (repeatable; the start
@@ -48,7 +53,9 @@
 #                         Codex has no agent definitions: put the role in the brief.
 #     --plugin-dir <dir>  claude only: load that plugin dir (the desk's /go /ping ...).
 #     --name <title>      with --new-workspace: the workspace title (default
-#                         `sib-<slug>`; the desk uses its "☀ Desk" title).
+#                         the task name, else `sib-<slug>`; the desk uses its "☀ Desk" title).
+#     --task <name>       the task this session belongs to: joins the workspace
+#                         that holds it, else a new one titled <name>.
 #     --new-workspace needs no caller pane, so a non-pane caller (the morning
 #     brief automation) starts its agent through sib too.
 #     --root  marks a new-root task (design or direction talk, a first look at a
@@ -207,18 +214,53 @@ is_desk_ws() {
           | select($i == $w or $r == $w) | select(($D | index([$i])) or ($D | index([$r]))) ]
       | length > 0' <<<"${js}" 2>/dev/null)" == true ]]
 }
-# A workspace other than the desk's whose cwd is directory $1: its ref (or id).
-# Empty when there is none or the list cannot be read.
-workspace_for_dir() {
+# Workspaces hold tasks, not folders (12-18: one workspace per repo mixed
+# unrelated tasks as splits; one per session was refused too). A task is
+# named by `--task <name>`; a sibling without one inherits the task of the
+# workspace it joins, else its slug is its task. `task=` in the state file
+# records it, and the lookups below read it back.
+# The `workspace:N` ref of workspace $1 (an id or a ref), lower-cased; $1
+# itself when the list cannot be read. State files hold refs, callers ids.
+ws_key() {
+  local w; w="$(tr '[:upper:]' '[:lower:]' <<<"$1")"
+  if command -v jq >/dev/null 2>&1; then
+    local r; r="$(cmux workspace list --json 2>/dev/null | jq -r --arg w "${w}" \
+      '[.workspaces[]? | select(((.id // "") | ascii_downcase) == $w or ((.ref // "") | ascii_downcase) == $w) | .ref][0] // empty' 2>/dev/null)" || r=""
+    [[ -n "${r}" ]] && { tr '[:upper:]' '[:lower:]' <<<"${r}"; return 0; }
+  fi
+  echo "${w}"
+}
+# The task of the siblings recorded in workspace $1; empty when none says.
+task_of_ws() {
+  local key f t; key="$(ws_key "$1")"
+  for f in "${STATE_DIR}"/state/*.env; do
+    [[ -f "${f}" ]] || continue
+    [[ "$(ws_key "$(state_get "${f}" workspace)")" == "${key}" ]] || continue
+    t="$(state_get "${f}" task)"
+    [[ -n "${t}" ]] && { echo "${t}"; return 0; }
+  done
+  return 0
+}
+# The open workspace (not the desk's) that holds task $1: the workspace of a
+# live sibling recorded with task=$1, else one titled $1 or sib-$1. Empty
+# when there is none: the task then gets a new workspace.
+workspace_for_task() {
+  local f ws s
+  for f in "${STATE_DIR}"/state/*.env; do
+    [[ -f "${f}" && "$(state_get "${f}" task)" == "$1" ]] || continue
+    ws="$(state_get "${f}" workspace)"; s="$(state_get "${f}" surface)"
+    [[ -n "${ws}" && -n "${s}" ]] || continue
+    is_desk_ws "${ws}" && continue
+    surface_alive "${s}" "${ws}" && { echo "${ws}"; return 0; }
+  done
   command -v jq >/dev/null 2>&1 || return 0
-  local dir js id ref cwd
-  dir="$(cd "$1" && pwd -P)" || return 0
-  js="$(cmux workspace list --json 2>/dev/null)" || return 0
-  while IFS=$'\t' read -r id ref cwd; do
-    [[ -n "${cwd}" && -d "${cwd}" && "$(cd "${cwd}" && pwd -P)" == "${dir}" ]] || continue
+  local id ref
+  while IFS=$'\t' read -r id ref; do
     is_desk_ws "${id}" || { [[ -n "${ref}" ]] && is_desk_ws "${ref}"; } && continue
     echo "${ref:-${id}}"; return 0
-  done < <(jq -r '.workspaces[]? | [(.id // ""), (.ref // ""), (.current_directory // "")] | @tsv' <<<"${js}" 2>/dev/null)
+  done < <(cmux workspace list --json 2>/dev/null | jq -r --arg t "$1" \
+      '.workspaces[]? | select(.title == $t or .title == ("sib-" + $t)) | [(.id // ""), (.ref // "")] | @tsv' 2>/dev/null)
+  return 0
 }
 
 # Drop the state file of a sibling whose pane is gone (closed by `brief done`,
@@ -366,7 +408,7 @@ spawn)
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
-  agent_def=""; plugin_dir=""; ws_name=""; reads=()
+  agent_def=""; plugin_dir=""; ws_name=""; reads=(); task=""
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
@@ -375,6 +417,7 @@ spawn)
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
     --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
+    --task)             shift; task="${1:?--task needs a task name}" ;;
     --read)             shift; reads+=("${1:?--read needs a path}") ;;
     --yolo)             yolo=1 ;;
     --base)             shift; base="${1:?--base needs branch}" ;;
@@ -391,6 +434,7 @@ spawn)
   esac; shift || true; done
   [[ -n "${target_ws}" ]] && (( new_ws )) && die "--workspace and --new-workspace are mutually exclusive"
   [[ -n "${ws_name}" ]] && (( ! new_ws )) && die "--name titles a new workspace; use it with --new-workspace"
+  [[ -z "${task}" || "${task}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--task must be a plain name (letters, digits, . _ -): ${task}"
   # Every placement but --new-workspace splits a pane of the caller's
   # workspace (or adopts one), so it needs the caller to be a cmux pane.
   (( new_ws )) || need_cmux
@@ -400,7 +444,7 @@ spawn)
   desks=""
   (( new_ws )) || desks="$(desk_workspaces)"
   if [[ -n "${target_ws}" ]] && is_desk_ws "${target_ws}"; then
-    die "refusing to split the desk's workspace (${target_ws}): the desk keeps its workspace to itself. Use --new-workspace, or --workspace of a workspace rooted at the workdir"
+    die "refusing to split the desk's workspace (${target_ws}): the desk keeps its workspace to itself. Use --task <name>, --new-workspace, or --workspace of the task's workspace"
   fi
   if [[ "${agent}" == "codex" ]]; then
     [[ -n "${agent_def}" ]] && die "--agent is claude-only: codex has no agent definitions (put the role in the brief)"
@@ -616,24 +660,35 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     [[ -n "$2" ]] && echo "$2" >&2
     die "cannot add a pane to workspace $1 — it may have no room for another split; close a pane there, or use --new-workspace"
   }
-  # Place the sibling pane. Three modes:
-  #   default        — split the caller's current workspace
-  #   --workspace W  — split an already-open workspace W
-  #   --new-workspace— create a dedicated workspace rooted at start_dir
-  # In the first two, pick_split chooses which pane to halve; when every
-  # pane is too small to halve, the sibling gets a new workspace instead.
-  # A default spawn whose caller workspace is the desk's (the caller is the
-  # desk, or a pane started there) goes to a workspace rooted at the workdir,
-  # else to a new workspace.
-  if (( ! new_ws )) && [[ -z "${target_ws}" ]] && is_desk_ws "${CMUX_WORKSPACE_ID}"; then
-    target_ws="$(workspace_for_dir "${start_dir}")"
+  # Place the sibling pane. A workspace holds one task, wherever its
+  # panes' folders are (12-18). Modes:
+  #   --new-workspace — a dedicated workspace rooted at start_dir
+  #   --workspace W   — split the open workspace W
+  #   --task T        — split the workspace that holds task T, else open a
+  #                     new workspace titled T
+  #   default         — split the caller's workspace (same task as the
+  #                     caller), whatever the workdir; from the desk, whose
+  #                     workspace is never split, a new workspace
+  # When every pane is too small to halve, the sibling gets a new workspace.
+  if (( ! new_ws )) && [[ -z "${target_ws}" ]] && [[ -n "${task}" ]]; then
+    target_ws="$(workspace_for_task "${task}")"
     if [[ -n "${target_ws}" ]]; then
-      echo "  the caller's workspace is the desk's — placing the sibling in workspace ${target_ws} (rooted at ${start_dir})" >&2
+      echo "  task ${task} — placing the sibling in its workspace ${target_ws}" >&2
     else
-      echo "  the caller's workspace is the desk's — opening a new workspace (none is rooted at ${start_dir})" >&2
+      echo "  task ${task} — opening a new workspace (no open workspace holds it)" >&2
       new_ws=1
     fi
   fi
+  if (( ! new_ws )) && [[ -z "${target_ws}" ]] && is_desk_ws "${CMUX_WORKSPACE_ID}"; then
+    echo "  the caller's workspace is the desk's — opening a new workspace for task ${slug} (--task <name> joins an open task)" >&2
+    new_ws=1
+  fi
+  # A sibling without --task belongs to the task of the workspace it joins.
+  if [[ -z "${task}" ]] && (( ! new_ws )); then
+    task="$(task_of_ws "${target_ws:-${CMUX_WORKSPACE_ID}}")"
+  fi
+  if [[ -z "${ws_name}" && -n "${task}" ]]; then ws_name="${task}"; fi
+  task="${task:-${slug}}"
   slot=""
   if (( ! new_ws )); then
     ws="${target_ws:-${CMUX_WORKSPACE_ID}}"
@@ -708,7 +763,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     echo "workspace_managed=${new_ws}";
     echo "spawner_surface=${spawner_surface}";
     echo "spawner_workspace=${spawner_workspace}";
-    echo "model=${model}"; echo "kind=${kind}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
+    echo "model=${model}"; echo "kind=${kind}"; echo "task=${task}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
   # Atomic: a concurrent `sib list` must never read a half-written file
   # (an empty surface= reads as "pane gone" and the state was pruned).
   mv -f "${STATE_DIR}/state/.${slug}.env.tmp" "${STATE_DIR}/state/${slug}.env"
@@ -855,13 +910,13 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
 
 list)
   shopt -s nullglob
-  printf '%-16s %-8s %-12s %s\n' SLUG AGENT SURFACE WORKTREE
+  printf '%-16s %-8s %-12s %-20s %s\n' SLUG AGENT SURFACE TASK WORKTREE
   for f in "${STATE_DIR}"/state/*.env; do
     case "$(prune_if_dead "$f" grace)" in
       pruned) echo "  (pruned $(basename "$f" .env): pane gone)" >&2; continue ;;
     esac
     ( load_state "$f"; st=$(surface_alive "${surface}" "${workspace}" && echo up || echo dead)
-      printf '%-16s %-8s %-12s %s (%s)\n' "$slug" "$agent" "$surface" "$worktree" "$st" )
+      printf '%-16s %-8s %-12s %-20s %s (%s)\n' "$slug" "$agent" "$surface" "$(state_get "$f" task)" "$worktree" "$st" )
   done
   ;;
 

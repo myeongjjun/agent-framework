@@ -248,10 +248,8 @@ On `UNCONFIRMED` (exit 5), report it as is and attach a screen snapshot
 
 ## Relationship to other skills
 
-- **`/dispatch`** — spawns NEW panes. Its Step 3b ("find a workspace
-  already rooted at the workdir") calls
-  `pane-resolve.sh --cwd <workdir>`: `MATCH:0` is the only case where
-  `--new-workspace` is justified. /pane-msg never spawns.
+- **`/dispatch`** — spawns NEW panes, placed by task (`sib spawn
+  --task`), not by a workspace's cwd. /pane-msg never spawns.
 - **`pane-deliver.sh` is the one deliverer** (one control path,
   `docs/agent-control-one-path.md` §5 step 3). `sib spawn` sends its first
   prompt through it (inline, `--queue`), `sib send <slug>` execs it (no

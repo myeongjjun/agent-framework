@@ -75,7 +75,11 @@ thing.
    Put the re-measure day in your schedule and report the number on that day.
    You MUST pass `sib spawn --role do|hand-off|improve` with every brief.
    The role says whether the session does the task, passes it on, or fixes the process behind it.
-   `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
+   `sib` refuses to split your own workspace. A workspace holds one task, wherever its panes' folders are.
+   When work comes from an open task, you MUST place it with `sib spawn --task <that task>`.
+   Such work is a brief note, a follow-up, a review or push prep.
+   The task name is the origin session's task (the TASK column of `sib list`) or its ticket key.
+   A task with no origin gets a new workspace: omit `--task`, or pass its ticket key.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
    (`/dispatch --root`), which makes the brief's first line `Kind: root`. Do not type the marker by hand.
