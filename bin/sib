@@ -27,7 +27,19 @@
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
-#             [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
+#             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
+#     --read <dir>        a folder the task only reads (repeatable; the start
+#                         dir stays its one write folder). Claude gets
+#                         `--add-dir <dir>`, so reading it needs no permission
+#                         prompt. Codex gets no flag: its sandbox already reads
+#                         the whole disk, and its --add-dir grants write.
+#                         Claude adds only a folder it already trusts (or
+#                         one the trust allowlist below pre-trusts): any other
+#                         would open a trust dialog at start, so sib leaves
+#                         it out and says so.
+#                         Either way the brief gets a `Folders (from sib):` line
+#                         that names the write folder and the read folders.
+#                         Not enforced: an added dir is writable for Claude too.
 #     --effort <level>    reasoning effort, same flag for both agents
 #                         (claude --effort <level> / codex -c model_reasoning_effort=<level>).
 #                         Without it the agent's own config decides.
@@ -278,6 +290,17 @@ trust_allowlisted() {
   fi
   rm -f "${tmp}"
 }
+# Exit 0 when Claude already trusts the physical dir $1 or a parent of it
+# (hasTrustDialogAccepted in ~/.claude.json covers everything below). A
+# `--add-dir` folder without that trust opens a trust dialog at start.
+claude_trusted() {
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+  command -v jq >/dev/null 2>&1 && [[ -f "${cfg}" ]] || return 1
+  jq -e --arg d "$1" '[(.projects // {}) | to_entries[]
+      | select(.value.hasTrustDialogAccepted == true) | .key as $k
+      | select($k == $d or ($d | startswith(($k | rtrimstr("/")) + "/")))]
+      | length > 0' "${cfg}" >/dev/null 2>&1
+}
 # Codex: a [projects."<dir>"] table with trust_level = "trusted" in config.toml.
 # An existing table for the dir is left alone (an explicit "untrusted" stays).
 # Echoes: "already" | "added" | nothing (not eligible / could not write).
@@ -343,7 +366,7 @@ spawn)
   agent="claude"; yolo=0
   base="HEAD"; do_worktree=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
-  agent_def=""; plugin_dir=""; ws_name=""
+  agent_def=""; plugin_dir=""; ws_name=""; reads=()
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
@@ -352,6 +375,7 @@ spawn)
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
     --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
+    --read)             shift; reads+=("${1:?--read needs a path}") ;;
     --yolo)             yolo=1 ;;
     --base)             shift; base="${1:?--base needs branch}" ;;
     --worktree)         do_worktree=1 ;;
@@ -522,6 +546,32 @@ ${prompt}"
     start_dir="${wt}"
   fi
   [[ -d "${start_dir}" ]] || die "start dir does not exist: ${start_dir}"
+  # Read folders (--read): absolute paths, a leading ~ expanded (a brief's
+  # `Reads: ~/x` line arrives unexpanded). See the usage text for the flags.
+  read_dirs=()
+  for d in ${reads[@]+"${reads[@]}"}; do
+    # shellcheck disable=SC2088  # matching a literal ~, not expanding one
+    if [[ "${d}" == "~" || "${d}" == "~/"* ]]; then d="${HOME}${d#\~}"; fi
+    [[ -d "${d}" ]] || die "--read dir does not exist: ${d}"
+    d="$(cd "${d}" && pwd -P)"
+    read_dirs+=("${d}")
+    [[ "${agent}" == "claude" ]] || continue
+    # Claude asks to trust an --add-dir folder it has no trust for, and the
+    # boot would wait on that dialog: pre-trust it when allowlisted, as for
+    # the start dir; otherwise leave the flag out and say so.
+    read_trust="$(trust_allowlisted "${d}")"
+    if [[ "${read_trust}" == added ]]; then echo "  pre-trusted read dir ${d} (allowlisted in ${SIB_TRUST_FILE})" >&2; fi
+    if [[ -n "${read_trust}" ]] || claude_trusted "${d}"; then
+      agent_cmd+=" --add-dir $(printf %q "${d}")"
+    else
+      echo "  --read ${d}: Claude does not trust it yet and would ask at start, so it is not added (the session still reads it by absolute path, with the usual permission check). Trust it once in a session there, or list it in ${SIB_TRUST_FILE}." >&2
+    fi
+  done
+  if (( ${#read_dirs[@]} )) && [[ -n "${prompt}" ]]; then
+    prompt="${prompt}
+
+Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}. Put them in your done-report as one line \`folders: writes <dir>; reads <dir> ...\`."
+  fi
   # An explicit --model wins; otherwise an installed picker may choose one.
   [[ -z "${model}" ]] && model="$(pick_model "${agent}" "${start_dir}" "${kind}")"
   # Same flag for both agents: claude --model <m> / codex -m <m>.
