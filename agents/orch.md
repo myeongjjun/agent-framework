@@ -70,6 +70,7 @@ thing.
 2. If one exists: `brief send <panel> "<context and goal>"`. Otherwise start a new session the
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
+   When the task reads folders outside its workdir, the brief MUST carry a `Reads: <dir> [<dir> ...]` line; /dispatch passes each as `sib spawn --read`.
    When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
