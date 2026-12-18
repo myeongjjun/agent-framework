@@ -213,7 +213,11 @@ desk_session() {  # session A is the desk; morning-brief.sh is stubbed to record
   answer 52 290000; desk_session
   run python3 "$BRIEF" warm-compact
   [[ "$(body)" == "데스크 인계 시작: Task A · 291,000토큰 · 마지막 응답 52분 전" ]] || false
-  for _ in 1 2 3 4 5 6 7 8 9 10; do grep -qx "morning --handover" "$STUB/calls" && break; sleep 0.2; done; grep -qx "morning --handover" "$STUB/calls"
+  # The handover script runs detached (Popen), so its call lands after warm-compact returns.
+  # Under a loaded parallel run starting it can take seconds: poll up to 30 s, done as soon as it lands.
+  end=$((SECONDS + 30))
+  until grep -qx "morning --handover" "$STUB/calls" 2>/dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.1; done
+  grep -qx "morning --handover" "$STUB/calls"
   grep -q '"reason": "idle"' "$HOME/.cache/cmux/brief-events.jsonl"
   run python3 "$BRIEF" warm-compact
   [ "$(body)" = "압축할 세션 없음" ]
