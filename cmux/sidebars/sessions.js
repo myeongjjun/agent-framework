@@ -235,7 +235,8 @@ function headerText(list) {
 // 설명이 아래 줄 모양이면 그림으로 그린다(사람이 읽는 글 그대로이고, 줄마다 따로 읽는다).
 //   오늘 $44 · 78.4M · 갱신 11:23                              → 오늘 합계(갱신이 5분 넘게 멈추면 그렇다고 쓴다)
 //   <한도> 32% · 창 29% 지남 · 소진 14:31 (리셋 28분 전) · 리셋 15:00 → 계기판(채움 = 사용률, 눈금 = 창에서 지난 비율)
-//     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강
+//     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강. 사용률이 USED_RED% 이상이면 속도와 상관없이 빨강이고,
+//     소진 시각이 없으면 옆 글이 리셋 시각("12-22 리셋")이 된다
 //   <이름> 한도 도달                                          → 사용률 없이 한도에 닿았다는 것만 아는 곳: 빨간 한 줄(막대 없음)
 //   시간별 $ (0~23시): 0 0 … 29.7 15.7 …                     → 오늘 시간별 막대 24칸(지금 시각 칸은 파랑)
 //   pane별 오늘 $: 5724e91d 1.3 · …                          → 오늘 많이 쓴 세션 TOP_N 줄(누르면 그 pane 으로)
@@ -245,6 +246,17 @@ const summaryWs = computed(() => (data.workspaces() ?? []).find((w) => String(w.
 const SEV = { red: "#FF453A", orange: "#FF9F0A", none: "#0A84FF" };
 const STALE_MIN = 5;
 const TOP_N = 3;
+// 사용률이 이만큼이면 소진 예상과 상관없이 빨강이다: 속도 경고는 증가가 멈추면 꺼지지만, 남은 양이 적다는 사실은 그대로다.
+// 색은 올리기만 한다(속도 경고가 이미 빨강·주황이면 그대로 둔다).
+const USED_RED = 90;
+// 옆 글도 바꾼다: 거의 다 써서 사용을 줄이면 "1시간 증가 없음"이 되는데, 그때 쓸모 있는 말은 언제 다시 쓸 수 있는지(리셋)다.
+// 남은 양은 사용률 숫자가 이미 말한다. 글을 다른 줄 길이로 두어 막대가 눌리지 않게 리셋은 날짜 또는 시각 하나만 쓴다.
+// 소진 시각이 나와 있으면 그것이 더 쓸모 있으므로 둔다.
+function withUsedFloor(m) {
+  if (m.used < USED_RED) return m;
+  const eta = /소진|리셋/.test(m.eta) || !m.reset ? m.eta : m.reset.split(" ")[0] + " 리셋";
+  return { ...m, sev: "red", eta };
+}
 
 function parseCard(desc) {
   const c = { today: null, meters: [], out: [], hours: null, panes: [], rest: [] };
@@ -257,7 +269,7 @@ function parseCard(desc) {
       const at = eta.match(/^소진 (\S+)/);
       c.meters.push({
         label: m[1], used: Math.min(100, +m[2]), pace: Math.min(100, +m[3]),
-        eta: at ? at[1] + " 소진" : eta,
+        eta: at ? at[1] + " 소진" : eta, reset: m[5],
         sev: /리셋 [\d.]+일 전/.test(eta) ? "red" : /리셋 .+ 전/.test(eta) ? "orange" : "none",
       });
     } else if ((m = line.match(/^(\S+) 한도 도달$/))) {
@@ -295,7 +307,9 @@ function localCard(u, epoch) {
 }
 const card = computed(() => {
   const desc = summaryWs()?.description;
-  return desc ? parseCard(desc) : localCard(USAGE, data.clock()?.epoch ?? 0);
+  const c = desc ? parseCard(desc) : localCard(USAGE, data.clock()?.epoch ?? 0);
+  c.meters = c.meters.map(withUsedFloor);
+  return c;
 });
 const fmtCost = (v) => "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 

@@ -122,3 +122,19 @@ card() { node "$HARNESS" "$TPL" '{"at":0,"items":[]}' "$1" "$2" '[]' '{}' "${3-$
   [[ "$output" == *'"meters":[]'* ]] || false
   [[ "$output" == *'Claude 5h 리셋됨 · 새 값 대기'* ]] || false
 }
+
+@test "a meter at 90% or more is red whatever its pace says; the pace warning still sets the colour below that, and the text names the reset" {
+  feed='[{"id":"S","title":"📊 usage","description":"Codex 97% · 창 49% 지남 · 1시간 증가 없음 · 리셋 12-20 19:16\nWeekly 29% · 창 40% 지남 · 소진 12-20 (리셋 2.1일 전) · 리셋 12-22\nSession 39% · 창 20% 지남 · 소진 22:57 (리셋 1시간 전) · 리셋 23:57\n5h 89% · 창 80% 지남 · 여유 · 리셋 15:00","tabs":[],"agents":[]}]'
+  run card "$feed" 1100
+  [[ "$output" == *'"label":"Codex","used":97,'*'"eta":"12-20 리셋"'*'"sev":"red"'* ]] || false
+  [[ "$output" != *'증가 없음'* ]] || false
+  [[ "$output" == *'"label":"Weekly","used":29,'*'"sev":"red"'* ]] || false
+  [[ "$output" == *'"label":"Session","used":39,'*'"sev":"orange"'* ]] || false
+  [[ "$output" == *'"label":"5h","used":89,'*'"sev":"none"'* ]] || false
+  local='{"at":1000,"today":null,"meters":[{"label":"Codex 7d","used":92,"pace":49,"eta":"12-20 리셋","sev":"none","resets_at":5000}],"notes":[]}'
+  run card "$(ws idle idle)" 1100 "$local"
+  [[ "$output" == *'"label":"Codex 7d","used":92,'*'"eta":"12-20 리셋","sev":"red"'* ]] || false
+  local='{"at":1000,"today":null,"meters":[{"label":"Codex 7d","used":95,"pace":49,"eta":"19:16 소진","sev":"orange","resets_at":5000}],"notes":[]}'
+  run card "$(ws idle idle)" 1100 "$local"
+  [[ "$output" == *'"eta":"19:16 소진","sev":"red"'* ]] || false
+}
