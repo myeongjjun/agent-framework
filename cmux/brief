@@ -247,6 +247,9 @@
                             일 없음' 답, 사용자가 끝내라고 한 뒤의 보고 다음, 사용자 입력 없이 BRIEF_HELD_MIN(기본 60)분
                             넘게 열린 구간. 닫힌 세션의 구간과 지금 열린 세션(오늘만)을 함께 보이고 board 에도 줄이 있다.
                             사용자가 끝내라고 한 뒤의 not-ready 는 일이 남은 채 닫음으로 세지 않는다.
+                            auto-park(warm-compact 가 보관하고 닫음)의 답 없는 질문·not-ready 도, 선반 카드가 질문을
+                            들고 있거나 brief decisions 에 그 카드의 기록이 있으면 세지 않는다. 세션이 고친 미커밋
+                            파일은 마지막 `brief report` 가 그 파일을 적지 않았으면 그대로 `!` 다.
   brief recount-reviews <데스크 대화 기록.jsonl>... [--day YYYY-MM-DD] [--apply]
                             닫기가 실패해(`brief done --verified` 는 검토를 받았지만 pane 은 다른 명령이 닫음) 검토 없이
                             닫힌 것으로 남은 기록을 다시 센다. 데스크 대화 기록에서 출력에 '완료:'·'닫기 실패'가 남은
@@ -3052,9 +3055,10 @@ AUDIT = os.path.join(HOME, ".cache/cmux/brief-audit.json")  # 닫힘 기록별 �
 DONE_REPORT = re.compile(r"done-report:?\s*\**\s*(not-ready|ready|parked)\b(?!\s*\|\s*not-ready)")  # 요청의 틀(ready|not-ready)은 빼고
 COMMIT_OUT = re.compile(r"^\[[^\]\s]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] ", re.M)
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-AUDIT_V = 5  # 판정 규칙이 바뀌면 올린다: 캐시의 옛 판정을 다시 한다(2: 끝났는데 열어 둠, 질문·not-ready 오탐 수정,
+AUDIT_V = 6  # 판정 규칙이 바뀌면 올린다: 캐시의 옛 판정을 다시 한다(2: 끝났는데 열어 둠, 질문·not-ready 오탐 수정,
 #           3: 입력 상태 없이 찍은 입력 칸의 글은 프롬프트 제안일 수 있어 남은 일로 세지 않음,
-#           4: 선택 대화상자의 줄과 좁은 칸의 '…' 는 친 글이 아님, 5: parked 보고는 ready 처럼 본다)
+#           4: 선택 대화상자의 줄과 좁은 칸의 '…' 는 친 글이 아님, 5: parked 보고는 ready 처럼 본다,
+#           6: auto-park 의 질문·not-ready 는 선반 카드와 brief decisions 로 옮겨진 것으로 본다)
 UNSENT_NOTE = re.compile(r"보내지 않은 글 ['\"‘“]([^'\"’”]+)['\"’”]")
 
 
@@ -3334,14 +3338,57 @@ def audit_one(rec):
     if cloud:
         notes.append("클라우드 동기화 폴더는 git 으로 보지 않음")
     git = ([f"세션이 고친 파일 미커밋 {len(dirty)}"] if dirty else []) + ([f"세션의 커밋 미push {len(unpushed)}"] if unpushed else [])
+    card = parked_card(rec)
+    if card:  # auto-park: the questions and the not-ready remainder moved to the card and `brief decisions`
+        moved = [r for r in reasons if r.startswith(("마지막 보고가 not-ready", "답 없는 질문"))]
+        reasons = [r for r in reasons if r not in moved]
+        notes += [f"{r} → 선반 카드 {card}·brief decisions 로 옮김(auto-park)" for r in moved]
     if rep in ("ready", "parked"):  # parked: 사용자가 미룬 새 뿌리 일, 남은 것은 선반 카드에 있다
         notes += git  # 보고가 대조를 거쳤으면 push·남긴 파일은 사용자에게 넘긴 것이다(L14)
+    elif card and git and not unpushed and report_names(rec, dirty):
+        notes += [g + " (보고가 그 파일을 넘김)" for g in git]
     else:
         reasons += git
     verdict = "left" if reasons else ("ok" if rep or info.get("stale") else "unreported")
     return {"panel": rec.get("panel"), "at": rec.get("at"), "title": rec.get("title"), "by": "desk" if rec.get("verified") else "user",
             "verdict": verdict, "report": rep, "reasons": reasons, "notes": notes, "files": dirty[:5], "unpushed": unpushed,
             "held": [[int(a), int(b)] for a, b in info["held"]], "v": AUDIT_V}
+
+
+AUTO_PARK_NOTE = re.compile(r"^auto-park: .*shelf card (\S+)")
+
+
+def parked_card(rec):
+    """The shelf card name of an auto-park close (`warm-compact` parked the idle session, then closed it) whose
+    open questions live on: the card is still on the shelf and lists questions, or `brief decisions` holds records
+    of it. Such a close is valid: the questions wait in the card and the decisions, not in the closed pane.
+    12-18: the audit marked 9 of 13 auto-parked panes as closed with work left, and the morning audit would
+    have reopened them, undoing the park and re-writing their caches. None for any other close."""
+    m = AUTO_PARK_NOTE.match(rec.get("verified") or "")
+    if not m:
+        return None
+    name = m.group(1)
+    card = next((c for c in shelf_cards() if c["name"] == name), None)
+    if not card:
+        return None
+    try:
+        recorded = any(r.get("card") == name for r in load_decisions()["items"])
+    except SystemExit:
+        recorded = False
+    return name if card["asks"] or recorded else None
+
+
+def report_names(rec, files):
+    """True when the pane's last `brief report` before the close names every one of these files."""
+    panel, at, text = (rec.get("panel") or "").lower(), rec.get("at") or time.time(), ""
+    for line in tail(LEDGER, 2_000_000) if os.path.exists(LEDGER) else []:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if (r.get("panel") or "").lower() == panel and r.get("at", 0) <= at:
+            text = r.get("text") or ""
+    return bool(text) and all(os.path.basename(f) in text for f in files)
 
 
 def audit_key(rec):

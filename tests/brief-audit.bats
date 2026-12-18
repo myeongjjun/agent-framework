@@ -592,3 +592,45 @@ PY
   run python3 "$BRIEF" recount-reviews "$HOME/desk.jsonl"
   [[ "$output" == *"다시 셈 0건"* ]] || false
 }
+
+# An auto-park close (`brief warm-compact` parked the idle session to a shelf card, then closed it).
+parked_close() {
+  mkdir -p "$HOME/.local/share/cmux/shelf"
+  printf '# Task A\n- 상태: parked · 올린 날: 12-18\n- 열린 질문:\n  - Ship it now?\n- 다음 한 걸음: x\n' \
+    > "$HOME/.local/share/cmux/shelf/261218-task-a.md"
+  closed "auto-park: 답을 기다리는 기록된 질문, shelf card 261218-task-a"
+}
+
+@test "audit: an auto-park whose question lives on in the shelf card is a valid close; without the card it is 'left'" {
+  transcript <<EOF
+$(line assistant 2026-11-19T01:00:00Z '[{"type":"text","text":"done-report: not-ready | remaining: your answer"}]')
+$(line assistant 2026-11-19T01:01:00Z '[{"type":"text","text":"Ship it now?"}]')
+EOF
+  parked_close
+  run python3 "$BRIEF" audit --json
+  [ "$(echo "$output" | verdict)" = "ok" ]
+  [[ "$output" == *"선반 카드 261218-task-a"* ]] || false
+  run python3 "$BRIEF" closed
+  [[ "$output" != "! "* ]]
+  rm "$HOME/.local/share/cmux/shelf/261218-task-a.md"
+  run python3 "$BRIEF" audit --json --fresh
+  [ "$(echo "$output" | verdict)" = "left" ]
+}
+
+@test "audit: an auto-park leaves the session's uncommitted file 'left' unless its last report named the file" {
+  echo x > "$repo/mine.txt"
+  transcript <<EOF
+$(line assistant 2026-11-19T01:00:00Z "[{\"type\":\"tool_use\",\"name\":\"Write\",\"input\":{\"file_path\":\"$repo/mine.txt\",\"content\":\"x\"}}]")
+$(line assistant 2026-11-19T01:01:00Z '[{"type":"text","text":"done-report: not-ready | remaining: your answer\nShip it now?"}]')
+EOF
+  parked_close
+  run python3 "$BRIEF" audit --json
+  [ "$(echo "$output" | verdict)" = "left" ]
+  [[ "$output" == *"세션이 고친 파일 미커밋 1"* ]] || false
+  [[ "$output" != *'"마지막 보고가 not-ready"'* ]] || false   # only the file is left; the not-ready moved to the card
+  python3 -c "import json,time; print(json.dumps({'at': time.time() - 60, 'panel': 'AAAA-PANEL', 'title': 'Task A',
+    'text': 'done-report: not-ready | uncommitted: mine.txt (waits on the answer)'}))" >> "$HOME/.cache/cmux/brief-ledger.jsonl"
+  run python3 "$BRIEF" audit --json --fresh
+  [ "$(echo "$output" | verdict)" = "ok" ]
+  [[ "$output" == *"보고가 그 파일을 넘김"* ]] || false
+}
