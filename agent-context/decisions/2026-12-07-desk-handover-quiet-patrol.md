@@ -38,6 +38,14 @@ A measured day of desk transcripts showed where the tokens went:
      scheduled handover has settled (`BRIEF_HANDOVER_SETTLE_MIN`, default 3)
      or the desk has been idle past `BRIEF_HANDOVER_IDLE_MIN` (default 50,
      below the one-hour cache lifetime; 0 turns it off).
+   - Amended 2026-12-18: `brief warm-compact` also checks the idle desk on its
+     5-minute launchd clock. Patrol wakes the desk only when it has rows, so
+     a quiet desk was never handed over. When the desk context is at least
+     `BRIEF_HANDOVER_IDLE_TOKENS` (default 120000) and its last answer is
+     `BRIEF_HANDOVER_IDLE_MIN` old, the tool hands over once per answer.
+     The token floor keeps a fresh desk from a handover every hour.
+     warm-compact never compacts the desk. A handover held until the cache
+     cools logs one "missed" line.
    - It never hands over while the desk works or has unsent input.
    - The handover runs `morning-brief.sh --handover`: close the old desk
      pane, start a new desk through `sib spawn --agent orch` with
@@ -88,6 +96,7 @@ A measured day of desk transcripts showed where the tokens went:
 
 - [ADR-003](./2026-11-13-cmux-session-desk-l1.md) — desk in L1 (amended)
 - [ADR-007](./2026-11-20-brief-report-desk-address.md) — reports reach the desk at send time
-- `cmux/brief` (`quiet_event`, `handover_due`, `start_handover`, `handover_cmd`, `desk_usage`),
+- `cmux/brief` (`quiet_event`, `handover_due`, `start_handover`, `handover_cmd`, `desk_usage`,
+  `desk_idle_handover` in `warm_compact`),
   `cmux/morning-brief.sh --handover`, `cmux/handover-brief.md`, `agents/orch.md` (Patrol, Morning step 9, Handover)
-- Tests: `tests/brief-patrol-quiet.bats`, `tests/morning-brief.bats`
+- Tests: `tests/brief-patrol-quiet.bats`, `tests/morning-brief.bats`, `tests/brief-warm-compact.bats`
