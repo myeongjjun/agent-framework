@@ -349,3 +349,36 @@ cmux_working() { sed -i.bak 's/"state":"idle","session_id":"sid-a"/"state":"work
   [[ "$output" == *"working 상태"* ]] || false
   ! closed
 }
+
+# 12-18: a pane closed by `brief done` left its sib own worktree (worktree_managed=2) behind; only `sib kill` removed it.
+own_worktree_sib() {  # a sib state file for an own-worktree sibling, and a `sib` stub that logs its call and env
+  mkdir -p "$HOME/.local/share/sib/state"
+  printf 'slug=w2\nsurface=surface:7\nworktree_managed=%s\nworktree_root=%s\n' "$1" "$HOME/repo/.sib/worktrees/w2" \
+    > "$HOME/.local/share/sib/state/w2.env"
+  export BRIEF_SIB="$HOME/bin/sib"
+  cat > "$BRIEF_SIB" <<'SH'
+#!/usr/bin/env bash
+echo "sib $* XDG=$XDG_DATA_HOME EXTRA=$SIB_EXTRA_PATH" >> "$STUB/sib-calls"
+echo "kept w2 $HOME/repo/.sib/worktrees/w2"
+SH
+  chmod +x "$BRIEF_SIB"
+}
+
+@test "12-18 own worktree: brief done runs sib prune after the close and names a dirty worktree it keeps" {
+  own_worktree_sib 2
+  report ready
+  run python3 "$BRIEF" done "$A" --verified "commit seen, tree clean"
+  [ "$status" -eq 0 ]
+  closed
+  grep -qx "sib prune XDG=$HOME/.local/share EXTRA=$HOME/bin" "$STUB/sib-calls"
+  [[ "$output" == *"sib: kept w2 $HOME/repo/.sib/worktrees/w2"* ]] || false
+}
+
+@test "12-18 own worktree: with no own-worktree sib, brief done does not call sib" {
+  own_worktree_sib 0
+  report ready
+  run python3 "$BRIEF" done "$A" --verified "commit seen, tree clean"
+  [ "$status" -eq 0 ]
+  closed
+  [ ! -e "$STUB/sib-calls" ]
+}

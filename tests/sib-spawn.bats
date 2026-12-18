@@ -1644,3 +1644,50 @@ shared_tree_setup() {
   [ -f "$TOP/.sib/worktrees/second/wip.txt" ]
   [[ "$output" == *"kept worktree"* ]]
 }
+
+# 12-18: a pane closed by `brief done` or by hand left the own worktree and
+# its state behind; only `sib kill` removed them. `sib prune` (run by brief
+# when a pane closes) removes a clean one and keeps a dirty one.
+@test "sib prune removes the clean own worktree of a closed pane, keeps its branch and drops its state" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  surf="$(sed -n 's/^surface=//p' "$STATE/second.env")"
+  touch "${CMUX_STUB_LOG}.closed-${surf}"
+  touch -t 202001010000 "$STATE/second.env"   # past the one-minute spawn grace
+  run "$SIB" prune
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"pruned second"* ]] || false
+  [ ! -e "$TOP/.sib/worktrees/second" ]
+  [ ! -f "$STATE/second.env" ]
+  git -C "$WORKDIR" show-ref --verify --quiet refs/heads/sib/second
+}
+
+@test "sib prune keeps a dirty own worktree of a closed pane, and its state, and names it" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  surf="$(sed -n 's/^surface=//p' "$STATE/second.env")"
+  echo wip > "$TOP/.sib/worktrees/second/wip.txt"
+  touch "${CMUX_STUB_LOG}.closed-${surf}"
+  touch -t 202001010000 "$STATE/second.env"
+  run "$SIB" prune
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"kept second $TOP/.sib/worktrees/second"* ]] || false
+  [ -f "$TOP/.sib/worktrees/second/wip.txt" ]
+  [ -f "$STATE/second.env" ]
+}
+
+@test "sib prune leaves the own worktree of a live pane alone" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  touch -t 202001010000 "$STATE/second.env"
+  run "$SIB" prune
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ -d "$TOP/.sib/worktrees/second" ]
+  [ -f "$STATE/second.env" ]
+}

@@ -75,6 +75,7 @@
 #     `## Language` / `- Reply language:`) sets one: the session talks to the
 #     user in that language whatever language the brief is in.
 #   sib list          (also prunes state of panes that are gone)
+#   sib prune         (state of panes that are gone; a clean own worktree goes, its branch stays; prints `pruned <slug>` / `kept <slug> <dirty worktree>`)
 #   sib send <slug> [--queue] <text...>  (the spawner of a --worktree sibling always queues)
 #   sib kill <slug> [--keep-worktree]
 #   sib trusted <dir>  (exit 0 when <dir> is in the pre-trust allowlist; writes nothing)
@@ -272,10 +273,30 @@ workspace_for_task() {
   return 0
 }
 
+# Remove the own worktree (worktree_managed=2) of state file $1 when it is
+# clean; keep its branch sib/<slug>, which may still need merging. A dirty tree
+# (uncommitted or untracked files) stays: `git worktree remove` without --force
+# refuses it. Exit 0 when removed. Messages go to stderr: callers capture stdout.
+release_own_worktree() {
+  local f="$1" slug wt main
+  slug="$(state_get "$f" slug)"
+  wt="$(state_get "$f" worktree_root)"; : "${wt:=$(state_get "$f" worktree)}"
+  main="$(git -C "${wt}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  main="${main%/.git}"
+  if [[ -n "${main}" ]] && git -C "${main}" worktree remove "${wt}" 2>/dev/null; then
+    echo "  removed worktree ${wt}; branch sib/${slug} kept" >&2
+    return 0
+  fi
+  echo "  kept worktree ${wt} (uncommitted changes, or git refused); branch sib/${slug} kept" >&2
+  return 1
+}
+
 # Drop the state file of a sibling whose pane is gone (closed by `brief done`,
 # by hand, or by a cmux restart) — otherwise state/ only ever grows and a dead
-# slug blocks re-spawning under the same name. A sib-managed worktree is never
-# removed here: that state is kept so `sib kill <slug>` can clean it up.
+# slug blocks re-spawning under the same name. An own worktree
+# (worktree_managed=2) goes with it when clean; a dirty one and its state stay,
+# so `sib kill <slug>` can clean up later. A /collab worktree
+# (worktree_managed=1) is never removed here: its caller merges it first.
 # Prints "pruned" / "kept-worktree" / nothing (alive or cmux unreachable).
 prune_if_dead() {
   local f="$1" surface workspace worktree_managed
@@ -290,7 +311,10 @@ prune_if_dead() {
   # Only trust "dead" when cmux itself answers — a broken socket must not
   # wipe the state of live siblings.
   cmux workspace list >/dev/null 2>&1 || return 0
-  if (( worktree_managed )); then echo kept-worktree; else rm -f "$f"; echo pruned; fi
+  if (( worktree_managed == 2 )); then
+    if release_own_worktree "$f"; then rm -f "$f"; echo pruned; else echo kept-worktree; fi
+  elif (( worktree_managed )); then echo kept-worktree
+  else rm -f "$f"; echo pruned; fi
 }
 
 # Pre-trust allowlisted start dirs so a sibling does not stop at the agent's
@@ -1039,6 +1063,21 @@ list)
   done
   ;;
 
+prune)
+  # Sweep the siblings whose pane is gone (`brief` runs this when a pane
+  # closes): drop their state, remove clean own worktrees (branches kept),
+  # and name each dirty own worktree that stays. Exit 0 either way.
+  shopt -s nullglob
+  for f in "${STATE_DIR}"/state/*.env; do
+    s="$(state_get "$f" slug)"; : "${s:=$(basename "$f" .env)}"
+    case "$(prune_if_dead "$f" grace)" in
+      pruned) echo "pruned ${s}" ;;
+      kept-worktree) w="$(state_get "$f" worktree_root)"; : "${w:=$(state_get "$f" worktree)}"
+                     echo "kept ${s} ${w}" ;;
+    esac
+  done
+  ;;
+
 send)
   slug="${1:?sib send <slug> [--queue] <text>}"; shift
   queue_flag=""
@@ -1096,14 +1135,7 @@ kill)
   if (( worktree_managed == 2 )) && (( ! keep_wt )); then
     # An own-worktree sibling (one working tree, one live sibling): its
     # branch holds the session's work, so it stays; a dirty tree stays too.
-    wt_root="$(state_get "$f" worktree_root)"; : "${wt_root:=${worktree}}"
-    main_top="$(git -C "${wt_root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-    main_top="${main_top%/.git}"
-    if [[ -n "${main_top}" ]] && git -C "${main_top}" worktree remove "${wt_root}" 2>/dev/null; then
-      echo "  removed worktree ${wt_root}; branch sib/${slug} kept"
-    else
-      echo "  kept worktree ${wt_root} (uncommitted changes, or git refused); branch sib/${slug} kept" >&2
-    fi
+    release_own_worktree "$f" || true
   elif (( worktree_managed )) && (( ! keep_wt )); then
     git worktree remove --force "${worktree}" 2>/dev/null || true
     git branch -D "sib/${slug}" 2>/dev/null || true

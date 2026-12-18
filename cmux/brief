@@ -2555,6 +2555,7 @@ def _patrol(read, inp=None):
             elif cur["state"] not in ("working", "unknown") and (old["state"] == "working" or old["at"] != cur["at"]):
                 st["pending"][panel + ":turn_ended"] = {"panel": panel, "title": cur["title"], "what": "turn_ended", "at": now}
                 log_event("turn_ended", panel, cur["title"])
+        closed_any = False
         for panel, old in st["snap"].items():
             if panel not in snap and panel.lower() != desk:
                 st["pending"] = {k: v for k, v in st["pending"].items() if v["panel"] != panel}
@@ -2570,6 +2571,10 @@ def _patrol(read, inp=None):
                     ev["desk_session"] = True
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
+                closed_any = True
+        if closed_any:  # 손으로 닫힌 pane 도: 깨끗한 sib 자기 worktree 를 지운다(변경이 남은 것은 닫힘 대조에 git 사실로 남는다)
+            with contextlib.suppress(Exception):
+                sib_prune()
     decision_events = reconcile_decisions(st, data, ss, now, read)
     with contextlib.suppress(Exception):  # 답 빚 기한: 알리지 못해도 순찰은 계속한다(다음 순찰이 다시 본다)
         reply_alerts(st, now)
@@ -4323,6 +4328,31 @@ def close_check(s):
     return out
 
 
+def sib_prune():
+    """닫힌 pane 의 sib 자기 worktree(worktree_managed=2)를 정리한다: `sib prune` 이 깨끗한 것은 지우고 가지 sib/<slug> 는
+    남기며, 커밋 안 한 변경이 있는 것은 그대로 둔다. 그런 sib 상태가 없으면 sib 를 부르지 않는다.
+    sib 의 줄(`pruned <slug>` / `kept <slug> <worktree>`)과 지운 worktree 줄을 돌려준다. 실패해도 닫기는 이어 간다."""
+    try:
+        own = any("worktree_managed=2" in open(os.path.join(SIB_STATE, n)).read().split()
+                  for n in os.listdir(SIB_STATE) if n.endswith(".env"))
+    except OSError:
+        return []
+    if not own:
+        return []
+    sib = os.environ.get("BRIEF_SIB") or next((p for p in (  # BRIEF_SIB: 시험용 재정의
+        os.path.join(SRC_DIR, "..", "bin", "sib"), os.path.join(HOME, ".local/bin/sib")) if os.access(p, os.X_OK)), "sib")
+    env = dict(os.environ)
+    if SIB_STATE.endswith(os.path.join("sib", "state")):  # sib 가 같은 상태 폴더를 보게 한다
+        env["XDG_DATA_HOME"] = os.path.dirname(os.path.dirname(SIB_STATE))
+    if os.path.basename(CMUX) == "cmux" and not env.get("SIB_EXTRA_PATH"):  # sib 가 같은 cmux 를 부르게 한다
+        env["SIB_EXTRA_PATH"] = os.path.dirname(CMUX)
+    try:
+        r = subprocess.run([sib, "prune"], capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [l.strip() for l in (r.stdout + r.stderr).splitlines() if "worktree" in l or l.startswith("kept ")]
+
+
 def close_session(s, force, note=None):
     """세션의 pane 을 닫고 기록을 남긴다. 닫지 않았으면 이유(문자열)를 돌려준다."""
     own = s["panel"].lower() == os.environ.get("CMUX_PANEL_ID", "").lower()  # 세션이 스스로 닫는 경우
@@ -4343,6 +4373,8 @@ def close_session(s, force, note=None):
             why += " (검토 기록은 남김: 이 pane 을 다른 명령으로 닫아도 검토 거친 닫힘으로 셉니다)"
         return why
     log_closed(s, note, True, check=snap)
+    for line in sib_prune():  # 닫힌 sib 의 깨끗한 자기 worktree 는 지우고, 변경이 남은 것은 그 경로를 알린다
+        print("sib: " + line)
     return None
 
 

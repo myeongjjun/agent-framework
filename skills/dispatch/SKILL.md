@@ -1,9 +1,10 @@
 ---
 name: dispatch
-version: 0.11.0
+version: 0.12.0
 description: >
-  Spawn a scoped sibling agent session via `sib` (cmux pane, shared
-  working tree — no worktree by default), placing it in the workspace
+  Spawn a scoped sibling agent session via `sib` (cmux pane; the caller's
+  working tree, or its own git worktree on branch sib/<slug> when another
+  live sib already works in that tree), placing it in the workspace
   of its task (one workspace per task, not per folder or per session). The skill derives slug +
   worker + mode and executes immediately — interactive by default (only
   an explicit fire-and-forget signal overrides), never prompting.
@@ -32,9 +33,10 @@ edit `agent-context/` directly).
 
 `/dispatch` spawns a sibling cmux pane that runs Claude (or Codex). The
 sibling picks up a bounded, free-form task and the base session keeps
-running. By default the sibling shares the caller's working directory
-(no worktree, no branch), and it is placed in **the workspace of its
-task**. A workspace holds one task; its panes may start in different
+running. The sibling starts in the caller's working directory, and it is
+placed in **the workspace of its task**. One git working tree holds one
+live sibling: when another live sib already works in that tree, sib gives
+the new sibling its own worktree (see "Integration model"). A workspace holds one task; its panes may start in different
 folders. Work that continues the caller's task joins the caller's
 workspace, even in another folder; an unrelated task gets its own
 workspace, even in the same folder.
@@ -46,16 +48,18 @@ executes this skill. Treat elided-subject Korean (e.g., `/dispatch 해서
 a non-existent user-side path.
 
 **Backend**: `bin/sib` (L1, deployed to `~/.local/bin/sib`). `/dispatch`
-uses sib's default — no worktree, because the dispatched sibling is still
-*one* agent doing the work. Worktree isolation is a /collab concern (two
-agents same task), not a dispatch concern.
+uses sib's default. The sibling shares the caller's tree while no other
+live sib works there. Otherwise sib cuts an own worktree, so two sessions
+never share one branch. `--worktree` (two agents, one task) stays a
+/collab concern.
 
 Use this skill when:
 
 - The current session needs to keep running while a sibling agent picks up a
   bounded scoped task
 - The work is single-agent — one sibling continues from the same
-  working tree without competing with the base session
+  working tree, or from its own worktree when another sib already works
+  there
 
 Do not use this skill for:
 
@@ -83,8 +87,9 @@ Do not use this skill for:
   the desk, the "split the caller" row of Step 3c does not apply. sib
   enforces this rule: a default spawn from the desk opens a new workspace,
   and `--workspace <desk's>` is refused.
-- Do not pass `--worktree` to sib — that's reserved for /collab. A
-  dispatched sibling shares the target directory's working tree.
+- Do not pass `--worktree` to sib — that's reserved for /collab.
+- Do not pass `--shared` unless the user asks for one shared tree. Without
+  it, sib isolates a sibling whose tree another live sib already uses.
 - Never pass `--no-report`. sib appends the completion contract by
   default: the sibling stays inside its task, hands findings outside it
   to the desk with `brief note`, and when finished sends a
@@ -318,7 +323,10 @@ rc=$?
 
 `sib spawn` then:
 
-1. Resolves the start dir (workdir → caller PWD; worktree wins if set)
+1. Resolves the start dir (workdir → caller PWD; worktree wins if set).
+   When another live sib works in that git tree, the start dir becomes
+   `<repo>/.sib/worktrees/<slug>` on a new branch `sib/<slug>`, cut from
+   the repo's default branch (`--base` overrides)
 2. Places the pane per the placement flag (split caller / split named
    workspace / the task's workspace, opened and titled `<task>` when none
    is open)
@@ -326,7 +334,7 @@ rc=$?
    `--add-dir` per `--read` folder)
 4. Persists state to `~/.local/share/sib/state/<slug>.env` (slug, agent,
    surface, workspace, worktree, workdir, worktree_managed,
-   workspace_managed, task)
+   worktree_root, workspace_managed, task)
 5. Waits up to ~30 s for the agent's own input box (marker at line
    start, plus claude's input-box rule line — a shell prompt's `❯` does
    not count), types the task — with the completion contract appended
@@ -384,23 +392,48 @@ On failure, sib's error message is printed verbatim. Common cases:
 - `failed to create pane` / `failed to split workspace` — cmux state
   issue, inspect with `cmux list-workspaces`
 - `start dir does not exist` — workdir typo; re-resolve Step 3
+- `branch sib/<slug> exists` / `worktree exists` — an earlier own
+  worktree of that slug is still there; pick another slug, or merge and
+  delete the old branch first
 
 ## Integration model
 
-Because the sibling shares the target directory's working tree and
-current branch, there is **no promote step** — the sibling's commits land
-on the same branch, exactly like a second engineer pushing to the same
-checkout.
+sib picks one of two models at spawn time.
 
-Implications:
+**Shared tree** — no other live sib works in the target git tree (or the
+caller passed `--shared`). The sibling works on the tree's current
+branch. There is **no promote step**: its commits land on that branch,
+like a second engineer at the same checkout.
 
 - The base session sees the sibling's commits as soon as they land.
-- If the sibling and the base touch overlapping files concurrently,
-  expect the usual git lock / file-conflict ergonomics — coordinate by
-  topic or hand off the file before the sibling starts.
-- If the work needs to be reviewable as a separate branch (PR,
-  audit-trail), spawn through `/collab` instead — that pattern owns
-  worktree isolation and has the cross-review + merge workflow.
+- If the sibling and the base touch the same files at once, expect the
+  usual git lock and file conflicts. Split the work by topic first.
+
+**Own worktree** — another live sib already works in that tree (12-18: two
+sessions in one tree shared a branch, and one session's commit leaked into
+the other's PR). sib then:
+
+- creates `<repo>/.sib/worktrees/<slug>` on branch `sib/<slug>`, cut from
+  the repo's default branch, never from the shared tree's HEAD;
+- tells the sibling in its brief to commit there and to name the branch
+  in its done-report;
+- records `worktree_managed=2` in the state file.
+
+The work comes back by merge: the user or the desk runs
+`agent-promote.sh <slug>` from the repo.
+
+When the pane closes, the worktree is handled the same way however it
+closed (`sib kill`, `brief done`, or by hand; `brief` runs `sib prune`
+when it sees the pane close):
+
+| Worktree at close | What happens |
+|---|---|
+| Clean (nothing uncommitted or untracked) | The worktree is removed and the state file dropped. Branch `sib/<slug>` stays for the merge. |
+| Dirty | The worktree and the state file stay. `sib prune` prints `kept <slug> <path>`; `sib kill <slug>` retries after the work is committed. |
+
+If the work must be reviewed as a separate branch by two agents (PR,
+cross-review), spawn through `/collab` instead. That pattern owns
+`--worktree` and has the cross-review and merge workflow.
 
 ## Relationship to other skills
 
@@ -413,6 +446,9 @@ Implications:
   `sib spawn`.
 - **`sib kill <slug>`**: explicit teardown when a sibling is done. For a
   `--new-workspace` sibling, this closes the whole dedicated workspace.
+  A clean own worktree goes with it; its branch stays.
+- **`sib prune`**: drop the state of panes that are gone, and remove
+  their clean own worktrees. `brief` runs it when a pane closes.
 
 ## Notes
 
