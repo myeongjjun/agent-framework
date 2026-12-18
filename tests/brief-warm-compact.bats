@@ -12,6 +12,7 @@ setup() {
   mkdir -p "$HOME/.claude/projects/p" "$HOME/bin" "$HOME/.cache/cmux"
   export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_DESK_PANEL="$DESK" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK"
   export BRIEF_DELIVER="$HOME/bin/pane-deliver" STUB="$HOME/stub" BRIEF_TRANSCRIPT_WAIT=0; mkdir -p "$STUB"
+  export BRIEF_AUTO_PARK_NOTICE=0  # the close comes at the tick after the notice; tests run the ticks back to back
   state idle
   cat > "$BRIEF_CMUX" <<'EOF'
 #!/usr/bin/env bash
@@ -142,6 +143,8 @@ PY
   answer 46 30000 ephemeral_1h_input_tokens "Pushed? No, left unpushed. Push now?"
   report ready
   run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "보관 예고: Task A · 보고 ready · 마지막 응답 46분 전" ]
+  run python3 "$BRIEF" warm-compact
   [[ "$(body)" == "보관하고 닫음: Task A · 보고 ready · 마지막 응답 46분 전 · 카드 "* ]] || false
   card=$(ls "$HOME/.local/share/cmux/shelf/"*.md)
   grep -q '상태: parked' "$card"
@@ -170,17 +173,18 @@ PY
   ! ls "$HOME/.local/share/cmux/shelf/"*.md 2>/dev/null || false
 }
 
-@test "auto-park: a recorded question parks a clean session; uncommitted work with no report keeps it open" {
+@test "auto-park: a recorded question parks a clean session after a report; with no report since the input it stays open" {
   git init -q "$HOME/repo" && echo x > "$HOME/repo/f"
   sed -i '' "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
   answer 50 90000 ephemeral_1h_input_tokens "Which one?"
   CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Wiki or more tests?" --option wiki --option tests --recommendation wiki >/dev/null
   run python3 "$BRIEF" warm-compact --dry-run
-  [[ "$(body)" == "압축 대상: Task A"* ]] || false
+  [[ "$(body)" == "보관 보류 (보고 뒤 사용자 입력 "*$'\n'"압축 대상: Task A"* ]] || false
   report not-ready
   run python3 "$BRIEF" warm-compact --dry-run
   [[ "$(body)" == "보관 대상: Task A · 답을 기다리는 기록된 질문 · 마지막 응답 50분 전" ]] || false
-  : > "$HOME/.cache/cmux/brief-ledger.jsonl"; rm "$HOME/repo/f"
+  rm "$HOME/repo/f"
+  python3 "$BRIEF" warm-compact >/dev/null  # the notice tick
   run python3 "$BRIEF" warm-compact
   [[ "$(body)" == "보관하고 닫음: Task A · 답을 기다리는 기록된 질문"* ]] || false
   grep -q 'Wiki or more tests?' "$(ls "$HOME/.local/share/cmux/shelf/"*.md)"
@@ -368,10 +372,53 @@ PY
   answer 50 90000
   printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q1","input":{"questions":[{"question":"Merge the shadow branch now?","options":[]}]}}]}}\n' "$(ago 50)" >> "$T"
   report not-ready
+  python3 "$BRIEF" warm-compact >/dev/null  # the notice tick
   run python3 "$BRIEF" warm-compact
   [[ "$(body)" == "보관하고 닫음: Task A · 보고 뒤 답을 기다리는 질문"* ]] || false
   grep -q 'Merge the shadow branch now?' "$(ls "$HOME/.local/share/cmux/shelf/"*.md)"
   echo '{"items":[]}' > "$STUB/current.json"
   run python3 "$BRIEF" decisions
   [[ "$output" == *"Merge the shadow branch now?"* ]] || false
+}
+
+@test "auto-park: the user spoke after the last report; a recorded question alone does not close the pane (12-18)" {
+  answer 120 90000; report ready 6000
+  answer 50 90000 ephemeral_1h_input_tokens "Delete the node? Or keep it?"   # the user's follow-up came after the report
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Delete the node?" --option delete --option keep --recommendation keep >/dev/null
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관 보류 (보고 뒤 사용자 입력 "*"): Task A · 답을 기다리는 기록된 질문"$'\n'"압축 넣음: Task A"* ]] || false
+  run python3 "$BRIEF" warm-compact --dry-run   # the hold is kept for this answer: no transcript re-read, no close
+  [[ "$(body)" != *"보관"* ]] || false
+  ! ls "$HOME/.local/share/cmux/shelf/"*.md 2>/dev/null || false
+  ! grep -q 'close-surface' "$STUB/calls" || false
+  ! grep -q 'notify' "$STUB/calls" || false
+}
+
+@test "auto-park: files the session edited stay uncommitted in another repo than its cwd; the pane stays open" {
+  git init -q "$HOME/repo" && git init -q "$HOME/other" && echo x > "$HOME/other/f.txt"
+  sed -i '' "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
+  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"%s"}}]}}\n' \
+    "$(ago 52)" "$HOME/other/f.txt" >> "$T"
+  answer 50 90000; report ready
+  run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "보관 보류 (세션이 고친 파일 미커밋 1): Task A · 보고 ready"* ]] || false
+  git -C "$HOME/other" add f.txt && git -C "$HOME/other" -c user.name=t -c user.email=t@t commit -qm x
+  run python3 "$BRIEF" warm-compact --dry-run
+  [ "$(body)" = "보관 대상: Task A · 보고 ready · 마지막 응답 50분 전" ]
+}
+
+@test "auto-park: the pane is told once before the close; the close waits BRIEF_AUTO_PARK_NOTICE seconds" {
+  answer 50 90000; report ready
+  BRIEF_AUTO_PARK_NOTICE=600 run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "보관 예고: Task A · 보고 ready · 마지막 응답 50분 전" ]
+  grep -qF "cmux [notify] [--workspace] [W1] [--surface] [$A] [--title] [곧 이 pane 을 보관하고 닫습니다]" "$STUB/calls"
+  grep -q '"park-notice"' "$HOME/.cache/cmux/brief-events.jsonl"
+  ! grep -q '^deliver' "$STUB/calls" || false   # no /compact in the notice tick
+  BRIEF_AUTO_PARK_NOTICE=600 run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "보관 예고 대기: Task A · 보고 ready · 마지막 응답 50분 전" ]
+  [ "$(grep -c '\[notify\]' "$STUB/calls")" = 1 ]
+  ! grep -q 'close-surface' "$STUB/calls" || false
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관하고 닫음: Task A · 보고 ready"* ]] || false
+  [ "$(grep -c '\[notify\]' "$STUB/calls")" = 1 ]
 }

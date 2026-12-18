@@ -367,6 +367,8 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   - `brief warm-compact` (launchd, every 5 minutes) compacts an idle large session once before its cache expires.
   - It also parks and closes a session that only waits on the user, at 45 idle minutes (no model turn).
   - Such a session has a ready or parked report after the last input, or a recorded `brief ask`.
+  - It holds a session whose user spoke after its last report, or whose edited files are uncommitted.
+  - It notifies the pane one tick before the close, so a close is never silent.
   - The desk MUST read the card (`brief shelf`) when the user asks about a session that left this way.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
 - `brief ledger --subscriber desk` — the reports since your last read, in full (text, cwd, title, panel,

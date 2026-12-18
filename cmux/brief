@@ -118,6 +118,9 @@
                             `brief ask` 로 기록한 질문이 있고 트리가 깨끗하거나 마지막 입력 뒤 보고가 있을 때, 또는
                             마지막 입력 뒤 보고가 있고 마지막 답이 묻는 말(글·선택 창)일 때(그 질문을 결정 기록으로 남김).
                             포커스·입력 칸에 글·백그라운드 작업·(기록된 질문 없는) 선택 창이면 보류한다.
+                            대화가 이어지는 중이면 보류한다: 마지막 보고 뒤 사용자가 그 pane 에 말했거나(기록된 질문만으로는
+                            닫지 않는다), 세션이 고친 파일이 어느 저장소에서든 미커밋일 때. 닫기 전에 그 pane 에 한 번
+                            알리고(보관 예고, 이벤트 park-notice) BRIEF_AUTO_PARK_NOTICE 초(기본 240) 뒤의 다음 주기에 닫는다.
                             데스크는 압축하지 않고, 문맥 12만 토큰 이상(BRIEF_HANDOVER_IDLE_TOKENS)으로
                             BRIEF_HANDOVER_IDLE_MIN(기본 50분) 쉬면 새 데스크로 인계한다(순찰 깨움이 없어도).
   brief card [--panel ID] [--hook]
@@ -3868,6 +3871,14 @@ def warm_compact(dry_run=False, now=None):
 
 
 AUTO_PARK_MIN = float(os.environ.get("BRIEF_AUTO_PARK_MIN", "45"))  # 0: off
+# Seconds between the pane's close notice and the close (the close comes at the first tick after it).
+AUTO_PARK_NOTICE = int(os.environ.get("BRIEF_AUTO_PARK_NOTICE", str(max(WARM_COMPACT_TICK - 60, 0))))
+
+
+def session_dirty(s):
+    """Files this session edited that are uncommitted now, in any repo (not only its cwd's)."""
+    info = session_until(s, None)
+    return git_left(info, s.get("cwd"))[0] if info else []
 
 
 def auto_park(s, f, done, focus, now, dry_run):
@@ -3879,7 +3890,13 @@ def auto_park(s, f, done, focus, now, dry_run):
       - a report came after the last input and its last answer asks the user (text or AskUserQuestion); park
         records that question as a decision.
     Never when the user looks at the pane, text is in its box, a background task runs, or (without a recorded
-    decision) a dialog is open. The card keeps the decisions and the last question (`brief park`).
+    decision) a dialog is open. Never in an ongoing conversation either: the user typed in the pane after the
+    session's last report (a recorded question alone is not enough), or files the session edited are uncommitted
+    in any repo (12-18: a pane was closed while its user was still talking to it; its cwd repo was clean, the
+    edits were in another one). These two holds read the transcript, so they are checked once per answer.
+    A close is never silent: the first qualifying tick only notifies the pane (like `brief done`'s focus notice);
+    the next tick, at least AUTO_PARK_NOTICE seconds later and with nothing new in the pane, parks and closes.
+    The card keeps the decisions and the last question (`brief park`).
     Returns (log lines, handled). When not handled (not qualified, or held), warm-compact goes on with it."""
     if AUTO_PARK_MIN <= 0:
         return [], False
@@ -3897,8 +3914,11 @@ def auto_park(s, f, done, focus, now, dry_run):
         asked = any(r["panel"] == panel for r in load_decisions()["items"])
     except SystemExit:
         asked = False
+    talking = bool(tt["input"]) and not after  # the user spoke after the last report (or there is none)
     if after and rec.get("state") in ("ready", "parked"):
         why = f"보고 {rec['state']}"
+    elif asked and talking:
+        why = "답을 기다리는 기록된 질문"
     elif asked and (after or not git_facts(s.get("cwd")).get("uncommitted")):
         why = "답을 기다리는 기록된 질문"
     elif after and tt["question"]:  # 12-18: a not-ready report ending in a question, never recorded with `brief ask`
@@ -3911,9 +3931,31 @@ def auto_park(s, f, done, focus, now, dry_run):
             else "선택 창" if not asked and input_state(s) == "dialog" else "")
     if hold:
         return [f"보관 보류 ({hold}): {who} · {why}"], False
+    if talking:
+        hold = f"보고 뒤 사용자 입력 {hhmm(tt['input'])}"
+    else:
+        dirty = session_dirty(s)
+        hold = f"세션이 고친 파일 미커밋 {len(dirty)}" if dirty else ""
+    if hold:  # holds until the session answers again: do not re-read the transcript every tick
+        if not dry_run:
+            done[key] = int(last)
+        return [f"보관 보류 ({hold}): {who} · {why}"], False
     line = f"{who} · {why} · 마지막 응답 {int(now - last) // 60}분 전"
     if dry_run:
         return ["보관 대상: " + line], True
+    nkey = "park-notice:" + (s.get("session") or s["panel"])
+    noted = done.get(nkey) or [0, 0]
+    if noted[0] != int(last):  # first qualifying tick: tell the pane, close on a later tick
+        done[nkey] = [int(last), int(now)]
+        cmux("notify", "--workspace", s["workspace"], "--surface", s["panel"], "--title", "곧 이 pane 을 보관하고 닫습니다",
+             "--body", f"{int(AUTO_PARK_MIN)}분 넘게 답을 기다려, 약 {max(AUTO_PARK_NOTICE, WARM_COMPACT_TICK) // 60}분 뒤 "
+                       "선반 카드에 보관하고 이 pane 을 닫습니다. 계속 쓰려면 입력 칸에 글을 쓰거나 말을 거세요: 그러면 닫지 "
+                       "않습니다. 닫힌 뒤에는 brief shelf open 으로 다시 엽니다.")
+        flash(s)
+        log_event("park-notice", s["panel"], who, why=why)
+        return ["보관 예고: " + line], True  # no /compact this tick: a compaction turn would void the notice
+    if now - noted[1] < AUTO_PARK_NOTICE:
+        return ["보관 예고 대기: " + line], True
     done[key] = int(last)
     buf = io.StringIO()
     try:
