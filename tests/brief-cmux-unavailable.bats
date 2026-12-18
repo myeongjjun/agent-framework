@@ -14,7 +14,9 @@ setup() {
   # No BRIEF_DESK_PANEL: `patrol --read` goes through second_desk() → desk_candidates() → sessions(),
   # the path that once died here.
   unset BRIEF_DESK_PANEL
-  export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK" BRIEF_CMUX_TIMEOUT=1
+  # A generous per-call timeout: under a loaded parallel run the bash stub alone can take over a
+  # second, and a 1-second limit turned an empty answer into a timeout. Only the hang test lowers it.
+  export BRIEF_CMUX="$HOME/bin/cmux" BRIEF_PATROL_MIN=0 CMUX_PANEL_ID="$DESK" BRIEF_CMUX_TIMEOUT=20
   export STUB="$HOME/stub"; mkdir -p "$STUB"
   session "$A" > "$STUB/current.json"
   echo '{"messages":[]}' > "$STUB/inbox.json"
@@ -70,9 +72,9 @@ pending() {  # a patrol line is waiting: snapshot, then a new session appears
 @test "patrol --read: cmux hangs → each call stops at the timeout, exit 4, patrol lines kept" {
   pending
   start=$(date +%s)
-  STUB_MODE=hang run python3 "$BRIEF" patrol --read
+  STUB_MODE=hang BRIEF_CMUX_TIMEOUT=1 run python3 "$BRIEF" patrol --read
   [ "$status" -eq 4 ]
-  [ $(( $(date +%s) - start )) -lt 15 ]
+  [ $(( $(date +%s) - start )) -lt 25 ]   # 3 untimed calls would take 90 s (the stub sleeps 30)
   [[ "$output" == *"exit 124"*"응답 없음"* ]] || false
   [[ "$output" != *Traceback* ]] || false
   grep -q "$B:new" "$HOME/.cache/cmux/brief-patrol.json"
