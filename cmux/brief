@@ -233,6 +233,7 @@
                             (그 사이 새로 닫힌 것은 다음 --unreported 에 남는다).
   brief show                현재 목록 출력.
   brief render              Sessions 패널 파일을 다시 생성한다(install.sh 가 호출).
+  brief codex-limits        codex app-server 의 Codex 한도를 읽어 두고, 바뀌었으면 패널을 다시 그린다(패널이 5분마다 뒤에서 부름).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
 import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
@@ -884,8 +885,10 @@ def usage_meter(label, w, now):
 
 def panel_usage(now=None):
     """Sessions 카드가 📊 워크스페이스 없이 그릴 이 기기의 사용량: 오늘 토큰과 Claude·Codex 한도.
-    로컬 기록만 읽는다(네트워크·로그인·계정 정보 없음). 센 위치를 USAGE_STATE 에 두어 다음에는 새 줄만 읽는다."""
+    토큰은 로컬 기록만 읽는다. 센 위치를 USAGE_STATE 에 두어 다음에는 새 줄만 읽는다.
+    Codex 한도는 rollout 값에 codex app-server 가 낸 값(뒤에서 5분마다, 있는 로그인으로)을 합친다."""
     now = now or time.time()
+    codex_server_kick()
     try:
         pw = json.load(open(USAGE_STATE))
         pw["seen"] = set(pw["seen"])
@@ -4779,6 +4782,135 @@ def codex_limits_of(pl):
     return out
 
 
+CODEX_SERVER_LIMITS = os.path.join(HOME, ".cache/cmux/codex-server-limits.json")  # codex app-server 가 낸 한도(홈별)
+CODEX_SERVER_TTL = 300  # 서버에 다시 묻기까지의 초
+
+
+def codex_auth_homes():
+    """로그인된(auth.json 이 있는) Codex 홈 → {이름: 경로}. 로그인이 없는 홈에는 묻지 않는다."""
+    import glob
+    return {os.path.basename(h)[1:]: h for h in sorted(glob.glob(CODEX_HOMES)) if os.path.isfile(os.path.join(h, "auth.json"))}
+
+
+def codex_server_read(home, timeout=20):
+    """codex app-server 의 account/rateLimits/read → codex_limits_of 꼴, 실패하면 None.
+    rollout 의 token_count 는 그 세션이 마지막으로 받은 값이라, rollout 을 남기지 않는 사용(다른 앱)이 빠진다.
+    이 요청은 홈에 이미 있는 로그인을 그대로 쓴다(새 인증·토큰 없음)."""
+    import select, shutil
+    exe = os.environ.get("BRIEF_CODEX") or shutil.which("codex") or "/opt/homebrew/bin/codex"
+    try:
+        p = subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             text=True, env=dict(os.environ, CODEX_HOME=home))
+    except OSError:
+        return None
+    try:
+        for m in ({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "brief", "version": "0"}}},
+                  {"method": "initialized"}, {"id": 2, "method": "account/rateLimits/read"}):
+            p.stdin.write(json.dumps(m) + "\n")
+        p.stdin.flush()
+        end = time.time() + timeout
+        while time.time() < end:
+            if not select.select([p.stdout], [], [], max(0.1, end - time.time()))[0]:
+                break
+            line = p.stdout.readline()
+            if not line:
+                break
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("id") != 2:
+                continue
+            rl = (d.get("result") or {}).get("rateLimits") or {}
+            out = {"plan": rl.get("planType")}
+            for k in ("primary", "secondary"):
+                r = rl.get(k)
+                if r and r.get("usedPercent") is not None:
+                    out[k] = {"used": r["usedPercent"], "resets_at": r.get("resetsAt"), "window": r.get("windowDurationMins")}
+            return out if len(out) > 1 else None
+        return None
+    except (OSError, ValueError):
+        return None
+    finally:
+        p.kill()
+        p.wait()
+
+
+def codex_server_refresh():
+    """로그인된 Codex 홈마다 서버 한도를 읽어 CODEX_SERVER_LIMITS 에 둔다. 값이 바뀌었으면 True."""
+    try:
+        old = json.load(open(CODEX_SERVER_LIMITS))
+    except (OSError, ValueError):
+        old = {}
+    new = dict(old)
+    os.makedirs(os.path.dirname(CODEX_SERVER_LIMITS), exist_ok=True)
+    open(CODEX_SERVER_LIMITS + ".tried", "w").close()  # 이 일이 그리는 패널이 같은 일을 또 띄우지 않게
+    for key, home in codex_auth_homes().items():
+        lim = codex_server_read(home)
+        if lim:
+            new[key] = {"at": int(time.time()), "limits": lim}
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(CODEX_SERVER_LIMITS), prefix=".codex-server-limits.", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        json.dump(new, f)
+    os.replace(tmp, CODEX_SERVER_LIMITS)
+    return {k: v.get("limits") for k, v in new.items()} != {k: v.get("limits") for k, v in old.items()}
+
+
+def codex_server_kick():
+    """서버 한도가 CODEX_SERVER_TTL 보다 오래됐으면 `brief codex-limits` 를 뒤에서 띄운다(패널 그리기를 막지 않는다).
+    그 일은 값이 바뀌면 패널을 다시 그린다. 시도 시각을 먼저 적어 연달아 띄우지 않는다."""
+    tried = CODEX_SERVER_LIMITS + ".tried"
+    try:
+        if time.time() - os.path.getmtime(tried) < CODEX_SERVER_TTL:
+            return
+    except OSError:
+        pass
+    if not codex_auth_homes():
+        return
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(tried), exist_ok=True)
+        open(tried, "w").close()
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), "codex-limits"], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def codex_limits_merged(limits, now=None):
+    """rollout 에서 읽은 한도(홈별)에 서버 한도를 합친다. 같은 창(리셋 시각이 1분 안)이면 큰 사용률을,
+    다른 창이면 리셋이 늦은(새) 창을 쓴다. 창 안의 사용률은 줄지 않으므로 큰 값이 늦게 잰 값이다."""
+    now = now or time.time()
+    try:
+        server = {k: v["limits"] for k, v in json.load(open(CODEX_SERVER_LIMITS)).items() if v.get("limits")}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        server = {}
+    out = {}
+    for key in sorted(set(limits) | set(server)):
+        a, b = limits.get(key) or {}, server.get(key) or {}
+        wins = {}
+        for lim in (a, b):
+            for k in ("primary", "secondary"):
+                w = lim.get(k)
+                if not w:
+                    continue
+                if w.get("resets_at") and w["resets_at"] < now and lim is b:
+                    continue  # 지난 창의 서버 값은 버린다
+                cur = wins.get(w.get("window"))
+                if cur is None:
+                    wins[w.get("window")] = w
+                elif abs((w.get("resets_at") or 0) - (cur.get("resets_at") or 0)) < 60:
+                    wins[w.get("window")] = w if float(w["used"]) > float(cur["used"]) else cur
+                elif (w.get("resets_at") or 0) > (cur.get("resets_at") or 0):
+                    wins[w.get("window")] = w
+        if not wins:
+            if a or b:
+                out[key] = a or b
+            continue
+        m = {"plan": b.get("plan") or a.get("plan")}
+        for slot, win in zip(("primary", "secondary"), sorted(wins, key=lambda x: x or 0)):
+            m[slot] = wins[win]
+        out[key] = m
+    return out
+
+
 def iso_ts(v):
     from datetime import datetime
     try:
@@ -4925,7 +5057,7 @@ def power_scan(pw, now=None):
         pass
     return {"claude": {"today": pw["today"]["claude"], "per_min": rate["claude"],
                        "limits": {"claude": dict(climits, plan="claude")} if climits else {}},
-            "codex": {"today": pw["today"]["codex"], "per_min": rate["codex"], "limits": pw["limits"]},
+            "codex": {"today": pw["today"]["codex"], "per_min": rate["codex"], "limits": codex_limits_merged(pw["limits"], now)},
             "sessions": by, "subagents": active}
 
 
@@ -6476,6 +6608,9 @@ def main(argv):
             print("(TODO 목록 없음)")
     elif cmd == "render":
         render()
+    elif cmd == "codex-limits":  # 패널이 뒤에서 띄운다: Codex 서버 한도를 읽어 두고, 바뀌었으면 다시 그린다
+        if codex_server_refresh():
+            render()
     else:
         sys.exit(__doc__)
 

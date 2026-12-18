@@ -46,3 +46,50 @@ usage() { grep '^const USAGE = ' "$PANEL" | sed -E 's/^const USAGE = (.*);$/\1/'
   run python3 "$BRIEF" warm-compact; [ "$status" -eq 0 ]
   [ "$(usage 'd["meters"][0]["used"]')" = "33" ]
 }
+
+codex_fixture() {  # rollout says $1 % of the 7-day window; the fake app-server says $2 %
+  reset=$(( $(date +%s) + 3*86400 )); C="$HOME/.codex/sessions/$(date +%Y/%m/%d)"; mkdir -p "$C"
+  touch "$HOME/.codex/auth.json"
+  printf '{"timestamp":"%s","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":10}},"rate_limits":{"plan_type":"prolite","primary":{"used_percent":%s,"window_minutes":10080,"resets_at":%s}}}}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$reset" > "$C/rollout-x.jsonl"
+  export BRIEF_CODEX="$HOME/bin/codex"
+  cat > "$BRIEF_CODEX" <<SH
+#!/bin/sh
+[ "\$CODEX_HOME" = "$HOME/.codex" ] || exit 1
+while read -r l; do case "\$l" in *rateLimits/read*) echo '{"id":2,"result":{"rateLimits":{"planType":"prolite","primary":{"usedPercent":$2,"windowDurationMins":10080,"resetsAt":$reset},"secondary":null}}}';; esac; done
+SH
+  chmod +x "$BRIEF_CODEX"
+}
+
+@test "Codex 7d follows the app-server value, which counts use that leaves no rollout" {
+  codex_fixture 33 47
+  run python3 "$BRIEF" codex-limits; [ "$status" -eq 0 ]
+  [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["codex"]["limits"]["primary"]["used"])' "$HOME/.cache/cmux/codex-server-limits.json")" = "47" ]
+  [ "$(usage '[(m["label"], m["used"]) for m in d["meters"] if m["label"].startswith("Codex")]')" = "[('Codex 7d', 47)]" ]
+}
+
+@test "a later rollout reading above the cached server value wins in the same window" {
+  codex_fixture 60 47
+  python3 "$BRIEF" codex-limits
+  run python3 "$BRIEF" render; [ "$status" -eq 0 ]
+  [ "$(usage '[(m["label"], m["used"]) for m in d["meters"] if m["label"].startswith("Codex")]')" = "[('Codex 7d', 60)]" ]
+}
+
+@test "without a Codex login the panel asks no server and keeps the rollout value" {
+  codex_fixture 33 47; rm "$HOME/.codex/auth.json"
+  run python3 "$BRIEF" render; [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.cache/cmux/codex-server-limits.json.tried" ]
+  [ "$(usage '[(m["label"], m["used"]) for m in d["meters"] if m["label"].startswith("Codex")]')" = "[('Codex 7d', 33)]" ]
+}
+
+@test "render starts the server read in the background at most once per five minutes" {
+  codex_fixture 33 47
+  run python3 "$BRIEF" render; [ "$status" -eq 0 ]
+  for _ in $(seq 50); do [ -e "$HOME/.cache/cmux/codex-server-limits.json" ] && break; sleep 0.1; done
+  [ -e "$HOME/.cache/cmux/codex-server-limits.json.tried" ]
+  for _ in $(seq 50); do [ "$(usage '[m["used"] for m in d["meters"] if m["label"].startswith("Codex")]')" = "[47]" ] && break; sleep 0.1; done
+  [ "$(usage '[m["used"] for m in d["meters"] if m["label"].startswith("Codex")]')" = "[47]" ]   # the background read redrew the panel
+  touch -t 202001010000 "$HOME/.cache/cmux/codex-server-limits.json"; t=$(stat -f %m "$HOME/.cache/cmux/codex-server-limits.json")
+  run python3 "$BRIEF" render; [ "$status" -eq 0 ]; sleep 0.5
+  [ "$(stat -f %m "$HOME/.cache/cmux/codex-server-limits.json")" = "$t" ]   # no second read within five minutes
+}
