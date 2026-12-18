@@ -152,12 +152,14 @@ PY
   [ "$status" -eq 0 ]
   id=$(printf '%s' "$output" | ident)
   ask 'Future?' --no-session --due 2999-01-01 >/dev/null
-  ask 'Overdue?' --no-session --due 2000-01-01 >/dev/null
+  yesterday=$(python3 -c 'import datetime; print(datetime.date.today() - datetime.timedelta(days=1))')
+  ask 'Overdue?' --no-session --due "$yesterday" >/dev/null
+  ask 'Stale?' --no-session --due 2000-01-01 >/dev/null  # past BRIEF_DECISION_STALE_DAYS: backlog, not the top block
   run python3 "$BRIEF" backlog --json
-  python3 -c 'import json,sys; assert len(json.loads(sys.argv[1]))==2' "$output"
+  python3 -c 'import json,sys; assert len(json.loads(sys.argv[1]))==3' "$output"
   python3 "$BRIEF" backlog promote "$id"
   run python3 "$BRIEF" decisions
-  [[ "$output" == *Later* && "$output" == *Overdue* && "$output" == *'보관 1건'* ]] || false
+  [[ "$output" == *Later* && "$output" == *Overdue* && "$output" != *Stale* && "$output" == *'보관 2건'* ]] || false
   python3 "$BRIEF" backlog drop "$id"
   run python3 "$BRIEF" backlog drop unknown
   [ "$status" -ne 0 ]

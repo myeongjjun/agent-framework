@@ -206,3 +206,31 @@ PY
   BRIEF_RECEIVE_CHECK="$HOME/bin/rc-bad" run python3 "$BRIEF" reply status --json
   [[ "$output" == *'"ok": false, "text": "꺼져 있음"'* ]] || false
 }
+
+@test "reply --sent records an answer the session already sent, without sending it again" {
+  owe
+  CMUX_PANEL_ID="$DESK" python3 "$BRIEF" send "$A" "please review, request $REF" >/dev/null
+  run python3 "$BRIEF" reply "$REF" completed "answered on the hub by the session" --sent
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"기록함: $REF completed"* ]] || false
+  [ ! -e "$STUB/answers" ]
+  run python3 "$BRIEF" reply
+  [[ "$output" == *"답을 기다리는 요청 없음"* ]] || false
+}
+
+@test "BRIEF_REPLY_STATE_CHECK: a debt answered outside brief leaves the count; an open one stays" {
+  owe
+  python3 "$BRIEF" reply owe other-0002 --cmd "$HOME/bin/answer" --from peer --subject "Other" >/dev/null
+  cat > "$HOME/bin/state" <<'EOF2'
+#!/usr/bin/env bash
+[ "$1" = mail-0001 ] && echo "completed 12-18 15:11"
+exit 0
+EOF2
+  chmod +x "$HOME/bin/state"
+  run python3 "$BRIEF" reply status
+  [[ "$output" == *"답 빚 2건"* ]] || false
+  BRIEF_REPLY_STATE_CHECK="$HOME/bin/state" run python3 "$BRIEF" reply status
+  [[ "$output" == *"답 빚 1건"* ]] || false
+  [ ! -e "$STUB/answers" ]
+  grep -q '"by": "outside"' "$HOME/.local/share/cmux/replies.json"
+}

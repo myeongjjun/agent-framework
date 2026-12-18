@@ -253,6 +253,9 @@ On receiving it:
    - `reply_overdue` → tell the user its `line` and who holds the work; record it in the timeline.
      You MUST NOT send the sender an answer only because the deadline passed.
    - `decision_changed` with `order` → decide whether to run the order; the tool only delivers it.
+     After you run the order or place its work, clear the record with `brief ask --clear <id>`.
+     An order is not the user's: `brief decisions` counts it apart, and it expires after its due day.
+   - `decision_resolved` → record only: the tool resolved it (answered then reported, or its card reopened).
    - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.
      If `check` shows uncommitted or unpushed work, or the session had an open TODO, reopen it with the

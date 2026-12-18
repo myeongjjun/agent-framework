@@ -17,6 +17,8 @@ def brief(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     mod.__file__ = str(path)
     loader.exec_module(mod)
     monkeypatch.setattr(mod, "DECISIONS", str(tmp_path / "decisions.json"))
+    monkeypatch.setattr(mod, "DECISION_ARCHIVE", str(tmp_path / "decisions-archive.jsonl"))
+    monkeypatch.setattr(mod, "DECISION_STALE_DAYS", 100000)  # older tests use 2000-01-01 as "due"; its own test sets 3
     monkeypatch.setattr(mod, "PLAN", str(tmp_path / "plan.json"))
     monkeypatch.setattr(mod, "RAISED", str(tmp_path / "raised.json"))
     monkeypatch.setattr(mod, "DESK_DIR", str(tmp_path))
@@ -584,3 +586,81 @@ def test_list_shows_own_open_ids_by_key(brief: types.ModuleType, capsys, monkeyp
     with pytest.raises(SystemExit):
         brief.ask_cmd(["--list", "--clear", "a1"])
     assert len(brief.load_decisions()["items"]) == 3
+
+
+def test_order_is_desk_work_and_expires_after_its_day(brief: types.ModuleType, capsys) -> None:
+    brief.ask_cmd(["Arrival: run it", "--no-session", "--order", "tool read x1",
+                   "--option", "실행", "--recommendation", "실행"])
+    view = brief.decision_view()
+    assert view["decisions"] == [] and [r["question"] for r in view["orders"]] == ["Arrival: run it"]
+    record = brief.load_decisions()["items"][0]
+    assert record["expires"] == record["due"] and record["expiry_kind"] == "order"
+    with brief.decision_store() as state:
+        state["items"][0].update(due="2000-01-01", expires="2000-01-01")
+    with brief.decision_store() as state:
+        brief.expire_decisions(state)
+    assert brief.load_decisions()["items"] == []
+    archived = [json.loads(x) for x in Path(brief.DECISION_ARCHIVE).read_text().splitlines()]
+    assert archived[-1]["what"] == "backlog_expired" and archived[-1]["record"]["order"] == "tool read x1"
+    capsys.readouterr()
+
+
+def test_stale_session_less_record_moves_to_backlog_with_expiry(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import datetime
+    monkeypatch.setattr(brief, "DECISION_STALE_DAYS", 3)
+    old = (datetime.date.today() - datetime.timedelta(days=brief.DECISION_STALE_DAYS + 1)).isoformat()
+    edge = (datetime.date.today() - datetime.timedelta(days=brief.DECISION_STALE_DAYS)).isoformat()
+    add(brief, "Old card question?", "--no-session", "--due", old)
+    add(brief, "Recent card question?", "--no-session", "--due", edge)
+    view = brief.decision_view()
+    assert [r["question"] for r in view["decisions"]] == ["Recent card question?"]
+    assert [r["question"] for r in view["deferred"]] == ["Old card question?"]
+    with brief.decision_store() as state:
+        brief.expire_decisions(state)
+    stale = next(r for r in brief.load_decisions()["items"] if r["question"] == "Old card question?")
+    assert stale["expiry_kind"] == "stale" and stale["expires"] > stale["due"]
+    brief.backlog_cmd(["promote", stale["id"]])  # promotion brings it back for today
+    assert "Old card question?" in [r["question"] for r in brief.decision_view()["decisions"]]
+
+
+def test_answered_then_ready_report_resolves_pane_record(
+    brief: types.ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second = add(brief, "Answered?"), add(brief, "Other pane?", "--panel", "pane-b")
+    raised = first["raised"]
+    monkeypatch.setattr(brief, "held_open", lambda _, **kw: [])
+    monkeypatch.setattr(brief, "turns", lambda x: {"input": raised + 10 if x["panel"] == "pane-a" else 0})
+    reports = {"pane-a": {"state": "not-ready", "at": raised + 20}}
+    monkeypatch.setattr(brief, "last_report", lambda p: reports.get(p))
+    data = {"items": [{"projections": [{"panel_id": "pane-a"}, {"panel_id": "pane-b"}]}]}
+    ss = [{"panel": "pane-a"}, {"panel": "pane-b"}]
+    brief.reconcile_decisions({"pending": {}}, data, ss, 1000, False)
+    assert len(brief.load_decisions()["items"]) == 2  # not-ready: work may still wait on the answer
+    reports["pane-a"] = {"state": "ready", "at": raised + 20}
+    st = {"pending": {}}
+    brief.reconcile_decisions(st, data, ss, 1000, False)
+    assert [r["id"] for r in brief.load_decisions()["items"]] == [second["id"]]
+    event = next(e for e in st["pending"].values() if e.get("id") == first["id"] and e["what"] == "decision_resolved")
+    assert "ready" in event["because"]
+    assert "decision_resolved" in brief.QUIET_ALWAYS
+
+
+def test_reopened_or_dropped_card_takes_its_records_with_it(brief: types.ModuleType) -> None:
+    add(brief, "Card question?", "--no-session")
+    add(brief, "Other?", "--no-session")
+    with brief.decision_store() as state:
+        state["items"][0]["card"] = "261218-some-card"
+    assert brief.card_decisions_done("261218-some-card", "카드 dropped") == 1
+    assert [r["question"] for r in brief.load_decisions()["items"]] == ["Other?"]
+    archived = json.loads(Path(brief.DECISION_ARCHIVE).read_text().splitlines()[-1])
+    assert archived["what"] == "decision_resolved" and archived["because"] == "카드 dropped"
+    assert archived["record"]["card"] == "261218-some-card"
+
+
+def test_clear_keeps_the_removed_record_in_the_archive(brief: types.ModuleType) -> None:
+    record = add(brief, "Clear me?")
+    brief.ask_cmd(["--clear", record["id"]])
+    archived = json.loads(Path(brief.DECISION_ARCHIVE).read_text().splitlines()[-1])
+    assert archived["what"] == "decision_cleared" and archived["record"]["question"] == "Clear me?"

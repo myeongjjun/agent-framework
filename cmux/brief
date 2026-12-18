@@ -36,6 +36,10 @@
                             (기한 기본 오늘). 순찰 줄(`patrol --read`)에 order 로 실려, 데스크 입력 칸에 치지 않는다.
   brief decisions [--json|--check|--import-doc] [--all|--panel ID]
                             열린 pane 또는 오늘까지 기한이 도래한 질문. 기한이 온 세션 없는 질문이 맨 위(새것부터)다.
+                            세션 없는 질문(선반 카드·데스크 메모)은 기한을 BRIEF_DECISION_STALE_DAYS(기본 3)일 넘기면
+                            보관으로 내려가 30일 뒤 만료된다. --order 기록은 데스크 몫이라 따로 세고 기한 다음 날 만료된다.
+                            pane 에서 답한 질문은 그 뒤 ready·parked 보고가 오면 순찰이 해제한다. 카드를 다시 열거나
+                            adopted·dropped 로 두면 그 카드의 질문도 빠진다. 빠진 기록은 decisions-archive.jsonl 에 남는다.
                             --check 는 끊긴 문서 연결이 있으면 실패한다.
                             --import-doc 은 기존 문서 질문을 한 번만 가져온다. 조회는 기록을 바꾸지 않는다.
   brief backlog [list|add|promote <ID>|drop <ID>]
@@ -183,6 +187,9 @@
                             ("1-5 09:00-18:00", 나이와 기한을 이 시간만 셈), BRIEF_RECEIVE_CHECK(받기 확인 명령, exit 0=됨).
                             기한을 넘긴 빚은 순찰에 reply_overdue 로 한 번 실린다(알리지 않은 것이 있으면 순찰을 돌린다).
   brief reply <ref> <state> <글>  지금 답한다(묶이지 않은 요청, 거절, 기다림). 묶인 요청의 completed 는 done 으로.
+                            --sent 는 세션이 받는 도구로 이미 보낸 답을 다시 보내지 않고 기록만 한다(묶인 요청도).
+                            BRIEF_REPLY_STATE_CHECK(local.env, `<명령> <ref>` → 이쪽이 보낸 마지막 답 상태)가 있으면
+                            list·status·순찰이 밖에서 끝난 답(completed 등)을 기록해 빚에서 뺀다(2분에 한 번).
   brief patrol              순찰 신호. 지난번 이후 턴이 끝났거나 닫히거나 새로 생긴 세션을 모아 두고,
                             바뀐 것이 있으면 데스크(orch)에 `patrol <건수>` 를 보낸다(기본 10분에 한 번,
                             BRIEF_PATROL_MIN).
@@ -312,6 +319,11 @@ LEDGERED = False  # 이번 실행에서 보고를 원장에 적었는지(보고�
 VIEW = os.path.join(HOME, ".cache/cmux/brief-view.json")
 RAISED = os.path.join(HOME, ".cache/cmux/brief-decisions.json")  # 결정 줄 → 처음 본 시각(그 줄이 올라온 때)
 DECISIONS = os.path.abspath(os.environ.get("BRIEF_DECISIONS", os.path.join(HOME, ".local/share/cmux/decisions.json")))
+# 기록에서 빠진 결정(해제·해결·만료·닫힘)의 원본과 까닭: 잘못 뺀 것은 여기서 되살린다
+DECISION_ARCHIVE = os.path.abspath(os.environ.get("BRIEF_DECISION_ARCHIVE",
+                                                  os.path.join(os.path.dirname(DECISIONS), "decisions-archive.jsonl")))
+# 세션 없는 결정(선반 카드·데스크 메모)이 기한을 이만큼 넘기면 맨 위 줄에서 보관으로 내려간다(30일 뒤 만료)
+DECISION_STALE_DAYS = int(local_env("BRIEF_DECISION_STALE_DAYS", "3") or 3)
 RECONCILE_MIN = float(os.environ.get("BRIEF_RECONCILE_MIN", "10")) * 60
 INPUT_WAIT = float(os.environ.get("BRIEF_INPUT_WAIT", "3"))  # 입력 신호 뒤 대화 기록이 쓰일 때까지 기다리는 초
 INPUT_NOTIFY = 60  # 결정이 걸린 pane 의 입력은 이 간격까지 바로 데스크를 깨운다
@@ -1194,12 +1206,24 @@ def decision_store() -> Iterator[dict]:
     with file_lock(DECISIONS + ".lock"):
         state = load_decisions()
         before = json.dumps(state, sort_keys=True)
+        old = {r["id"]: dict(r) for r in state["items"]}
+        seen = len(state["events"])
         yield state
         if json.dumps(state, sort_keys=True) != before:
             try:  # never write what the next read would refuse: one bad record would lock every brief command out
                 check_decisions(state)
             except (ValueError, TypeError) as e:
                 sys.exit(f"brief: 결정 기록을 쓰지 않음 (쓰면 읽지 못하게 됩니다): {e}")
+            gone = set(old) - {r["id"] for r in state["items"]}
+            if gone:  # keep the removed record and why, before the store forgets it
+                why = {e["id"]: e for e in state["events"][seen:]}
+                now = int(time.time())
+                with open(DECISION_ARCHIVE, "a") as f:
+                    for i in sorted(gone):
+                        e = why.get(i, {})
+                        f.write(json.dumps({"at": now, "what": e.get("what", "removed"),
+                                            "because": e.get("because", ""), "record": old[i]},
+                                           ensure_ascii=False) + "\n")
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(DECISIONS)), prefix=".decisions-")
             try:
                 with os.fdopen(fd, "w") as f:
@@ -1211,10 +1235,12 @@ def decision_store() -> Iterator[dict]:
                     os.unlink(tmp)
 
 
-def decision_event(state: dict, kind: str, item: dict) -> None:
+def decision_event(state: dict, kind: str, item: dict, because: str = "") -> None:
     """Keep a change until patrol has durably queued or delivered it."""
     state["events"].append({"event_id": uuid.uuid4().hex, "what": kind, "at": int(time.time()),
                             "panel": item["panel"], "title": item["question"], "id": item["id"]})
+    if because:
+        state["events"][-1]["because"] = because
     if caller_is_desk():  # 데스크가 쓴 변화: 데스크를 다시 깨우지 않는다(순찰의 조용한 줄)
         state["events"][-1]["by_desk"] = True
     elif kind == "decision_changed" and external_due(item):
@@ -1240,12 +1266,27 @@ def decision_id(state: dict) -> str:
     return f"a{n}"
 
 
+def stale_cutoff() -> str:
+    """A session-less record due before this day has waited past DECISION_STALE_DAYS: it is backlog, not today's."""
+    return (datetime.date.today() - datetime.timedelta(days=max(DECISION_STALE_DAYS, 0))).isoformat()
+
+
+def stale_decision(r: dict) -> bool:
+    return not r["panel"] and not r.get("order") and bool(r.get("due")) and r["due"] < stale_cutoff()
+
+
 def expire_decisions(state: dict) -> None:
-    """Drop expired backlog records and retain a timeline event for each."""
+    """Drop expired backlog records and retain a timeline event for each.
+    An order is the desk's work for its day: it expires after its due day. A session-less record past the stale
+    limit moves to backlog and gets the default 30-day expiry, so it no longer waits on top forever."""
     today = datetime.date.today().isoformat()
     for r in state["items"]:
         if r.get("expiry_kind") == "default" and (r["due"] or r["panel"]):
             r.update(expires="", expiry_kind="")
+        if r.get("order") and r["due"] and not r["expires"]:
+            r.update(expires=r["due"], expiry_kind="order")
+        elif stale_decision(r) and not r["expires"]:
+            r.update(expires=decision_expiry(), expiry_kind="stale")
     expired = [r for r in state["items"] if r.get("expires") and r["expires"] < today]
     for r in expired:
         decision_event(state, "backlog_expired", r)
@@ -1561,7 +1602,7 @@ def decision_view(data: dict | None = None) -> dict:
                     known.add((r["panel"], r["question"]))
     today = datetime.date.today().isoformat()
     nums = {it["panel"].lower(): n for n, it in enumerate(plan, 1) if not it.get("done")}
-    active, backlog, issues = [], [], []
+    active, backlog, issues, orders = [], [], [], []
     inputs = {}
     for x in sessions(data):
         inputs[x["panel"].lower()] = turns(x)["input"]
@@ -1575,7 +1616,12 @@ def decision_view(data: dict | None = None) -> dict:
         t = inputs.get(panel, 0)
         r["answered_at"] = hhmm(t) if t > r.get("raised", r["created"]) else ""
         r["text"] = decision_line(r)
-        (active if panel or (r["due"] and r["due"] <= today) else backlog).append(r)
+        if not panel and r.get("order"):
+            orders.append(r)  # the desk's work, not the user's: never in the user's queue
+        elif panel or (r["due"] and stale_cutoff() <= r["due"] <= today):
+            active.append(r)
+        else:
+            backlog.append(r)  # not yet due, or past the stale limit
     # 세션 밖에서 온 오늘 결정은 맨 위에, 새것부터: pane 화살표가 없어 아래에 묻히면 아무도 못 본다
     active.sort(key=lambda r: (0, -r.get("created", 0)) if external_due(r) else (1, 0))
     ids = {r["id"] for r in active}
@@ -1597,7 +1643,7 @@ def decision_view(data: dict | None = None) -> dict:
         if reason:
             issues.append({"reason": reason, "id": ident, "panel": panel, "text": text})
     return {"managed": True, "decisions": active, "rows": decision_rows(active),
-            "backlog": len(backlog), "deferred": backlog, "issues": issues}
+            "backlog": len(backlog), "deferred": backlog, "issues": issues, "orders": orders}
 
 
 def decisions_cmd(argv: list[str]) -> None:
@@ -1633,6 +1679,8 @@ def decisions_cmd(argv: list[str]) -> None:
         print("## 결정 필요")
         print("\n".join(r["text"] for r in view["rows"]) or "없음")
         print(f"\n보관 {view['backlog']}건")
+        if view["orders"]:
+            print(f"데스크 지시 {len(view['orders'])}건 (사용자 몫 아님: 실행하거나 일을 넘긴 뒤 brief ask --clear, 기한 다음 날 만료)")
 
 
 def backlog_cmd(argv: list[str]) -> None:
@@ -2580,6 +2628,27 @@ def report(text):
         print("데스크에 바로 못 보냄: 보고를 기록했고, 데스크가 다음 순찰이나 시작할 때 읽습니다. 이 pane 은 열어 두세요")
 
 
+def answered_and_reported(records: list[dict], ss: list[dict]) -> dict:
+    """{id: why} for pane records the user answered in the pane, after which the pane sent a ready or parked report:
+    the session has taken the answer and finished, so the record has served its purpose even when the session never
+    ran `brief ask --clear`. A not-ready report keeps them: work may still wait. Input alone is not an answer."""
+    by_panel = {x["panel"].lower(): x for x in ss}
+    out, cache = {}, {}
+    for r in records:
+        x = by_panel.get(r["panel"]) if r["panel"] else None
+        if not x:
+            continue
+        if r["panel"] not in cache:
+            try:
+                cache[r["panel"]] = (turns(x).get("input") or 0, last_report(r["panel"]) or {})
+            except Exception:
+                cache[r["panel"]] = (0, {})
+        said, rep = cache[r["panel"]]
+        if said > r.get("raised", r["created"]) and rep.get("state") in ("ready", "parked") and rep.get("at", 0) >= said:
+            out[r["id"]] = f"사용자 답 {hhmm(said)} 뒤 보고 {rep['state']} {hhmm(rep['at'])}"
+    return out
+
+
 def reconcile_decisions(st: dict, data: dict, ss: list[dict], now: int, force: bool) -> list[str]:
     """Queue record changes and periodically recheck all rows and quiet finished panes."""
     live = {p["panel_id"].lower() for it in data["items"] for p in it.get("projections", []) if p.get("panel_id")}
@@ -2588,7 +2657,11 @@ def reconcile_decisions(st: dict, data: dict, ss: list[dict], now: int, force: b
         closed = [r for r in state["items"] if r["panel"] and r["panel"] not in live]
         for r in closed:
             decision_event(state, "decision_closed", r)
-        state["items"] = [r for r in state["items"] if r not in closed]
+        done = answered_and_reported([r for r in state["items"] if r not in closed], ss)
+        for r in state["items"]:
+            if r["id"] in done:
+                decision_event(state, "decision_resolved", r, done[r["id"]])
+        state["items"] = [r for r in state["items"] if r not in closed and r["id"] not in done]
         events = list(state["events"])
     for ev in events:
         st["pending"]["decision:" + ev["event_id"]] = ev
@@ -2783,7 +2856,7 @@ HANDOVER_SETTLE = float(os.environ.get("BRIEF_HANDOVER_SETTLE_MIN", "3")) * 60
 HANDOVER = os.path.join(HOME, ".cache/cmux/brief-handover.json")  # 인계 예약·진행 상태
 HANDOVER_NOTE = os.path.join(HOME, ".local/share/cmux/handover.md")  # 이전 데스크가 남긴 인계 노트
 HANDOVER_MARK = "[desk-handover]"  # handover-brief.md 의 첫 줄: desk-usage 가 인계로 뜬 데스크를 가린다
-QUIET_ALWAYS = ("decision_closed", "backlog_expired")  # 기록만 할 줄(데스크가 다음에 읽으면 된다)
+QUIET_ALWAYS = ("decision_closed", "decision_resolved", "backlog_expired")  # 기록만 할 줄(데스크가 다음에 읽으면 된다)
 
 
 def caller_is_desk():
@@ -4386,6 +4459,8 @@ def reply_cmd(argv):
     """brief reply [list|owe|bind|<ref> <state> <글>]."""
     sub = argv[0] if argv else "list"
     if sub in ("list", "--json"):
+        with contextlib.suppress(Exception):
+            reply_sync(int(time.time()))
         rows = owed()
         if "--json" in argv:
             print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -4431,13 +4506,22 @@ def reply_cmd(argv):
                 sys.exit(f"brief: 답을 기다리는 {argv[1]} 이 없습니다 (brief reply)")
             r.update(panel=s["panel"], title=s.get("title", ""), bound_at=int(time.time()))
         print(f"묶음: {argv[1]} → {s.get('title') or s['panel']} (답은 그 세션의 완료 검토 때 done --verified --answer)")
-    elif len(argv) >= 3 and argv[1] in REPLY_FINAL + REPLY_WAIT:  # 지금 답한다(넘기지 않은 요청, 거절, 기다림)
+    elif len([x for x in argv if x != "--sent"]) >= 3 and argv[1] in REPLY_FINAL + REPLY_WAIT:  # 지금 답한다
+        sent = "--sent" in argv  # 세션이 받는 도구로 이미 보낸 답: 다시 보내지 않고 기록만 한다
+        argv = [x for x in argv if x != "--sent"]
         ref, st_, text = argv[0], argv[1], " ".join(argv[2:]).strip()
         r = next((x for x in load_replies() if x["ref"] == ref), None)
         if not r:
             sys.exit(f"brief: 모르는 ref 입니다: {ref} (brief reply)")
         if r.get("state") in REPLY_FINAL:
             sys.exit(f"brief: {ref} 은 이미 답했습니다({r['state']})")
+        if sent:
+            if not text:
+                sys.exit("brief: 답 글이 비었습니다")
+            with reply_store() as store:
+                reply_record(store, ref, {"state": st_, "text": text, "at": int(time.time()), "by": "sent"}, unbind=True)
+            print(f"기록함: {ref} {st_} (이미 보낸 답, 다시 보내지 않음)")
+            return
         if st_ == "completed" and r.get("panel"):
             sys.exit(f"brief: {ref} 은 세션 {r.get('title') or r['panel']} 에 묶여 있습니다. completed 는 그 세션의 완료 검토 뒤 "
                      f"`brief done {r['panel']} --verified \"<검토>\" --answer completed:\"<한 줄>\"` 로 보냅니다")
@@ -4451,7 +4535,38 @@ def reply_cmd(argv):
         print(f"답함: {ref} {st_}" + (" (보내지 않고 기록만)" if st_ == "none" else ""))
     else:
         sys.exit("brief reply [list|--json] | status [--json] | owe <ref> --cmd <명령> [--from F] [--subject S] | bind <ref> <세션> "
-                 "| <ref> <" + "|".join(REPLY_FINAL + REPLY_WAIT) + "> <글>")
+                 "| <ref> <" + "|".join(REPLY_FINAL + REPLY_WAIT) + "> <글> [--sent]")
+
+
+def reply_sync(now, force=False):
+    """Learn answers sent outside brief (a session ran the receiving tool's own answer command): BRIEF_REPLY_STATE_CHECK
+    is `<command>`; `<command> <ref>` prints the last state this side sent for the request (empty: none). A final state
+    is recorded as an answer (by "outside"), so the debt leaves. Runs at most once per RECEIVE_TTL. Without it, a
+    debt answered with the receiving tool directly stays counted."""
+    if not REPLY_STATE_CHECK or not owed():
+        return
+    try:
+        if not force and now - json.load(open(REPLY_SYNC_CACHE)).get("at", 0) < RECEIVE_TTL:
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(REPLY_SYNC_CACHE), exist_ok=True)
+        json.dump({"at": now}, open(REPLY_SYNC_CACHE, "w"))
+    found = {}
+    for r in owed():
+        try:
+            p = subprocess.run(shlex.split(REPLY_STATE_CHECK) + [r["ref"]], capture_output=True, text=True, timeout=10)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            continue
+        line = ((p.stdout or "").strip().splitlines() or [""])[0].strip()
+        if p.returncode == 0 and line.split(" ")[0] in REPLY_FINAL:
+            found[r["ref"]] = line
+    if found:
+        with reply_store() as store:
+            for ref, line in found.items():
+                reply_record(store, ref, {"state": line.split(" ")[0], "text": "밖에서 답함: " + line[:200],
+                                          "at": now, "by": "outside"}, unbind=True)
 
 
 # 데스크 띠의 한 줄(빚 수, 가장 오래된 나이, 받기)과 기한 알림. 기한·근무 시간·받기 확인 명령은 이 기기 설정
@@ -4461,6 +4576,8 @@ WORK_HOURS = local_env("BRIEF_WORK_HOURS", "")  # "1-5 09:00-18:00": ISO 요일 
 RECEIVE_CHECK = local_env("BRIEF_RECEIVE_CHECK", "")  # 받기가 되는지 보는 명령: exit 0 = 됨, 첫 줄 = 보일 글
 RECEIVE_CACHE = os.path.join(HOME, ".cache/cmux/brief-receive.json")
 RECEIVE_TTL = 120  # 띠는 20초마다 읽는다: 확인 명령은 이 간격에 한 번만 돈다
+REPLY_STATE_CHECK = local_env("BRIEF_REPLY_STATE_CHECK", "")  # `<명령> <ref>` → 이쪽이 보낸 마지막 답 상태(없으면 빈 줄)
+REPLY_SYNC_CACHE = os.path.join(HOME, ".cache/cmux/brief-reply-sync.json")
 
 
 def work_window():
@@ -4527,6 +4644,8 @@ def reply_overdue(r, now):
 def reply_status(now=None, receive=True):
     """`brief reply status --json`: 띠의 한 줄에 쓸 값."""
     now = int(now or time.time())
+    with contextlib.suppress(Exception):  # a broken check never hides the debts it could not settle
+        reply_sync(now)
     rows = [dict(r, work_s=work_seconds(r.get("at", now), now)) for r in owed()]
     old = max(rows, key=lambda r: r["work_s"], default=None)
     return {
@@ -4542,6 +4661,8 @@ def reply_status(now=None, receive=True):
 
 def reply_alerts(st, now):
     """기한을 넘긴 답 빚을 순찰 변화(reply_overdue)로 한 번씩 쌓는다. 알린 빚은 기록에 alerted 를 남긴다."""
+    with contextlib.suppress(Exception):  # 밖에서 이미 답한 빚은 알리기 전에 뺀다
+        reply_sync(now)
     if REPLY_DUE_H <= 0 or not any(reply_overdue(r, now) and not r.get("alerted") for r in owed()):
         return
     with reply_store() as store:
@@ -6369,11 +6490,13 @@ def park(ref, dry_run=False):
     panel = s["panel"].lower()
     tt = turns(s)
     records = [r for r in load_decisions()["items"] if r["panel"] == panel]
+    done = answered_and_reported(records, [s])  # answered, then a ready report: resolved, not moved to the card
+    records = [r for r in records if r["id"] not in done]
     question = " ".join((tt.get("question") or "").split())[-400:]
     todo = next((it.get("do", "") for it in load_plan()["items"] if (it.get("panel") or "").lower() == panel
                  and not it.get("done")), "")
     first = first_ask(s)
-    asks = [r["question"] for r in records] or ([question] if question else [])
+    asks = [r["question"] for r in records] or ([question] if question and not done else [])
     path = transcript(s) or ""
     brief = "\n".join(x for x in [
         f"Restart '{who}' in {s.get('cwd')}: the desk parked it from outside on {time.strftime('%m-%d')} (no model turn).",
@@ -6392,7 +6515,7 @@ def park(ref, dry_run=False):
                          extra_meta={"parked_at": int(time.time())}, fresh=True)  # an earlier card of the session stays
     name = os.path.basename(card)[:-3]
     try:
-        moved = park_decisions(panel, question, name)
+        moved = park_decisions(panel, question, name, done)
     except SystemExit:
         os.unlink(card)  # the records did not move: leave no card that claims they did
         raise
@@ -6402,11 +6525,16 @@ def park(ref, dry_run=False):
     return card
 
 
-def park_decisions(panel, question, name):
-    """Move the pane's decision records to the park card <name>; keep its last question as one if it has none."""
+def park_decisions(panel, question, name, done=None):
+    """Move the pane's decision records to the park card <name>; keep its last question as one if it has none.
+    Records in done ({id: why}) are resolved instead of moved."""
+    done = done or {}
     with decision_store() as state:
+        for r in [r for r in state["items"] if r["panel"] == panel and r["id"] in done]:
+            decision_event(state, "decision_resolved", r, done[r["id"]])
+            state["items"].remove(r)
         moved = [r for r in state["items"] if r["panel"] == panel]
-        if not moved and question:
+        if not moved and question and not done:
             moved = [{"id": decision_id(state), "created": time.time(), "question": question, "options": [],
                       "recommendation": "", "due": "", "expires": "", "expiry_kind": ""}]
             state["items"].append(moved[0])
@@ -6515,8 +6643,21 @@ def shelf_open(c):
         shelf_set(c, "open")
     else:
         shelf_write_meta(c, offers=0)
+    # The reopened session owns the card's questions now (the card and its restart brief list them): asked again
+    # there, they would otherwise stand twice, and the card copy would never leave
+    n = card_decisions_done(c["name"], "카드를 다시 엶: 새 세션이 물음")
     log_event("shelf_open", m.get("panel"), c["title"])
-    print(f"다시 엶: {c['title']} — {how}\n카드: {c['path']}")
+    print(f"다시 엶: {c['title']} — {how}\n카드: {c['path']}" + (f"\n카드의 결정 {n}건은 새 세션 몫이라 목록에서 뺌" if n else ""))
+
+
+def card_decisions_done(name, why):
+    """Resolve the decision records parked on card <name>. Returns how many."""
+    with decision_store() as state:
+        gone = [r for r in state["items"] if r.get("card") == name]
+        for r in gone:
+            decision_event(state, "decision_resolved", r, why)
+        state["items"] = [r for r in state["items"] if r not in gone]
+    return len(gone)
 
 
 def report_kind(text):
@@ -6817,7 +6958,8 @@ def shelf_cmd(argv):
     elif sub == "set" and len(argv) > 2:
         c = shelf_find(argv[1])
         shelf_set(c, argv[2])
-        print(f"{c['n']}. {c['title']} → {argv[2]}")
+        n = card_decisions_done(c["name"], f"카드 {argv[2]}") if argv[2] in ("adopted", "dropped") else 0
+        print(f"{c['n']}. {c['title']} → {argv[2]}" + (f" · 카드의 결정 {n}건 해제" if n else ""))
     elif sub == "pick":
         c, why = shelf_pick(argv[1:])
         if not c:
