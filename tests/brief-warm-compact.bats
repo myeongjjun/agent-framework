@@ -352,3 +352,26 @@ PY
   run bash -c "echo '{}' | COMPACT_STATUS_CARD=off CMUX_PANEL_ID=$A BRIEF_BIN='$HOME/bin/brief' bash '$H'"
   [ -z "$output" ]
 }
+
+@test "warm-compact: a pane the user keeps focused is skipped until the window's last tick, then compacted" {
+  printf '{"focused":{"surface_id":"%s"}}' "$(tr A-Z a-z <<<"$A")" > "$STUB/identify.json"
+  answer 49 90000
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "건너뜀 (사용자가 보는 중): Task A" ]
+  : > "$T"; answer 51 90000
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "압축 넣음: Task A"*"사용자가 보는 중이지만 창의 마지막 주기" ]] || false
+  [ "$(grep -c '^deliver' "$STUB/calls")" -eq 1 ]
+}
+
+@test "auto-park: a not-ready report followed by an unrecorded AskUserQuestion parks the session with that question" {
+  answer 50 90000
+  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"AskUserQuestion","id":"q1","input":{"questions":[{"question":"Merge the shadow branch now?","options":[]}]}}]}}\n' "$(ago 50)" >> "$T"
+  report not-ready
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관하고 닫음: Task A · 보고 뒤 답을 기다리는 질문"* ]] || false
+  grep -q 'Merge the shadow branch now?' "$(ls "$HOME/.local/share/cmux/shelf/"*.md)"
+  echo '{"items":[]}' > "$STUB/current.json"
+  run python3 "$BRIEF" decisions
+  [[ "$output" == *"Merge the shadow branch now?"* ]] || false
+}

@@ -111,10 +111,12 @@
   brief warm-compact [--dry-run]
                             쉬는 Claude 세션(문맥 5만 토큰 이상)의 마지막 응답이 캐시 수명의 75~92%(1시간이면 45~55분)일 때
                             그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·포커스는 건너뛰고 다음 주기에
-                            다시 본다(백그라운드 작업은 건너뛰지 않는다). launchd 의 brief-warm-compact 가 5분마다 부른다.
+                            다시 본다(백그라운드 작업은 건너뛰지 않는다. 포커스는 창의 마지막 주기에는 건너뛰지 않는다:
+                            BRIEF_WARM_COMPACT_TICK 초, 기본 300). launchd 의 brief-warm-compact 가 5분마다 부른다.
                             사용자만 기다리는 세션은 압축 대신 보관하고 닫는다(모델 턴 없음, `brief park` 카드):
                             45분(BRIEF_AUTO_PARK_MIN, 0 이면 끔) 쉬었고, 마지막 입력 뒤 보고가 ready·parked 이거나,
-                            `brief ask` 로 기록한 질문이 있고 트리가 깨끗하거나 마지막 입력 뒤 보고가 있을 때.
+                            `brief ask` 로 기록한 질문이 있고 트리가 깨끗하거나 마지막 입력 뒤 보고가 있을 때, 또는
+                            마지막 입력 뒤 보고가 있고 마지막 답이 묻는 말(글·선택 창)일 때(그 질문을 결정 기록으로 남김).
                             포커스·입력 칸에 글·백그라운드 작업·(기록된 질문 없는) 선택 창이면 보류한다.
                             데스크는 압축하지 않고, 문맥 12만 토큰 이상(BRIEF_HANDOVER_IDLE_TOKENS)으로
                             BRIEF_HANDOVER_IDLE_MIN(기본 50분) 쉬면 새 데스크로 인계한다(순찰 깨움이 없어도).
@@ -750,7 +752,7 @@ def turns(x):
                             last_text = ""
                     continue
                 body = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
-                pending_ask = any(isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion" for b in c)
+                pending_ask = ask_text(c)
             else:
                 body, pending_ask = str(c or ""), False
         t = epoch(o.get("timestamp"))
@@ -758,7 +760,9 @@ def turns(x):
             if not out["active"]:
                 out["active"] = t
             if last_text is None and (body.strip() or pending_ask):
-                last_text = "(AskUserQuestion)" if pending_ask and not body.strip() else body
+                last_text = body
+                if pending_ask:  # 선택 창의 질문 글: 카드·결정 기록에 '(AskUserQuestion)' 대신 남는다(12-18)
+                    out["question"] = pending_ask[:160]
         elif role == "user":
             text = PASTE_TAG.sub("", body).strip()  # sib 브리프처럼 붙여 넣은 글도 입력이다(태그로 시작한다고 빼지 않는다)
             if not text or text.startswith("<") or text.startswith("# AGENTS.md"):
@@ -771,12 +775,23 @@ def turns(x):
                 last_text = ""  # 답보다 입력이 나중이다: 남은 질문 없음
         if out["input"] and out["handoff"] and out["active"] and last_text is not None:
             break
-    if last_text:
+    if last_text and not out["question"]:
         tail_lines = [l.strip() for l in last_text.strip().splitlines() if l.strip()][-2:]
         asked = [l for l in tail_lines if QUESTION.search(l)]
-        if asked or last_text == "(AskUserQuestion)":
-            out["question"] = asked[-1][:160] if asked else last_text
+        if asked:
+            out["question"] = asked[-1][:160]
     return out
+
+
+def ask_text(blocks):
+    """The question text of an AskUserQuestion call in these message blocks ("" when none). A call without
+    readable questions gives "(AskUserQuestion)"."""
+    for b in blocks:
+        if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "AskUserQuestion":
+            qs = (b.get("input") or {}).get("questions") or []
+            text = " / ".join(" ".join(str(q.get("question", "")).split()) for q in qs if isinstance(q, dict))
+            return text.strip(" /") or "(AskUserQuestion)"
+    return ""
 
 
 CLOUD_DIRS = ("Library/Mobile Documents", "Library/CloudStorage")  # iCloud Drive, 그 밖의 File Provider(Dropbox·Google Drive 등)
@@ -3741,6 +3756,9 @@ def cache_facts(s, now=None):
 WARM_COMPACT_TEXT = ("/compact Keep every open question to the user and every decision word for word. Keep paths, "
                      "commands, unpushed state, running jobs and the next step.")
 WARM_COMPACT_STATE = os.environ.get("BRIEF_WARM_COMPACT_STATE") or os.path.join(HOME, ".cache/cmux/warm-compact.json")
+# launchd 가 warm-compact 를 부르는 주기(초). 포커스된 pane 은 창의 마지막 주기에만 압축한다: 12-18 gate-notify 는
+# 사용자가 45-55분 창 내내 그 pane 을 띄워 두어 매 주기 건너뛰고 식었다(입력 칸이 비고 선택 창이 없을 때만 넣는다).
+WARM_COMPACT_TICK = int(os.environ.get("BRIEF_WARM_COMPACT_TICK", "300"))
 TASK_ID = re.compile(r"<task-id>([^<\s]+)</task-id>")
 
 
@@ -3785,7 +3803,8 @@ def warm_compact(dry_run=False, now=None):
     """Compact each idle Claude session once, at the last warm moment of its prompt cache (75-92 % of a 1-hour
     lifetime since its last normal response, context 50K tokens or more). Reading the context then costs the
     cached price, and a later answer re-writes only the small compacted context. Skips, and retries next tick,
-    when the box holds text, a dialog is open or the user looks at the pane. A running background task does not
+    when the box holds text, a dialog is open or the user looks at the pane (but not at the last tick of the
+    window: an untouched focused pane is compacted rather than left to go cold). A running background task does not
     skip it (12-18: that skip lost 11 windows in a day): the task keeps running and reports into the compacted
     session, as it does after Claude Code's own auto-compact. A finished or answer-waiting session is parked and
     closed instead (auto_park)."""
@@ -3820,13 +3839,15 @@ def warm_compact(dry_run=False, now=None):
                 out.append(f"놓침 (압축 창 {int(0.75 * f['ttl']) // 60}-{int(0.92 * f['ttl']) // 60}분이 지나감): "
                            f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전")
             continue
-        why = ("사용자가 보는 중" if s["panel"].lower() == focus
+        last_tick = f["age"] + WARM_COMPACT_TICK > 0.92 * f["ttl"]  # 다음 주기면 창이 지난다
+        why = ("사용자가 보는 중" if s["panel"].lower() == focus and not last_tick
                else "선택 창" if input_state(s) == "dialog" else "입력 칸에 글" if input_box(s)[0] else "")
         if why:
             out.append(f"건너뜀 ({why}): {who}")
             continue
         line = f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전" \
-            + (" · 백그라운드 작업 진행 중" if background_open(s) else "")
+            + (" · 백그라운드 작업 진행 중" if background_open(s) else "") \
+            + (" · 사용자가 보는 중이지만 창의 마지막 주기" if s["panel"].lower() == focus else "")
         if dry_run:
             out.append("압축 대상: " + line)
             continue
@@ -3854,7 +3875,9 @@ def auto_park(s, f, done, focus, now, dry_run):
     12-18: 28 of 32 panes sat idle for hours; each later nudge (done-request, answer relay) re-wrote the whole
     context. A session qualifies after AUTO_PARK_MIN idle minutes (the compaction window opens at 45), when
       - its last report came after the user's last input in the pane and is ready or parked, or
-      - it has recorded decisions (`brief ask`), and its tree is clean or a report came after the last input.
+      - it has recorded decisions (`brief ask`), and its tree is clean or a report came after the last input, or
+      - a report came after the last input and its last answer asks the user (text or AskUserQuestion); park
+        records that question as a decision.
     Never when the user looks at the pane, text is in its box, a background task runs, or (without a recorded
     decision) a dialog is open. The card keeps the decisions and the last question (`brief park`).
     Returns (log lines, handled). When not handled (not qualified, or held), warm-compact goes on with it."""
@@ -3878,6 +3901,8 @@ def auto_park(s, f, done, focus, now, dry_run):
         why = f"보고 {rec['state']}"
     elif asked and (after or not git_facts(s.get("cwd")).get("uncommitted")):
         why = "답을 기다리는 기록된 질문"
+    elif after and tt["question"]:  # 12-18: a not-ready report ending in a question, never recorded with `brief ask`
+        why, asked = "보고 뒤 답을 기다리는 질문", True  # park records it as a decision; an open dialog is the question
     else:
         return [], False
     who = s.get("title") or s["panel"]
