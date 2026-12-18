@@ -6503,7 +6503,8 @@ def park(ref, dry_run=False):
         f"The user's first request: \"{first}\"" if first else "",
         f"Desk TODO line: {todo}" if todo else "",
         f"Its last question to the user: {question}" if question else "",
-        "Open decision records moved to this card: " + ", ".join(r["id"] for r in records) if records else "",
+        "Open decision records moved to this card: " + ", ".join(r["id"] for r in records)
+        + " (reopening the card resolves them: ask the still-open ones again with `brief ask`)" if records else "",
         "Start from this card and the user's answer; read only the needed part of the old transcript: "
         + path.replace(HOME, "~") if path else ""] if x)
     title = who if who != s["panel"] else (todo or first or s["panel"])[:80]

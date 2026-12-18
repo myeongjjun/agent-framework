@@ -172,6 +172,7 @@ desk_doc() {
 }
 
 @test "board: decisions handed to the user are the core metric; placing and closing count as the desk's own work" {
+  export BRIEF_DECISION_STALE_DAYS=100000  # the rows below use 2000-01-01 as "due today"
   desk_doc <<'EOF2'
 # Desk 11-23  ·  갱신 18:33
 **지금**: x
