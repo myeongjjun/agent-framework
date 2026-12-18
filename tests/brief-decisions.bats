@@ -238,3 +238,23 @@ PY
   run python3 "$BRIEF" decisions
   [[ "${lines[1]}" == *'New hub?'* ]]
 }
+
+@test "ask: a title that opens with a bare demonstrative warns on stderr and is still recorded; stdout stays JSON" {
+  run --separate-stderr ask '이 판정을 Comment로 게시할까요?'
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"경고: 질문 제목이 지시어로 시작해 혼자 읽히지 않습니다"*"이 판정을 Comment로 게시할까요?"* ]] || false
+  printf '%s' "$output" | python3 -c 'import json,sys; assert json.load(sys.stdin)[0]["question"]=="이 판정을 Comment로 게시할까요?"'
+  for q in '이걸 지금 고칠까요?' '그 결정을 되돌릴까요?' 'This one first?' '**that** later?'; do
+    run --separate-stderr ask "$q"
+    [ "$status" -eq 0 ]
+    [[ "$stderr" == *"경고: 질문 제목이 지시어로"* ]] || { echo "no warning: $q"; false; }
+  done
+}
+
+@test "ask: an ordinary title does not warn" {
+  for q in 'heimdallr #13 리뷰 판정을 Comment로 게시할까요?' '이번 주 배포를 미룰까요?' '그리고 이유는?' 'Thisbe first?' '이미 고친 버그를 닫을까요?'; do
+    run --separate-stderr ask "$q"
+    [ "$status" -eq 0 ]
+    [ -z "$stderr" ] || { echo "warned: $q: $stderr"; false; }
+  done
+}

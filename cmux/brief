@@ -112,6 +112,10 @@
                             쉬는 Claude 세션(문맥 5만 토큰 이상)의 마지막 응답이 캐시 수명의 75~92%(1시간이면 45~55분)일 때
                             그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·백그라운드 작업·포커스·데스크는
                             건너뛰고 다음 주기에 다시 본다. launchd 의 brief-warm-compact 가 5분마다 부른다.
+  brief card [--panel ID] [--hook]
+                            이 pane(기본 CMUX_PANEL_ID)의 상태 카드: 할 일(TODO)·마지막 보고 상태·요약·열린 질문과 선택지·다음.
+                            --hook 은 SessionStart(compact) 훅용: stdin 의 훅 이벤트를 읽고 {"systemMessage": 카드} 를 낸다.
+                            압축(자동·수동) 뒤 화면 마지막에 모델 턴 없이 보인다(훅 compact-status-card.sh).
   brief park <번호|panel|이름> [--dry-run]
                             쉬는 세션을 그 세션의 턴 없이 밖에서 선반 카드(parked)로 보관한다: 열린 결정 기록·마지막 질문·
                             cwd·다시 열기·새로 시작용 브리프. 그 pane 의 결정 기록은 카드로 옮겨 pane 이 닫혀도 `brief decisions`
@@ -155,6 +159,19 @@
                                     kill 등)이 닫아도 board·audit 이 검토 거친 닫힘으로 센다.
                             --now   검토를 건너뛰고 바로 끝낸다(내가 직접 쓸 때만. 일하는 중이면 거부, --force).
                             --undo  완료 표시를 되돌린다.   here 는 지금 이 pane.
+                            --answer [REF=]STATE:"<한 줄>"  그 세션에 묶인 답 빚(brief reply)의 답. 묶인 요청이 있으면
+                                    빠짐없이 덮어야 닫는다(exit 1). completed 는 --verified 닫기에서만. 보내기에 실패하면
+                                    닫지 않는다. working|input-required 는 빚을 남기고 세션에서만 푼다. none 은 보내지 않는다.
+  brief reply [list|--json] 밖에서 온 요청(메일 등) 가운데 답을 기다리는 것(답 빚).
+  brief reply owe <ref> --cmd <명령> [--from F] [--subject S]
+                            도착을 넘긴 훅이 부른다. 답은 `<명령> <state> --text <글>` 로 보낸다(셸 없이 shlex).
+                            send 의 글에 ref 가 있으면 받는 세션에 묶인다.
+  brief reply bind <ref> <세션>  send 를 거치지 않고 넘긴 요청을 세션에 묶는다.
+  brief reply status [--json]  데스크 띠의 한 줄: 답 빚 수, 가장 오래된 빚의 나이, 기한 넘김, 받기 확인 결과.
+                            이 기기 설정(local.env): BRIEF_REPLY_DUE_HOURS(기한, 0=알리지 않음), BRIEF_WORK_HOURS
+                            ("1-5 09:00-18:00", 나이와 기한을 이 시간만 셈), BRIEF_RECEIVE_CHECK(받기 확인 명령, exit 0=됨).
+                            기한을 넘긴 빚은 순찰에 reply_overdue 로 한 번 실린다(알리지 않은 것이 있으면 순찰을 돌린다).
+  brief reply <ref> <state> <글>  지금 답한다(묶이지 않은 요청, 거절, 기다림). 묶인 요청의 completed 는 done 으로.
   brief patrol              순찰 신호. 지난번 이후 턴이 끝났거나 닫히거나 새로 생긴 세션을 모아 두고,
                             바뀐 것이 있으면 데스크(orch)에 `patrol <건수>` 를 보낸다(기본 10분에 한 번,
                             BRIEF_PATROL_MIN).
@@ -236,7 +253,7 @@
   brief codex-limits        codex app-server 의 Codex 한도를 읽어 두고, 바뀌었으면 패널을 다시 그린다(패널이 5분마다 뒤에서 부름).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
-import argparse, contextlib, datetime, hashlib, json, os, re, subprocess, sys, tempfile, time, uuid
+import argparse, contextlib, datetime, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time, uuid
 from collections.abc import Iterator
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
@@ -607,7 +624,10 @@ def turn_ended(x):
     """Claude 세션의 대화 기록에서 마지막 턴이 끝났는지. cmux 의 working 은 턴이 끝난 뒤에도 묵는다
     (11-22: 한 세션이 턴을 끝낸 2분 뒤부터 4시간 working 으로 보였다. 턴이 끝난 뒤 cmux 의
     Stop 훅 뒤에 도는 것이 상태를 다시 바꾼 것으로 보인다). 끝 = 마지막 user·assistant 줄 뒤에 Claude 가
-    쓰는 turn_duration 줄이 있다. 기록이 없거나 못 읽으면 False(cmux 상태를 그대로 쓴다)."""
+    쓰는 turn_duration 줄이 있다. 기록이 없거나 못 읽으면 False(cmux 상태를 그대로 쓴다).
+    로컬 명령(/compact, /login 등)은 모델 턴을 열지 않고 turn_duration 도 쓰지 않는다. 그 명령이 끝나면
+    출력(local-command-stdout/stderr)을 담은 local_command 줄이 남는다: 그 줄이 마지막이면 입력 창으로 돌아온 것이다
+    (12-15: /compact 가 ENOTFOUND 로 실패한 뒤 cmux 가 working 을 놓지 않아 닫힘이 네 번 거절됐다)."""
     path = transcript(x)
     for line in reversed(tail(path, 400_000) if path else []):
         try:
@@ -615,6 +635,9 @@ def turn_ended(x):
         except ValueError:
             continue
         if o.get("type") == "system" and o.get("subtype") == "turn_duration":
+            return True
+        if o.get("type") == "system" and o.get("subtype") == "local_command" and re.search(
+                r"<local-command-(stdout|stderr)>", str(o.get("content", ""))):
             return True
         if o.get("type") in ("user", "assistant"):
             return False
@@ -1311,6 +1334,18 @@ def decision_input(raw: dict, panel: str, expires: str = "") -> dict:
             "due": due, "panel": panel, "expires": expires}
 
 
+# A question opening with a bare demonstrative ("이 판정을 ...", "this one?") leans on context the band does not show.
+DANGLING_TITLE = re.compile(r"(?:(?:이|그|저)(?:\s|것|걸|건|거|게)|(?:이런|그런|저런|이러한|그러한)\s"
+                            r"|(?:this|that|these|those|it)\b)", re.I)
+
+
+def warn_dangling_title(question: str) -> None:
+    """Warn on stderr, never refuse: stdout and the exit code stay as callers expect."""
+    if DANGLING_TITLE.match(question.lstrip(" *_#>`\"'«(")):
+        print(f"brief: 경고: 질문 제목이 지시어로 시작해 혼자 읽히지 않습니다 — 무엇을 정하는지 주어를 넣으세요: {question}",
+              file=sys.stderr)
+
+
 def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     """Add a validated batch or resolve explicit IDs / all questions of one pane."""
     p = argparse.ArgumentParser(prog="brief backlog add" if backlog else "brief ask")
@@ -1420,6 +1455,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
             old["raised"] = time.time()
             decision_event(state, "decision_changed", old)
             saved.append(dict(old))
+    for r in records:
+        warn_dangling_title(r["question"])
     print(json.dumps(saved, ensure_ascii=False, indent=2))
     if not backlog and any(external_due(r) for r in saved) and not caller_is_desk():
         sys.stdout.flush()
@@ -2603,6 +2640,8 @@ def _patrol(read, inp=None):
                 st["pending"][panel + ":closed"] = ev
                 log_event("closed", panel, old["title"], verified=ev["verified"], check=ev["check"])
     decision_events = reconcile_decisions(st, data, ss, now, read)
+    with contextlib.suppress(Exception):  # 답 빚 기한: 알리지 못해도 순찰은 계속한다(다음 순찰이 다시 본다)
+        reply_alerts(st, now)
     urgent = any(e.get("external") for e in st["pending"].values())  # 세션 밖에서 온 오늘 결정
     if inp and not first:  # 사용자 입력 신호: 데스크·sib 가 넣은 글이 아니라 사용자 입력일 때만 변화로 쌓는다
         panel, at = inp
@@ -3742,6 +3781,94 @@ def warm_compact(dry_run=False, now=None):
     print("\n".join(stamp + line for line in out) or stamp + "압축할 세션 없음")
 
 
+REPORT_STATE_KO = {"ready": "끝남, 데스크 확인 대기", "not-ready": "남은 일 있음", "parked": "보류(선반)"}
+
+
+def card_text(panel, transcript_path=None, width=100):
+    """The pane's status card in Korean: task, where it stands, open questions with options, next step.
+    Reads only local files (TODO plan, decision records, report ledger, transcript): no cmux call, no model turn.
+    Empty when nothing is known about the pane."""
+    panel = (panel or "").lower()
+    cut = lambda t, n=width: (lambda s: s if len(s) <= n else s[:n - 1] + "…")(" ".join(str(t or "").split()))
+    item = next((i for i in reversed(load_plan().get("items", [])) if i.get("panel", "").lower() == panel), None)
+    report = last_report(panel)
+    try:
+        asks = [r for r in load_decisions()["items"] if r.get("panel", "").lower() == panel]
+    except SystemExit:
+        asks = []
+    recap = None
+    for line in reversed(tail(transcript_path, 3_000_000) if transcript_path else []):
+        if '"away_summary"' in line:
+            try:
+                o = json.loads(line)
+                recap = (" ".join(str(o.get("content", "")).replace("(disable recaps in /config)", "").split()),
+                         iso_ts(o.get("timestamp")))
+            except (ValueError, TypeError):
+                continue
+            if recap[0]:
+                break
+    if not (item or report or asks or (recap and recap[0])):
+        return ""
+    when = lambda t: time.strftime("%m-%d %H:%M", time.localtime(t)) if t else "?"
+    title = (item or {}).get("title") or (report or {}).get("title") or ""
+    out = ["━━ 이 세션 지금 상태 (압축 뒤 요약) ━━" + (f"  {cut(title, 40)}" if title else "")]
+    if item:
+        out.append("할 일: " + cut(item.get("do")))
+    fields = {}
+    if report:
+        for ln in str(report.get("text", "")).splitlines():
+            m = REPORT_FIELD.match(ln)
+            if m:
+                fields[m.group(1).strip().lower()] = m.group(2).strip()
+        st = report.get("state") or ""
+        out.append(f"상태: {REPORT_STATE_KO.get(st, st or '보고')} · 마지막 보고 {when(report.get('at'))}")
+        if fields.get("did"):
+            out.append("한 일: " + cut(fields["did"]))
+        if fields.get("running") and fields["running"].lower() not in ("none", "없음"):
+            out.append("진행·대기: " + cut(fields["running"]))
+    elif item:
+        out.append("상태: 아직 보고 없음 (작업 중이거나 답을 기다림)")
+    if recap and recap[0] and not (report and recap[1] and recap[1] < report.get("at", 0)):
+        out.append(f"요약({when(recap[1])}): " + cut(recap[0], 2 * width))
+    if asks:
+        out.append(f"사용자에게 물은 질문 {len(asks)}건:")
+        for n, r in enumerate(asks, 1):
+            opts = " / ".join(o + (" (권고)" if o == r.get("recommendation") else "") for o in r.get("options", []))
+            out.append(f"  {n}. {cut(r.get('question'))}")
+            if opts:
+                out.append("     선택: " + cut(opts))
+    nxt = fields.get("remaining")
+    if nxt and nxt.lower() not in ("none", "없음"):
+        out.append("다음: " + cut(nxt))
+    elif asks:
+        out.append("다음: 위 질문에 답하면 이어서 진행합니다")
+    return "\n".join(out)
+
+
+def card_cmd(argv):
+    """`brief card [--panel ID] [--hook]`. --hook: SessionStart(compact) hook; stdin is the hook event and the
+    card goes out as {"systemMessage": ...}, which Claude Code shows on screen without a model turn."""
+    hook = "--hook" in argv
+    panel = argv[argv.index("--panel") + 1] if "--panel" in argv[:-1] else os.environ.get("CMUX_PANEL_ID", "")
+    path = None
+    if hook:
+        try:
+            ev = json.loads(sys.stdin.read() or "{}")
+        except ValueError:
+            ev = {}
+        if ev.get("agent_id"):
+            return  # subagent: not the pane's screen
+        path = ev.get("transcript_path")
+    else:
+        s = next((x for x in sessions() if x["panel"].lower() == panel.lower()), None) if panel else None
+        path = transcript(s) if s else None
+    if not panel:
+        return
+    text = card_text(panel, path)
+    if text:
+        print(json.dumps({"systemMessage": "\n" + text}, ensure_ascii=False) if hook else text)
+
+
 def check_recache(s, allowed):
     if allowed or s.get("state") == "working":
         return
@@ -3851,6 +3978,347 @@ def request_close(s):
         return True, line
     return False, ("보고 요청 못 보냄: " + line.removeprefix("전달 못 함: ")
                    + ". 데스크가 화면과 작업 폴더를 직접 확인한 뒤 --verified 로 완료 처리하세요")
+
+
+# 답 빚: 밖에서 온 요청(메일 등) 가운데 보낸 이가 답을 기다리는 것. 일과 답은 따로다: 세션은 일만 하고 데스크에 보고하며,
+# 데스크가 완료 검토에서 그 일을 실제와 대조한 뒤 답한다. 기록은 도착(owe) → 일을 넘긴 세션(bind, send 가 글의 ref 로 자동)
+# → 그 세션의 닫기(`done --verified --answer`)까지 ref 를 묶어 둔다. 보내는 명령은 도착을 넘긴 훅이 준다(L1 은 도구를 모른다).
+REPLIES = os.path.abspath(os.environ.get("BRIEF_REPLIES", os.path.join(HOME, ".local/share/cmux/replies.json")))
+REPLY_FINAL = ("completed", "failed", "rejected", "canceled", "none")  # none: 보내지 않고 답이 필요 없다고 기록
+REPLY_WAIT = ("working", "input-required")  # 기다리는 동안의 답: 빚은 남는다
+REPLY_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{3,63}")
+
+
+@contextlib.contextmanager
+def reply_store():
+    with file_lock(REPLIES + ".lock"):
+        try:
+            with open(REPLIES) as f:
+                state = json.load(f)
+        except FileNotFoundError:
+            state = {"version": 1, "items": []}
+        except (OSError, ValueError) as e:
+            sys.exit(f"brief: 답 빚 기록을 읽지 못했습니다: {e}")
+        before = json.dumps(state, sort_keys=True)
+        yield state
+        if json.dumps(state, sort_keys=True) != before:
+            os.makedirs(os.path.dirname(REPLIES), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(REPLIES), prefix=".replies-")
+            with os.fdopen(fd, "w") as f:
+                json.dump(state, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            os.replace(tmp, REPLIES)
+
+
+def load_replies():
+    try:
+        with open(REPLIES) as f:
+            return json.load(f)["items"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def owed(panel=None):
+    """답을 기다리는 기록(끝난 답이 없는 것). panel 을 주면 그 세션에 묶인 것만."""
+    return [r for r in load_replies() if r.get("state") not in REPLY_FINAL
+            and (panel is None or (r.get("panel") or "").lower() == panel.lower())]
+
+
+def reply_line(r):
+    last = (r.get("answers") or [{}])[-1]
+    said = f" · 마지막 답 {last['state']}" if last.get("state") else ""
+    who = f" · 세션 {r.get('title') or r['panel']}" if r.get("panel") else " · 세션 없음"
+    return f"{r['ref']} ({r.get('from') or '?'}, «{r.get('subject') or ''}»){who}{said}"
+
+
+def reply_send(r, state, text):
+    """답 하나를 보낸다(none 은 보내지 않고 기록만). 실패하면 이유, 성공하면 None. 기록은 부른 쪽이 고친다."""
+    if state != "none":
+        try:
+            cmd = shlex.split(r["cmd"]) + [state, "--text", text]
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+            return f"{r['ref']}: 답을 보내지 못했습니다: {e}"
+        if p.returncode:
+            return f"{r['ref']}: 답을 보내지 못했습니다(exit {p.returncode}): {(p.stderr or p.stdout).strip()[-300:]}"
+    return None
+
+
+def reply_record(state, ref, ans, unbind=False):
+    for r in state["items"]:
+        if r["ref"] == ref:
+            r.setdefault("answers", []).append(ans)
+            r["state"] = ans["state"] if ans["state"] in REPLY_FINAL else "owed"
+            if unbind and r["state"] not in REPLY_FINAL and r.get("panel"):
+                r["was"] = r.get("title") or r["panel"]
+                r["panel"] = r["title"] = ""
+            return r
+    return None
+
+
+def reply_bind(s, text):
+    """send 의 글에 답을 기다리는 ref 가 있으면 그 ref 를 받는 세션에 묶는다. 묶은 ref 목록."""
+    hits = [r["ref"] for r in owed() if re.search(r"(?<![A-Za-z0-9])" + re.escape(r["ref"]) + r"(?![A-Za-z0-9])", text)]
+    if hits:
+        with reply_store() as st:
+            for r in st["items"]:
+                if r["ref"] in hits:
+                    r.update(panel=s["panel"], title=s.get("title", ""), bound_at=int(time.time()))
+    return hits
+
+
+def reply_answers(argv):
+    """`--answer [REF=]STATE:TEXT` 들 → ({ref|"": (state, text)}, 나머지 argv)."""
+    out, rest, i = {}, [], 0
+    while i < len(argv):
+        if argv[i] != "--answer":
+            rest.append(argv[i])
+            i += 1
+            continue
+        if i + 1 >= len(argv):
+            sys.exit('brief: --answer 뒤에 [REF=]STATE:TEXT 를 붙여 주세요. 예: --answer completed:"리뷰 완료: Approve"')
+        v = argv[i + 1]
+        bare = v.partition(":")[0] in REPLY_FINAL + REPLY_WAIT  # STATE:TEXT 의 글에 '=' 가 있어도 ref 로 읽지 않는다
+        ref, _, v = v.partition("=") if not bare and re.match(r"[A-Za-z0-9._:-]+=", v) else ("", "", v)
+        st, _, text = v.partition(":")
+        if st not in REPLY_FINAL + REPLY_WAIT or not text.strip():
+            sys.exit(f"brief: --answer 의 상태는 {'|'.join(REPLY_FINAL + REPLY_WAIT)}, ':' 뒤에 한 줄 글이 있어야 합니다: {argv[i + 1]}")
+        out[ref] = (st, text.strip())
+        i += 2
+    return out, rest
+
+
+def reply_gate(s, answers, verified):
+    """닫기 직전: 그 세션에 묶인 답 빚이 모두 --answer 로 덮였는지. 덮이지 않았으면 이유(문자열), 덮였으면
+    None 과 함께 [(기록, 상태, 글)]. completed 는 완료 검토(--verified)를 거친 닫기에서만 보낸다."""
+    bound = owed(s["panel"])
+    if not bound:
+        if answers:
+            return "brief: 이 세션에 묶인 답 빚이 없습니다. --answer 를 빼거나 `brief reply` 로 확인하세요", []
+        return None, []
+    plan, miss = [], []
+    for r in bound:
+        a = answers.get(r["ref"]) or answers.get("")
+        if not a:
+            miss.append(r)
+        else:
+            plan.append((r, *a))
+    unknown = set(answers) - {""} - {r["ref"] for r in bound}
+    if unknown:
+        return f"brief: 이 세션에 묶이지 않은 ref 입니다: {', '.join(sorted(unknown))} (`brief reply` 로 확인)", []
+    if miss:
+        lines = "\n".join("  " + reply_line(r) for r in miss)
+        return (f"닫지 않음: {s.get('title') or s['panel']} 에 묶인 요청이 답을 기다립니다:\n{lines}\n"
+                "보고를 실제와 대조해 요청이 끝났는지 판단하고 답을 함께 주세요: "
+                "--answer [REF=]completed|failed|rejected:\"<한 줄>\" (끝남), "
+                "working|input-required:\"<한 줄>\" (기다리는 중: 빚은 남고 세션에서 풀림), "
+                "none:\"<답이 필요 없는 까닭>\" (보내지 않음)"), []
+    if not verified and any(st == "completed" for _, st, _ in plan):
+        return "brief: completed 답은 완료 검토(--verified)를 거친 닫기에서만 보냅니다", []
+    return None, plan
+
+
+def reply_apply(plan, by):
+    """reply_gate 가 낸 답을 보낸다. 하나라도 실패하면 이유를 돌려주고, 보낸 것만 기록한다."""
+    sent, err = [], None
+    for r, st, text in plan:
+        err = reply_send(r, st, text)
+        if err:
+            break
+        with reply_store() as store:
+            reply_record(store, r["ref"], {"state": st, "text": text, "at": int(time.time()), "by": by}, unbind=True)
+        sent.append(f"{r['ref']} {st}")
+    return sent, err
+
+
+def reply_cmd(argv):
+    """brief reply [list|owe|bind|<ref> <state> <글>]."""
+    sub = argv[0] if argv else "list"
+    if sub in ("list", "--json"):
+        rows = owed()
+        if "--json" in argv:
+            print(json.dumps(rows, ensure_ascii=False, indent=1))
+            return
+        print("\n".join(reply_line(r) for r in rows) if rows else "답을 기다리는 요청 없음")
+    elif sub == "status":  # 데스크 띠가 20초마다 읽는다. 알리지 않은 기한 넘김이 있으면 순찰을 돌려 데스크에 알린다
+        now = int(time.time())
+        s = reply_status(now)
+        if s["overdue"] and any(r["ref"] in s["overdue"] and not r.get("alerted") for r in owed()):
+            with contextlib.suppress(Exception):
+                patrol(False)
+        if "--json" in argv:
+            print(json.dumps(s, ensure_ascii=False))
+            return
+        rec = s["receive"]
+        parts = [f"답 빚 {s['owed']}건"] if s["owed"] else ["답 빚 없음"]
+        if s["oldest"]:
+            parts.append(f"가장 오래 {s['oldest']['age']}" + (" (근무 시간)" if s["work_hours"] else ""))
+        if s["overdue"]:
+            parts.append(f"기한 넘김 {len(s['overdue'])}")
+        if rec:
+            parts.append(rec["text"])
+        print(" · ".join(parts))
+    elif sub == "owe":  # 도착을 넘긴 훅이 부른다: 보낸 이가 답을 기다리는 요청 하나
+        p = argparse.ArgumentParser(prog="brief reply owe")
+        p.add_argument("ref")
+        p.add_argument("--cmd", required=True, help="답을 보내는 명령 앞부분. 뒤에 <state> --text <글> 이 붙는다")
+        p.add_argument("--from", dest="sender", default="")
+        p.add_argument("--subject", default="")
+        a = p.parse_args(argv[1:])
+        if not REPLY_REF.fullmatch(a.ref):
+            p.error("ref 형식이 잘못되었습니다")
+        with reply_store() as st:
+            if not any(r["ref"] == a.ref for r in st["items"]):
+                st["items"].append({"ref": a.ref, "from": a.sender, "subject": a.subject[:80], "cmd": a.cmd,
+                                    "at": int(time.time()), "state": "owed", "panel": "", "title": "", "answers": []})
+        print(f"답 빚 기록: {a.ref}")
+    elif sub == "bind" and len(argv) == 3:  # send 를 거치지 않고 새 세션에 넘긴 요청(sib spawn 등)
+        s = resolve(argv[2], unlisted=True)
+        with reply_store() as st:
+            r = next((x for x in st["items"] if x["ref"] == argv[1] and x.get("state") not in REPLY_FINAL), None)
+            if not r:
+                sys.exit(f"brief: 답을 기다리는 {argv[1]} 이 없습니다 (brief reply)")
+            r.update(panel=s["panel"], title=s.get("title", ""), bound_at=int(time.time()))
+        print(f"묶음: {argv[1]} → {s.get('title') or s['panel']} (답은 그 세션의 완료 검토 때 done --verified --answer)")
+    elif len(argv) >= 3 and argv[1] in REPLY_FINAL + REPLY_WAIT:  # 지금 답한다(넘기지 않은 요청, 거절, 기다림)
+        ref, st_, text = argv[0], argv[1], " ".join(argv[2:]).strip()
+        r = next((x for x in load_replies() if x["ref"] == ref), None)
+        if not r:
+            sys.exit(f"brief: 모르는 ref 입니다: {ref} (brief reply)")
+        if r.get("state") in REPLY_FINAL:
+            sys.exit(f"brief: {ref} 은 이미 답했습니다({r['state']})")
+        if st_ == "completed" and r.get("panel"):
+            sys.exit(f"brief: {ref} 은 세션 {r.get('title') or r['panel']} 에 묶여 있습니다. completed 는 그 세션의 완료 검토 뒤 "
+                     f"`brief done {r['panel']} --verified \"<검토>\" --answer completed:\"<한 줄>\"` 로 보냅니다")
+        if not text:
+            sys.exit("brief: 답 글이 비었습니다")
+        err = reply_send(r, st_, text)
+        if err:
+            sys.exit("brief: " + err)
+        with reply_store() as store:
+            reply_record(store, ref, {"state": st_, "text": text, "at": int(time.time()), "by": "reply"})
+        print(f"답함: {ref} {st_}" + (" (보내지 않고 기록만)" if st_ == "none" else ""))
+    else:
+        sys.exit("brief reply [list|--json] | status [--json] | owe <ref> --cmd <명령> [--from F] [--subject S] | bind <ref> <세션> "
+                 "| <ref> <" + "|".join(REPLY_FINAL + REPLY_WAIT) + "> <글>")
+
+
+# 데스크 띠의 한 줄(빚 수, 가장 오래된 나이, 받기)과 기한 알림. 기한·근무 시간·받기 확인 명령은 이 기기 설정
+# (local.env)이 준다: L1 은 받는 도구도, 그 일터의 근무 시간도 모른다. 기한이 없으면(0) 알리지 않는다.
+REPLY_DUE_H = float(local_env("BRIEF_REPLY_DUE_HOURS", "0") or 0)  # 읽은 뒤 이 근무 시간 동안 답이 없으면 한 번 알림
+WORK_HOURS = local_env("BRIEF_WORK_HOURS", "")  # "1-5 09:00-18:00": ISO 요일 범위와 하루 시간. 비면 모든 시간을 센다
+RECEIVE_CHECK = local_env("BRIEF_RECEIVE_CHECK", "")  # 받기가 되는지 보는 명령: exit 0 = 됨, 첫 줄 = 보일 글
+RECEIVE_CACHE = os.path.join(HOME, ".cache/cmux/brief-receive.json")
+RECEIVE_TTL = 120  # 띠는 20초마다 읽는다: 확인 명령은 이 간격에 한 번만 돈다
+
+
+def work_window():
+    """BRIEF_WORK_HOURS → (첫 요일, 끝 요일, 시작 분, 끝 분), 없거나 형식이 틀리면 None(모든 시간)."""
+    m = re.fullmatch(r"\s*([1-7])-([1-7])\s+(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})\s*", WORK_HOURS)
+    if not m:
+        return None
+    d0, d1, h0, m0, h1, m1 = map(int, m.groups())
+    return d0, d1, h0 * 60 + m0, h1 * 60 + m1
+
+
+def work_seconds(t0, t1):
+    """t0~t1 가운데 근무 시간에 든 초. 근무 시간 설정이 없으면 그냥 지난 초."""
+    w = work_window()
+    if t1 <= t0:
+        return 0
+    if not w:
+        return t1 - t0
+    d0, d1, a, b = w
+    day = datetime.datetime.fromtimestamp(t0).replace(hour=0, minute=0, second=0, microsecond=0)
+    total = 0
+    while day.timestamp() < t1:
+        if d0 <= day.isoweekday() <= d1:
+            lo = max(t0, (day + datetime.timedelta(minutes=a)).timestamp())
+            hi = min(t1, (day + datetime.timedelta(minutes=b)).timestamp())
+            total += max(0, hi - lo)
+        day += datetime.timedelta(days=1)
+    return int(total)
+
+
+def span_ko(sec):
+    h, m = divmod(int(sec) // 60, 60)
+    return f"{h}시간 {m}분" if h and m else f"{h}시간" if h else f"{m}분"
+
+
+def receive_state(now):
+    """받기 확인 명령의 결과 {"ok", "text", "at"} (RECEIVE_TTL 동안 재사용). 명령이 없으면 None."""
+    if not RECEIVE_CHECK:
+        return None
+    try:
+        c = json.load(open(RECEIVE_CACHE))
+        if c.get("cmd") == RECEIVE_CHECK and now - c["at"] < RECEIVE_TTL:
+            return {k: c[k] for k in ("ok", "text", "at")}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        p = subprocess.run(shlex.split(RECEIVE_CHECK), capture_output=True, text=True, timeout=10)
+        ok, text = p.returncode == 0, ((p.stdout or p.stderr).strip().splitlines() or [""])[0]
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        ok, text = False, f"확인 명령 실패: {e}"
+    c = {"cmd": RECEIVE_CHECK, "ok": ok, "text": text[:80] or ("받기 됨" if ok else "받기 안 됨"), "at": now}
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(RECEIVE_CACHE), exist_ok=True)
+        tmp = RECEIVE_CACHE + ".tmp"
+        json.dump(c, open(tmp, "w"), ensure_ascii=False)
+        os.replace(tmp, RECEIVE_CACHE)
+    return {k: c[k] for k in ("ok", "text", "at")}
+
+
+def reply_overdue(r, now):
+    return REPLY_DUE_H > 0 and work_seconds(r.get("at", now), now) >= REPLY_DUE_H * 3600
+
+
+def reply_status(now=None, receive=True):
+    """`brief reply status --json`: 띠의 한 줄에 쓸 값."""
+    now = int(now or time.time())
+    rows = [dict(r, work_s=work_seconds(r.get("at", now), now)) for r in owed()]
+    old = max(rows, key=lambda r: r["work_s"], default=None)
+    return {
+        "owed": len(rows),
+        "oldest": old and {"ref": old["ref"], "from": old.get("from", ""), "work_s": old["work_s"],
+                           "age": span_ko(old["work_s"]), "panel": old.get("panel", ""), "title": old.get("title", "")},
+        "overdue": [r["ref"] for r in rows if reply_overdue(r, now)],
+        "due_hours": REPLY_DUE_H or None,
+        "work_hours": bool(work_window()),
+        "receive": receive_state(now) if receive else None,
+    }
+
+
+def reply_alerts(st, now):
+    """기한을 넘긴 답 빚을 순찰 변화(reply_overdue)로 한 번씩 쌓는다. 알린 빚은 기록에 alerted 를 남긴다."""
+    if REPLY_DUE_H <= 0 or not any(reply_overdue(r, now) and not r.get("alerted") for r in owed()):
+        return
+    with reply_store() as store:
+        for r in store["items"]:
+            if r.get("state") in REPLY_FINAL or r.get("alerted") or not reply_overdue(r, now):
+                continue
+            r["alerted"] = now
+            age = span_ko(work_seconds(r["at"], now))
+            st["pending"][r["ref"] + ":reply_overdue"] = {
+                "panel": r.get("panel") or "", "title": r.get("title") or "", "what": "reply_overdue", "at": now,
+                "id": r["ref"], "line": f"답 기한 넘김({age}, 기한 {REPLY_DUE_H:g}시간): {reply_line(r)}"}
+            log_event("reply_overdue", r.get("panel") or "", r.get("title") or "", ref=r["ref"])
+
+
+def done_replies(s, answers, note):
+    """`done` 의 답 관문: 그 세션에 묶인 요청마다 --answer 가 있어야 닫는다. 답을 보내고 검토 기록에 덧붙인다."""
+    if not s.get("panel"):
+        return note
+    why, plan = reply_gate(s, answers, note is not None)
+    if why:
+        sys.exit(why)
+    sent, err = reply_apply(plan, "done")
+    if err:
+        sys.exit("닫지 않음: " + err + (f" (먼저 보낸 답: {', '.join(sent)})" if sent else ""))
+    if sent:
+        print("답 보냄: " + ", ".join(sent))
+        note = (note or "") + " · 답: " + ", ".join(sent)
+    return note
 
 
 def log_closed(s, note, closed, check=None, **extra):
@@ -5688,6 +6156,8 @@ def shelve(opts):
         sys.exit("brief: shelve 에는 --title 과 --brief(대화 기록이 지워져도 이 카드만으로 새 세션을 띄울 3~5줄)가 필요합니다")
     path, old = write_card(s, opts)
     log_event("shelve", s.get("panel") or me, s.get("title") or title, text=title[:100])
+    for q in opts.get("ask") or []:
+        warn_dangling_title(q)
     print(("고쳐 씀: " if old else "선반에 올림: ") + path + ("" if opts.get("ask") else "\n참고: 열린 질문이 없습니다. 사용자가 정할 것이 있으면 --ask 로 적으세요"))
 
 
@@ -6248,6 +6718,9 @@ def main(argv):
         sys.path.insert(0, os.path.join(SRC_DIR, "cases", "src"))
         from cases.cli import main as cases_main
         sys.exit(cases_main(argv[2:]))
+    if cmd == "reply":  # 밖에서 온 요청의 답 빚: 기록·묶기·답하기
+        reply_cmd(argv[2:])
+        return
     if cmd in ("ask", "decisions", "backlog"):
         {"ask": ask_cmd, "decisions": decisions_cmd, "backlog": backlog_cmd}[cmd](argv[2:])
         return
@@ -6330,10 +6803,16 @@ def main(argv):
         print(f"{line} — {s['title'] or s['panel']}")
         if not ok:
             sys.exit(1)
+        bound = reply_bind(s, text)  # 글에 답을 기다리는 요청의 ref 가 있으면 이 세션에 묶는다
+        if bound:
+            print(f"요청 묶음: {', '.join(bound)} → {s['title'] or s['panel']} (답은 데스크가 완료 검토 뒤 "
+                  "done --verified --answer 로 보낸다. 세션은 답하지 않는다)")
     elif cmd == "warm-compact":  # 캐시가 식기 직전의 쉬는 큰 세션을 한 번 압축한다(launchd 5분 주기)
         warm_compact("--dry-run" in argv[2:])
         if "--dry-run" not in argv[2:]:
             refresh_usage()
+    elif cmd == "card":  # 이 pane 의 상태 카드(할 일·상태·열린 질문·다음). --hook 은 SessionStart(compact) 훅용
+        card_cmd(argv[2:])
     elif cmd == "park" and len(argv) > 2:  # 쉬는 세션을 턴 없이 밖에서 선반에 보관한다
         dry = "--dry-run" in argv[2:]
         park(" ".join(a for a in argv[2:] if a != "--dry-run"), dry)
@@ -6386,7 +6865,8 @@ def main(argv):
             sys.exit("brief: 깜빡이기 실패: " + r.stderr.strip())
         print(("이동: " if cmd == "go" else "핑: ") + s["title"])
     elif cmd == "done" and len(argv) > 2:
-        rest, note = argv[2:], None
+        answers, rest = reply_answers(argv[2:])
+        note = None
         if "--verified" in rest:  # --verified "<검토 기록>"
             k = rest.index("--verified")
             if k + 1 >= len(rest) or not rest[k + 1].strip() or rest[k + 1].startswith("--"):
@@ -6441,15 +6921,19 @@ def main(argv):
         if not undo and s and note is not None:  # 사용자가 아직 쓰는 pane 은 닫지 않고, 새 뿌리 세션은 선반 카드가 있어야
             # 닫는다(--now 는 사용자의 탈출구라 건너뛴다. --keep 은 pane 을 닫지 않으니 사용자를 볼 까닭이 없다)
             why = shelf_gate(s) or (None if "--keep" in flags else close_gate(s, order))
+            if why and why != FOCUS_HOLD:
+                sys.exit(why)
+            note = done_replies(s, answers, note)  # 묶인 요청의 답: 검토를 통과한 지금 보낸다(못 보내면 닫지 않는다)
             if why == FOCUS_HOLD:  # 포커스만 남았다: 거부 대신 그 pane 에 예고하고 기다렸다 닫는다
                 print(focus_close(s, note))
                 render()
                 return
-            if why:
-                sys.exit(why)
             if order is not None:  # 근거를 닫힘 기록에 남긴다: 사용자가 데스크에서 한 그 말과 시각
                 at, line = desk_said(order)
                 note = f"{note} · 데스크에서 사용자 지시({hhmm(at)}): '{line[:200]}'"
+        elif not undo and (note is not None or "--now" in flags):  # 이미 닫힌 세션, 또는 검토를 건너뛴 --now
+            gone = s or {"panel": plan["items"][idx[0]]["panel"] if idx else "", "title": title}
+            note = done_replies(gone, answers, note)
         if idx:
             save_plan(plan)
             print(("되돌림: " if undo else "완료: ") + title + (f" (검토: {note})" if note else ""))

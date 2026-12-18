@@ -1,10 +1,10 @@
 ---
 name: dispatch
-version: 0.10.0
+version: 0.11.0
 description: >
   Spawn a scoped sibling agent session via `sib` (cmux pane, shared
   working tree — no worktree by default), placing it in the workspace
-  that matches the task's working directory. The skill derives slug +
+  of its task (one workspace per task, not per folder or per session). The skill derives slug +
   worker + mode and executes immediately — interactive by default (only
   an explicit fire-and-forget signal overrides), never prompting.
   dispatch = single-agent branch sharing; for dual-agent isolated work,
@@ -33,8 +33,11 @@ edit `agent-context/` directly).
 `/dispatch` spawns a sibling cmux pane that runs Claude (or Codex). The
 sibling picks up a bounded, free-form task and the base session keeps
 running. By default the sibling shares the caller's working directory
-(no worktree, no branch), but it is placed in **the workspace whose cwd
-matches the task** — not blindly split into the caller's current pane.
+(no worktree, no branch), and it is placed in **the workspace of its
+task**. A workspace holds one task; its panes may start in different
+folders. Work that continues the caller's task joins the caller's
+workspace, even in another folder; an unrelated task gets its own
+workspace, even in the same folder.
 
 **Invocation model**: agent-invoked only. There is no user-runnable CLI
 form — when the user types `/dispatch X` in chat, the active agent
@@ -70,14 +73,16 @@ Do not use this skill for:
 - The slug MUST be lowercase kebab-case (`[a-z0-9-]+`). sib enforces this.
 - The base slot is not a target — `/dispatch` always creates a NEW
   cmux pane via `sib spawn`, never injects into the base.
-- **Never split an unrelated workspace.** If the task's working directory
-  differs from a candidate workspace's cwd, do not place the sibling
-  there. Resolve the target workspace explicitly (Step 3) before spawning.
+- A sibling MUST join the workspace of its own task, not of its folder
+  (Step 3b).
+- A sibling MUST NOT join the workspace of an unrelated task.
+- Do not open one workspace per session: a sibling of the caller's task
+  joins the caller's workspace.
 - **Never place a sibling in the desk's workspace.** The desk's workspace
   is the one a `claude --agent orch` process runs in. When the caller is
   the desk, the "split the caller" row of Step 3c does not apply. sib
-  enforces this rule: a default spawn moves to the workdir's workspace or
-  a new one, and `--workspace <desk's>` is refused.
+  enforces this rule: a default spawn from the desk opens a new workspace,
+  and `--workspace <desk's>` is refused.
 - Do not pass `--worktree` to sib — that's reserved for /collab. A
   dispatched sibling shares the target directory's working tree.
 - Never pass `--no-report`. sib appends the completion contract by
@@ -108,6 +113,7 @@ Do not use this skill for:
 - Accept free-form input: `/dispatch <description>`
 - Optional explicit overrides: `--slug <slug>`, `--worker claude|codex`,
   `--workspace <id|ref>` (target an open workspace directly),
+  `--task <name>` (the task the sibling belongs to),
   `--workdir <path>` (force the working directory), `--root` (new-root
   task, Step 4 Kind). Mode is advisory
   only (interactive by default; `keep_alive: false` / "ff" selects
@@ -159,12 +165,11 @@ periodically, so a workspace created moments ago can be missing — only
 then ask the user for the workspace title or the `$CMUX_WORKSPACE_ID`
 printed in one of its panes. See also `docs/cmux-cli-reference.md`.
 
-**3a — Determine the workdir.** In priority order. Track whether the
-result was **explicit** (1–3) or **inferred** (4) — it decides whether
-3c confirms:
+**3a — Determine the workdir.** In priority order:
 
 1. Explicit `--workspace <id|ref>` from the user → that workspace is the
-   target; its cwd is the workdir (skip 3b). **Explicit.**
+   target; its cwd is the workdir unless 2 or 3 names another (skip 3b).
+   **Explicit.**
 2. Explicit `--workdir <path>` from the user. **Explicit.**
 3. A path/repo the request clearly names (e.g. "agent-framework에서",
    "~/foo 에서", "cmux repo에서"). Resolve the repo name to its path.
@@ -172,56 +177,36 @@ result was **explicit** (1–3) or **inferred** (4) — it decides whether
 4. Fallback: the caller's cwd (`cmux sidebar-state | grep '^cwd='`).
    **Inferred.**
 
-**3b — Find a workspace already rooted at that workdir.** This check is
-MANDATORY before any spawn — skipping it and running `sib spawn
---new-workspace` blind creates redundant workspaces (observed failure).
-Use /pane-msg's resolution primitive, which returns matches plus a
-reuse-or-create verdict:
+**3b — Decide the task.** The workdir only says where the sibling starts;
+the task says which workspace it joins.
 
-```bash
-skills/pane-msg/scripts/pane-resolve.sh --cwd "$WORKDIR"
-# exit 0 → exactly one workspace rooted there: reuse it (--workspace <ws>)
-# exit 3 → none: --new-workspace is justified
-# exit 4 → several: present candidates, ask the user — never pick silently
-```
-
-Fallback (primitive unavailable): `cmux workspace list --json | jq -r
-'.workspaces[] | [.ref, .current_directory] | @tsv'` and match
-`current_directory` against `$WORKDIR`. `cmux tree` does NOT report cwd,
-and titles/statusline text are not cwd sources.
-
-> Do NOT identify a workspace's directory via `tty`→`lsof`, by parsing
-> `cmux tree`'s OSC surface titles, or by hitting the socket directly.
-> ttys are reused, so they are not a reliable identity key. `cmux
-> sidebar-state`'s `cwd=` (and `focused_cwd=`, `git_branch=`) is the
-> supported source of truth.
+- **The caller's task** — the request continues, checks, reviews, tests,
+  pushes or splits off part of what the caller is doing now. This is the
+  default for `/dispatch` from a working session.
+- **Another open task** — the request names one (a task name, a ticket
+  key such as a Jira `Ref:`, a PR, or a slug from `sib list`). Its name
+  is the `--task` value; for a ticket, use the ticket key.
+- **A new task** — anything else, for example an unrelated bug found in
+  the same repo. Name it with the slug (Step 4) or the ticket key.
 
 **3c — Decide placement:**
 
 | Situation | Placement | sib invocation |
 |---|---|---|
-| A workspace already has cwd == workdir | reuse it | `sib spawn <slug> --workspace <ws>` |
-| The caller's own workspace has cwd == workdir (and is not the desk's) | split the caller | `sib spawn <slug>` (default) |
-| No workspace matches workdir | dedicated new workspace | `sib spawn <slug> --workdir <workdir> --new-workspace` |
+| Explicit `--workspace <ws>` | that workspace | `sib spawn <slug> --workspace <ws> [--workdir <workdir>]` |
+| The caller's task (caller is not the desk) | split the caller's workspace | `sib spawn <slug> --workdir <workdir>` |
+| Another open task, or a new task | the task's workspace; sib opens one titled `<task>` when none is open | `sib spawn <slug> --task <task> --workdir <workdir>` |
 
-**Confirmation policy — do not ask when the target is explicit.** When
-the workdir/workspace came from 3a.1–3a.3 (the user named a workspace,
-a path, or a repo), **proceed immediately** — no confirmation prompt,
-even when the target differs from the caller's workspace. That explicit
-naming *is* the go-signal; asking again is exactly the friction to avoid.
+sib records the task in the sibling's state file (`task=`): a sibling
+without `--task` takes the task of the workspace it joins, and a later
+`--task <task>` finds that workspace. Do not look a workspace up by its
+cwd: a workspace cwd is the folder of its first pane, not its task.
 
-Confirm in **only one** case: the workdir was **inferred** (3a.4, the
-caller's cwd fallback) AND it resolves to placing work in a workspace
-other than the caller's. Then print the warning below and wait. If the
-inferred workdir is the caller's own workspace, just proceed.
-
-```
-⚠️ 작업 대상을 명시하지 않아 caller cwd로 추론했습니다.
-   base 워크스페이스 cwd = {caller_cwd}
-   작업 대상 cwd        = {workdir}
-→ {기존 workspace:N 재사용 | 전용 워크스페이스 신규 생성} 예정. 진행할까요?
-   (다음부터는 workspace/경로/repo를 명시하면 바로 실행됩니다.)
-```
+**Confirmation policy — do not ask.** Placement follows from the task,
+so `/dispatch` never asks where to put the sibling. When the request
+does not say whether it is the caller's task, take the caller's task if
+the request came out of the caller's current work, else a new task, and
+say which in the Step 4 status line.
 
 ### Step 4 — Derive slug + worker + mode
 
@@ -278,7 +263,8 @@ Proceeding interactive (default).
 - Slug: {slug}
 - Worker: {claude|codex}
 - Kind: {work | root}
-- Placement: {workspace 재사용 workspace:N | 전용 워크스페이스 신규 | 현재 워크스페이스 split}
+- Task: {task} ({호출한 세션의 작업 | 열린 작업 | 새 작업})
+- Placement: {현재 워크스페이스 split | 작업 워크스페이스 workspace:N | 작업 워크스페이스 신규}
 ```
 
 ### Step 5 — Execute via sib
@@ -296,11 +282,20 @@ YOLO_FLAG=""
 ROOT_FLAG=""
 [[ "$kind" == "root" ]] && ROOT_FLAG="--root"
 
+# Read folders: each `Reads: <dir> [<dir> ...]` line of the description
+# (the desk writes one in the brief's head) becomes `--read <dir>`, so the
+# session reads those folders without a permission prompt. Its cwd stays the
+# one write folder. Paths are space-separated; a leading ~ is fine (sib expands it).
+READ_FLAGS=()
+while read -r d; do
+  [[ -n "$d" ]] && READ_FLAGS+=(--read "$d")
+done < <(printf '%s\n' "$description" | sed -n 's/^Reads:[[:space:]]*//p' | tr -s ' \t' '\n')
+
 # Placement flags from Step 3c (exactly one of the three). An array so
 # paths with spaces survive:
-#   PLACEMENT=()                                       # split the caller's workspace
-#   PLACEMENT=(--workspace "$TARGET_WS")               # reuse an existing workspace
-#   PLACEMENT=(--workdir "$WORKDIR" --new-workspace)   # dedicated workspace
+#   PLACEMENT=(--workdir "$WORKDIR")                     # the caller's task: split the caller
+#   PLACEMENT=(--workspace "$TARGET_WS")                 # an explicit workspace
+#   PLACEMENT=(--task "$TASK" --workdir "$WORKDIR")      # another or a new task
 
 # Brief delivery — sib types the first message into the agent's input
 # box flattened to one line (newlines become spaces). A multi-line
@@ -317,7 +312,7 @@ if [[ "$description" == *$'\n'* ]] || (( $(printf '%s' "$description" | wc -c) >
 fi
 
 # The completion contract is sib's default; never pass --no-report here.
-sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" -- "$first_msg"
+sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" "${READ_FLAGS[@]}" -- "$first_msg"
 rc=$?
 ```
 
@@ -325,11 +320,13 @@ rc=$?
 
 1. Resolves the start dir (workdir → caller PWD; worktree wins if set)
 2. Places the pane per the placement flag (split caller / split named
-   workspace / new dedicated workspace rooted at workdir)
-3. `cd`s into the start dir and `exec`s the agent in the pane
+   workspace / the task's workspace, opened and titled `<task>` when none
+   is open)
+3. `cd`s into the start dir and `exec`s the agent in the pane (claude: one
+   `--add-dir` per `--read` folder)
 4. Persists state to `~/.local/share/sib/state/<slug>.env` (slug, agent,
    surface, workspace, worktree, workdir, worktree_managed,
-   workspace_managed)
+   workspace_managed, task)
 5. Waits up to ~30 s for the agent's own input box (marker at line
    start, plus claude's input-box rule line — a shell prompt's `❯` does
    not count), types the task — with the completion contract appended

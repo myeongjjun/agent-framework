@@ -303,3 +303,49 @@ running: none" >/dev/null
   grep -q "desk decides whether to close" "$BATS_TEST_DIRNAME/../bin/sib"
   ! grep -q -- "--user-said" "$BATS_TEST_DIRNAME/../agents/orch.md" || false
 }
+
+compact_failed() {  # the user runs /compact in the pane <seconds> ago and it fails: no turn_duration follows
+  printf '{"type":"user","isMeta":true,"timestamp":"%s","message":{"content":"<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>"}}\n' "$(ago "$1")" >> "$T"
+  printf '{"type":"user","timestamp":"%s","message":{"content":"<command-name>/compact</command-name>\\n<command-message>compact</command-message>"}}\n' "$(ago "$1")" >> "$T"
+  [ "${2:-}" = running ] && return
+  printf '{"type":"system","subtype":"local_command","timestamp":"%s","content":"<local-command-stderr>Error during compaction: API Error (ENOTFOUND)</local-command-stderr>","commandRun":{"command":"compact"},"commandOutcome":{"kind":"failed"}}\n' "$(ago "$1")" >> "$T"
+}
+
+cmux_working() { sed -i.bak 's/"state":"idle","session_id":"sid-a"/"state":"working","session_id":"sid-a"/' "$STUB/current.json"; }
+
+@test "12-15 BCE56960: a failed /compact after the ready report leaves cmux working; the idle pane still closes" {
+  typed 600 "진행해"
+  answered 300 "Committed."
+  report ready
+  compact_failed 60
+  cmux_working
+  run python3 "$BRIEF" sessions --json
+  [[ "$output" == *'"state": "idle"'* ]] || false
+  CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" done "$A" --verified "commit seen"
+  [ "$status" -eq 0 ]
+  closed
+}
+
+@test "12-15 BCE56960: a /compact still running keeps cmux's working and the close is refused" {
+  typed 600 "진행해"
+  answered 300 "Committed."
+  report ready
+  compact_failed 60 running
+  cmux_working
+  CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" done "$A" --verified "commit seen"
+  [[ "$output" == *"working 상태"* ]] || false
+  ! closed
+}
+
+@test "12-15 BCE56960: a new prompt after a failed /compact is real work and the close is refused" {
+  typed 600 "진행해"
+  answered 300 "Committed."
+  report ready
+  compact_failed 60
+  typed 30 "<command-name>/review</command-name>"
+  printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"text","text":"Reviewing"}]}}\n' "$(ago 20)" >> "$T"
+  cmux_working
+  CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" done "$A" --verified "commit seen"
+  [[ "$output" == *"working 상태"* ]] || false
+  ! closed
+}

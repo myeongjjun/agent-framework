@@ -70,12 +70,17 @@ thing.
 2. If one exists: `brief send <panel> "<context and goal>"`. Otherwise start a new session the
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
+   When the task reads folders outside its workdir, the brief MUST carry a `Reads: <dir> [<dir> ...]` line; /dispatch passes each as `sib spawn --read`.
    When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
    You MUST pass `sib spawn --role do|hand-off|improve` with every brief.
    The role says whether the session does the task, passes it on, or fixes the process behind it.
-   `sib` refuses to split your own workspace: let it pick the workdir's workspace, or pass `--new-workspace`.
+   `sib` refuses to split your own workspace. A workspace holds one task, wherever its panes' folders are.
+   When work comes from an open task, you MUST place it with `sib spawn --task <that task>`.
+   Such work is a brief note, a follow-up, a review or push prep.
+   The task name is the origin session's task (the TASK column of `sib list`) or its ticket key.
+   A task with no origin gets a new workspace: omit `--task`, or pass its ticket key.
    Apply each `placement` and `brief head` entry whose condition holds for this brief (Agent calls).
    New-root work (design or direction talk, a first look at a new idea): place it with `sib spawn --root`
    (`/dispatch --root`), which makes the brief's first line `Kind: root`. Do not type the marker by hand.
@@ -229,6 +234,8 @@ On receiving it:
    A `retired` row (your first read only) lists `ids` of unread messages earlier desks sent; the tool
    marked them read so no session answers a closed desk. Re-send any still needed with `brief send`.
    Record changes appear as `decision_changed|decision_cleared|decision_closed|backlog_promote|backlog_drop|backlog_expired`.
+   A `reply_overdue` row (`id` = the request's ref, `line`) is an answer still owed past this machine's deadline;
+   each debt arrives once.
    Full reconciliation runs every ten minutes on patrol calls and on every read (`BRIEF_RECONCILE_MIN` overrides).
    It emits `decision_stale` for broken document rows and `held_open` for quiet, finished panes still open.
 2. Decide per change; read the screen only when the facts and recap are not enough.
@@ -243,6 +250,8 @@ On receiving it:
    - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
    - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
    - `backlog_expired` → copy its `line` into the timeline.
+   - `reply_overdue` → tell the user its `line` and who holds the work; record it in the timeline.
+     You MUST NOT send the sender an answer only because the deadline passed.
    - `decision_changed` with `order` → decide whether to run the order; the tool only delivers it.
    - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.

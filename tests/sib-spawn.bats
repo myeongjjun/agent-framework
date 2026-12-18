@@ -123,16 +123,100 @@ no_split_of_desk() {
   ! grep -E "cmux (new-pane|new-split) .*--workspace (workspace:1|DESK-UUID-1)( |$)" "$CMUX_STUB_LOG" || false
 }
 
-@test "desk: a default spawn from the desk goes to the workspace rooted at the workdir" {
+@test "desk: a default spawn from the desk opens a new workspace even when one is rooted at the workdir" {
   mkdir -p "$BATS_TEST_TMPDIR/elsewhere"
   desk_running /desk/cwd
   run "$SIB" spawn from-desk --workdir "$BATS_TEST_TMPDIR/elsewhere"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"the caller's workspace is the desk's"*"workspace:5"* ]] || false
-  grep -q "cmux new-split right --workspace workspace:5" "$CMUX_STUB_LOG"
+  [[ "$output" == *"opening a new workspace for task from-desk"* ]] || false
+  grep -q "cmux new-workspace --name sib-from-desk --cwd $BATS_TEST_TMPDIR/elsewhere" "$CMUX_STUB_LOG"
+  ! grep -q "new-split .*--workspace workspace:5" "$CMUX_STUB_LOG" || false
   no_split_of_desk
-  grep -qx "workspace=workspace:5" "$STATE/from-desk.env"
-  grep -qx "workspace_managed=0" "$STATE/from-desk.env"
+  grep -qx "workspace_managed=1" "$STATE/from-desk.env"
+  grep -qx "task=from-desk" "$STATE/from-desk.env"
+}
+
+# --- a workspace holds a task, not a folder ----------------------------------
+# A sibling state file recorded in workspace $2 with task $3 (its pane alive).
+task_state() {  # $1 slug, $2 workspace ref, $3 task
+  mkdir -p "$STATE"
+  printf 'slug=%s\nagent=claude\nsurface=surface:%s\nworkspace=%s\nworkdir=/x\ntask=%s\n' \
+    "$1" "$RANDOM" "$2" "$3" > "$STATE/$1.env"
+}
+
+@test "task: --task joins the workspace of a live sibling of that task, whatever its folder" {
+  mkdir -p "$BATS_TEST_TMPDIR/other-repo"
+  desk_running /desk/cwd
+  task_state first-half workspace:5 heimdallr-v057
+  run "$SIB" spawn second-half --task heimdallr-v057 --workdir "$BATS_TEST_TMPDIR/other-repo"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"task heimdallr-v057 — placing the sibling in its workspace workspace:5"* ]] || false
+  grep -q "cmux new-split right --workspace workspace:5" "$CMUX_STUB_LOG"
+  ! grep -q "cmux new-workspace" "$CMUX_STUB_LOG" || false
+  grep -qx "task=heimdallr-v057" "$STATE/second-half.env"
+  grep -qx "workdir=$BATS_TEST_TMPDIR/other-repo" "$STATE/second-half.env"
+}
+
+@test "task: --task with no open workspace opens a new one titled after the task" {
+  desk_running /desk/cwd
+  run "$SIB" spawn fresh --task new-topic --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"task new-topic — opening a new workspace"* ]] || false
+  grep -q "cmux new-workspace --name new-topic --cwd $WORKDIR" "$CMUX_STUB_LOG"
+  grep -qx "task=new-topic" "$STATE/fresh.env"
+}
+
+@test "task: --task finds a workspace titled after the task when no sibling records it" {
+  export CMUX_STUB_WORKSPACES_JSON='{"workspaces":[{"id":"T-UUID","ref":"workspace:8","current_directory":"/y","title":"sib-old-topic"}]}'
+  run "$SIB" spawn later --task old-topic --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-split right --workspace workspace:8" "$CMUX_STUB_LOG"
+}
+
+@test "task: --task skips a sibling whose pane is gone" {
+  desk_running /desk/cwd
+  task_state gone-one workspace:5 dead-topic
+  sed -i.bak 's/^surface=.*/surface=surface:777/' "$STATE/gone-one.env"
+  touch "$CMUX_STUB_LOG.closed-surface:777"
+  run "$SIB" spawn revived --task dead-topic --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace --name dead-topic" "$CMUX_STUB_LOG"
+}
+
+@test "task: --task never joins the desk's workspace" {
+  desk_running /desk/cwd
+  task_state in-desk workspace:1 desk-topic
+  run "$SIB" spawn not-there --task desk-topic --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  grep -q "cmux new-workspace --name desk-topic" "$CMUX_STUB_LOG"
+  no_split_of_desk
+}
+
+@test "task: a default spawn from a session joins the caller's workspace and takes its task" {
+  mkdir -p "$BATS_TEST_TMPDIR/other-repo"
+  export CMUX_WORKSPACE_ID="workspace:5"
+  task_state caller-task workspace:5 a2ahub-502
+  run "$SIB" spawn follow-up --workdir "$BATS_TEST_TMPDIR/other-repo"
+  [ "$status" -eq 0 ]
+  ! grep -q "cmux new-workspace" "$CMUX_STUB_LOG" || false
+  grep -qx "workspace=workspace:5" "$STATE/follow-up.env"
+  grep -qx "task=a2ahub-502" "$STATE/follow-up.env"
+}
+
+@test "task: the caller's workspace id matches a state recorded by ref" {
+  export CMUX_WORKSPACE_ID="AAAA-UUID"
+  export CMUX_STUB_WORKSPACES_JSON='{"workspaces":[{"id":"AAAA-UUID","ref":"workspace:5","current_directory":"/y","title":"t"}]}'
+  task_state by-ref workspace:5 ref-topic
+  run "$SIB" spawn by-id
+  [ "$status" -eq 0 ]
+  grep -qx "task=ref-topic" "$STATE/by-id.env"
+}
+
+@test "task: a bad --task name is refused before anything is created" {
+  run "$SIB" spawn bad-task --task "a b"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--task must be a plain name"* ]] || false
+  ! grep -qE "cmux (new-pane|new-split|new-workspace)" "$CMUX_STUB_LOG" || false
 }
 
 @test "desk: a default spawn from the desk opens a new workspace when none is rooted at the workdir" {
@@ -622,6 +706,59 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   ! grep -q "effort" "$CMUX_STUB_LOG" || false
   run "$SIB" spawn e-bad --effort 'x;rm' --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
+}
+
+# The pane shows the brief's head and its tail, the folders line.
+READ_ECHO='read the brief file and do the task … Put them in your done-report as one line `folders: writes <dir>; reads <dir> ...`.'
+# A sandboxed HOME (the real ~/.claude.json is never read): ~/trusted is a
+# trusted project, ~/listed/* is on the trust allowlist, ~/new is neither.
+read_setup() {
+  export HOME="$BATS_TEST_TMPDIR/home"
+  export XDG_CONFIG_HOME="$HOME/.config"
+  unset CLAUDE_CONFIG_DIR SIB_TRUST_FILE
+  mkdir -p "$HOME/trusted/ref one" "$HOME/trusted/ref2" "$HOME/trusted-not" "$HOME/listed/a" "$HOME/new" "$XDG_CONFIG_HOME/sib"
+  HOME_P="$(cd "$HOME" && pwd -P)"
+  jq -n --arg d "$HOME_P/trusted" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$HOME/.claude.json"
+  printf '~/listed/*\n' > "$XDG_CONFIG_HOME/sib/trusted-dirs"
+}
+
+@test "--read adds each trusted dir to claude with --add-dir and names the folders in the brief" {
+  read_setup
+  CMUX_STUB_PROMPT_ECHO="$READ_ECHO" run "$SIB" spawn rd --no-report --read "$HOME/trusted/ref one" --read "~/trusted/ref2" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qF "exec claude --add-dir $HOME_P/trusted/ref\\ one --add-dir $HOME_P/trusted/ref2" "$CMUX_STUB_LOG"
+  grep -qF "Folders (from sib): write in $WORKDIR (your cwd); read only $HOME_P/trusted/ref one $HOME_P/trusted/ref2." "$CMUX_STUB_LOG"
+}
+
+@test "--read pre-trusts an allowlisted dir; an untrusted one is left out with a note, not a trust dialog" {
+  read_setup
+  run "$SIB" spawn rd-trust --no-report --read "$HOME/listed/a" --read "$HOME/new" --read "$HOME/trusted-not" --workdir "$WORKDIR"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  jq -e --arg d "$HOME_P/listed/a" '.projects[$d].hasTrustDialogAccepted == true' "$HOME/.claude.json" >/dev/null
+  grep -qF "exec claude --add-dir $HOME_P/listed/a" "$CMUX_STUB_LOG"
+  ! grep -qF -- "--add-dir $HOME_P/new" "$CMUX_STUB_LOG" || false
+  [[ "$output" == *"--read $HOME_P/new: Claude does not trust it yet"* ]] || false
+  # a trusted ~/trusted does not cover its name-sibling ~/trusted-not
+  ! grep -qF -- "--add-dir $HOME_P/trusted-not" "$CMUX_STUB_LOG" || false
+  ! jq -e --arg d "$HOME_P/new" '.projects[$d]' "$HOME/.claude.json" >/dev/null || false
+}
+
+@test "--read: a missing dir is refused before any pane opens" {
+  read_setup
+  run "$SIB" spawn rd-missing --read "$HOME/nope" --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--read dir does not exist"* ]] || false
+  ! grep -qE "cmux (new-pane|new-split|new-workspace)" "$CMUX_STUB_LOG" || false
+}
+
+@test "--read on codex passes no flag (its sandbox reads the disk) but still names the folders" {
+  read_setup
+  export CMUX_STUB_SCREEN="›
+${READ_ECHO}" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Working (1s • esc to interrupt)"
+  run "$SIB" spawn rd-codex --codex --no-report --read "$HOME/new" --workdir "$WORKDIR" -- "read the brief file and do the task"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  ! grep -q -- "--add-dir" "$CMUX_STUB_LOG" || false
+  grep -qF "read only $HOME_P/new." "$CMUX_STUB_LOG"
 }
 
 # --- model picker seam ------------------------------------------------------
