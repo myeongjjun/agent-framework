@@ -196,11 +196,11 @@ PY
   run bash -c "echo '{\"source\":\"compact\",\"transcript_path\":\"$T\"}' | CMUX_PANEL_ID=$A python3 '$BRIEF' card --hook"
   [ "$status" -eq 0 ]
   msg=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["systemMessage"])' "$output")
-  [[ "$msg" == *"할 일: build the widget, waits for the deploy answer"* ]]
-  [[ "$msg" == *"상태: 남은 일 있음"* ]]
-  [[ "$msg" == *"1. Deploy now?"* ]]
-  [[ "$msg" == *"선택: now (권고) / later"* ]]
-  [[ "$msg" == *"다음: deploy after the answer"* ]]
+  [[ "$msg" == *"할 일: build the widget, waits for the deploy answer"* ]] || false
+  [[ "$msg" == *"상태: 남은 일 있음"* ]] || false
+  [[ "$msg" == *"1. Deploy now?"* ]] || false
+  [[ "$msg" == *"선택: now (권고) / later"* ]] || false
+  [[ "$msg" == *"다음: deploy after the answer"* ]] || false
   ! grep -q '^cmux' "$STUB/calls" 2>/dev/null || false  # local files only: no cmux call
 }
 
