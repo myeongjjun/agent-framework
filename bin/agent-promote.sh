@@ -288,15 +288,57 @@ derive_message() {
     printf '%s\n' "$MSG_OVERRIDE"
     return
   fi
-  local subject
-  subject=$(git -C "$BASE_REPO" log --format='%s' --invert-grep --grep="^wip(${SLUG}):" "${MERGE_BASE}..${WORKER_BRANCH}" 2>/dev/null | tail -1)
-  if [[ -z "$subject" ]]; then
-    subject="chore(${SLUG}): integrate worker branch"
+  # Non-wip commits, oldest first. Each one's whole message is kept: one
+  # commit goes through as written; several become one subject (the oldest)
+  # with a section per commit and their trailers, deduplicated, at the end.
+  local shas=() sha
+  while IFS= read -r sha; do
+    [[ -n "$sha" ]] && shas+=("$sha")
+  done < <(git -C "$BASE_REPO" log --reverse --format='%H' --invert-grep --grep="^wip(${SLUG}):" "${MERGE_BASE}..${WORKER_BRANCH}" 2>/dev/null)
+
+  if (( ${#shas[@]} == 0 )); then
+    printf 'chore(%s): integrate worker branch (from %s)\n' "$SLUG" "$WORKER_BRANCH"
+    return
   fi
-  printf '%s (from %s)\n' "$subject" "$WORKER_BRANCH"
+
+  if (( ${#shas[@]} == 1 )); then
+    git -C "$BASE_REPO" log -1 --format='%B' "${shas[0]}" \
+      | awk -v sfx=" (from ${WORKER_BRANCH})" 'NR == 1 { print $0 sfx; next } { print }'
+    return
+  fi
+
+  local subject body trailers all_trailers=""
+  printf '%s (from %s)\n' "$(git -C "$BASE_REPO" log -1 --format='%s' "${shas[0]}")" "$WORKER_BRANCH"
+  for sha in "${shas[@]}"; do
+    subject=$(git -C "$BASE_REPO" log -1 --format='%s' "$sha")
+    body=$(git -C "$BASE_REPO" log -1 --format='%b' "$sha")
+    trailers=$(git -C "$BASE_REPO" log -1 --format='%(trailers:only,unfold)' "$sha")
+    if [[ -n "$trailers" ]]; then
+      # The trailer block is the body's last paragraph.
+      all_trailers+="${trailers}"$'\n'
+      body=$(printf '%s\n' "$body" | awk '
+        { line[NR] = $0 }
+        END {
+          n = NR
+          while (n > 0 && line[n] == "") n--
+          while (n > 0 && line[n] != "") n--
+          while (n > 0 && line[n] == "") n--
+          for (i = 1; i <= n; i++) print line[i]
+        }')
+    fi
+    printf '\n* %s\n' "$subject"
+    [[ -n "$body" ]] && printf '\n%s\n' "$body" | sed 's/^\(.\)/  \1/'
+  done
+  if [[ -n "$all_trailers" ]]; then
+    printf '\n'
+    printf '%s' "$all_trailers" | awk 'NF && !seen[$0]++'
+  fi
 }
 
 COMMIT_MSG="$(derive_message)"
+COMMIT_SUBJECT="${COMMIT_MSG%%$'\n'*}"
+COMMIT_MORE=$(( $(printf '%s\n' "$COMMIT_MSG" | wc -l) - 1 ))
+(( COMMIT_MORE > 0 )) && COMMIT_SUBJECT+=" (+${COMMIT_MORE} body lines)"
 
 # --- Plan -------------------------------------------------------------------
 
@@ -311,7 +353,7 @@ agent-promote plan
   commits ahead:   ${AHEAD_COUNT} (wip: ${WIP_COUNT})
   files changed:   ${CHANGED_FILE_COUNT}
   merge style:     ${MERGE_STYLE}
-  commit msg:      ${COMMIT_MSG}
+  commit msg:      ${COMMIT_SUBJECT}
 EOF
 
 if [[ -n "$EVALUATED" ]]; then

@@ -430,3 +430,62 @@ HOOK
   [ "$status" -ne 0 ]
   [[ "$output" == *"not from inside a worker worktree"* ]]
 }
+
+# make_commit <worktree> <file> <message>
+make_commit() {
+  echo "$2" >"$1/$2"
+  git -C "$1" add -A
+  git -C "$1" commit -q -m "$3"
+}
+
+@test "squash of one non-wip commit keeps its body and trailers" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" keep)"
+  make_wip_commit "$wt" keep 1
+  make_commit "$wt" a.txt "$(printf 'fix(x): do the thing\n\nWhy it was needed.\nSecond line.\n\nCo-Authored-By: Bot <bot@example.com>')"
+
+  cd "$base"
+  run bash "$SCRIPT" keep --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"commit msg:      fix(x): do the thing (from sib/keep) (+"* ]]
+
+  msg="$(git -C "$base" log -1 --format=%B)"
+  expected="$(printf 'fix(x): do the thing (from sib/keep)\n\nWhy it was needed.\nSecond line.\n\nCo-Authored-By: Bot <bot@example.com>')"
+  [ "$msg" = "$expected" ]
+  [ "$(git -C "$base" log -1 --format='%(trailers:key=Co-Authored-By,valueonly)')" = "Bot <bot@example.com>" ]
+}
+
+@test "squash of several commits: oldest subject, a section per commit, trailers once at the end" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" multi)"
+  make_commit "$wt" a.txt "$(printf 'feat(a): first\n\nBody of a.\n\nCo-Authored-By: Bot <bot@example.com>')"
+  make_wip_commit "$wt" multi 2
+  make_commit "$wt" b.txt "$(printf 'fix(b): second\n\nCo-Authored-By: Bot <bot@example.com>\nRefs: T-1')"
+  make_commit "$wt" c.txt "test(c): third"
+
+  cd "$base"
+  run bash "$SCRIPT" multi --yes
+  [ "$status" -eq 0 ]
+
+  msg="$(git -C "$base" log -1 --format=%B)"
+  expected="$(printf '%s\n' \
+    'feat(a): first (from sib/multi)' '' \
+    '* feat(a): first' '' '  Body of a.' '' \
+    '* fix(b): second' '' \
+    '* test(c): third' '' \
+    'Co-Authored-By: Bot <bot@example.com>' 'Refs: T-1')"
+  [ "$msg" = "$expected" ]
+  [[ "$msg" != *"wip(multi)"* ]]
+}
+
+@test "squash of only wip commits gets the integrate subject" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" onlywip)"
+  make_wip_commit "$wt" onlywip 1
+  make_wip_commit "$wt" onlywip 2
+
+  cd "$base"
+  run bash "$SCRIPT" onlywip --yes
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$base" log -1 --format=%B)" = "chore(onlywip): integrate worker branch (from sib/onlywip)" ]
+}
