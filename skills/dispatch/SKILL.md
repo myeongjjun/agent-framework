@@ -417,10 +417,19 @@ the other's PR). sib then:
   the repo's default branch, never from the shared tree's HEAD;
 - tells the sibling in its brief to commit there and to name the branch
   in its done-report;
-- records `worktree_managed=2` in the state file.
+- records `worktree_managed=2` and `base=<branch>` in the state file.
 
-The work comes back by merge: the user or the desk runs
-`agent-promote.sh <slug>` from the repo.
+The work comes back by merge, and the sibling owns it (12-18: three
+siblings reported ready with their commits only on `sib/<slug>`, and the
+desk had to ask each one to merge):
+
+- the brief tells the sibling to run `cd <repo> && agent-promote.sh <slug>
+  --target <base> --yes` (local, no push) before it reports ready;
+- when the merge refuses (uncommitted edits in the repo touch the same
+  files, another branch is checked out, conflicts), the
+  sibling reports not-ready with the reason and the branch;
+- `brief report` refuses `done-report: ready` while `sib/<slug>` holds work
+  the base branch (`base=` in the state file) does not have.
 
 When the pane closes, the worktree is handled the same way however it
 closed (`sib kill`, `brief done`, or by hand; `brief` runs `sib prune`

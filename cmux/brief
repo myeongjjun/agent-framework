@@ -2245,6 +2245,49 @@ def sib_states():
     return out
 
 
+def unmerged_own_branch(text, cwd=None):
+    """`done-report: ready` 를 sib 의 자기 worktree(worktree_managed=2) 안에서 보내는데 그 가지 sib/<slug> 에 base 에
+    없는 작업이 남았으면 거절 까닭 한 줄, 아니면 None. 작업이 base 에 있는지는 내용으로 본다(agent-promote.sh 는
+    squash 로 합쳐 커밋 조상으로는 알 수 없다): base 에 그 가지를 합친 트리가 base 의 트리와 같으면 합쳐진 것이다.
+    base 는 sib 상태의 base=, 없으면(옛 상태) 본래 작업 폴더에 체크아웃된 가지다. git 이 답하지 못하면 None(막지 않는다).
+    12-18: 자기 worktree 세션 셋이 커밋을 sib/<slug> 에만 두고 ready 를 보내, 데스크가 하나씩 합치라고 다시 시켰다."""
+    st = REPORT_STATE.match(text or "")
+    if not st or st.group(1) != "ready":
+        return None
+    cwd = cwd or os.getcwd()
+
+    def git(*a):
+        return subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, timeout=15)
+    try:
+        top = os.path.realpath(git("rev-parse", "--show-toplevel").stdout.strip() or cwd)
+        kv = next((k for k in sib_states() if k.get("worktree_managed") == "2"
+                   and os.path.realpath(k.get("worktree_root") or k.get("worktree") or "/nonexistent") == top), None)
+        if not kv:
+            return None
+        branch = "sib/" + kv["slug"]
+        wl = git("worktree", "list", "--porcelain").stdout.split("\n")
+        main_top = wl[0][len("worktree "):] if wl and wl[0].startswith("worktree ") else "?"
+        main_br = wl[2][len("branch refs/heads/"):] if len(wl) > 2 and wl[2].startswith("branch refs/heads/") else ""
+        base = kv.get("base") or main_br
+        if not base:
+            return None
+        ahead = git("rev-list", "--count", f"{base}..{branch}")
+        if ahead.returncode or ahead.stdout.strip() == "0":
+            return None
+        merged = git("merge-tree", "--write-tree", base, branch)
+        base_tree = git("rev-parse", f"{base}^{{tree}}").stdout.strip()
+        if merged.returncode == 0 and merged.stdout.split("\n")[0].strip() == base_tree:
+            return None
+        if merged.returncode not in (0, 1):
+            return None
+    except (OSError, subprocess.TimeoutExpired, KeyError):
+        return None
+    return (f"보내지 않음: done-report: ready 인데 {branch} 에 {base} 에 없는 작업이 있습니다(커밋 "
+            f"{ahead.stdout.strip()}개). 먼저 `cd {main_top} && agent-promote.sh {kv['slug']} --target {base} --yes` "
+            f"로 합치고(로컬만, push 없음) 다시 보고하세요. 합칠 수 없으면(본래 폴더의 커밋 안 된 수정이 같은 파일을 건드림·다른 가지·충돌) 억지로 "
+            f"합치지 말고 까닭과 {branch} 를 적어 done-report: not-ready 로 보고하세요")
+
+
 def collab_worker(cwd=None):
     """이 세션이 /collab 워커(`sib spawn --worktree` 로 만든 git worktree 안)이면 그 워커의 sib 상태, 아니면 None.
     sib 상태 파일의 worktree= 가 이 폴더의 git 최상위와 같고 worktree_managed=1 인 것을 찾는다. 상태의
@@ -6725,6 +6768,9 @@ def main(argv):
         if nested_refuse("report", raw):  # 도구가 띄운 자식 에이전트: pane 의 이름으로 보내지 않는다
             return
         text, worker = raw.strip(), report_worker()
+        why = unmerged_own_branch(text)
+        if why:  # 자기 worktree 의 일이 base 에 없다: 합치기 전에는 ready 가 아니다
+            sys.exit("brief: " + why)
         ledger_report(raw, worker)  # 기록이 맨 먼저다: cmux 를 부르기 전에 원장에 남긴다
         harvest_decisions()  # 선택 창에서 사용자가 고른 것을 영역 Decision log 에 by:user 로(곁기록)
         try:

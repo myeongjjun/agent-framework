@@ -718,7 +718,7 @@ ${prompt}"
     if [[ -n "${prompt}" ]]; then
       prompt="${prompt}
 
-Working tree (from sib): sib session '${isolated_from}' already works in ${my_top}, so this session has its own git worktree ${wt} on branch sib/${slug}, cut from ${base}. Work and commit there; do not switch branches in ${my_top}. Name sib/${slug} in your done-report: the user or the desk merges it (\`agent-promote.sh ${slug}\` from ${my_top})."
+Working tree (from sib): sib session '${isolated_from}' already works in ${my_top}, so this session has its own git worktree ${wt} on branch sib/${slug}, cut from ${base}. Work and commit there; do not switch branches in ${my_top}. Before you report ready, merge your own work into ${base} yourself, local only, no push: \`cd ${my_top} && agent-promote.sh ${slug} --target ${base} --yes\`. If it refuses (uncommitted edits there touch your files, another branch is checked out, conflicts), do not force it: report not-ready with the reason and name sib/${slug}. brief report refuses a ready report while sib/${slug} holds work not on ${base}."
     fi
   fi
   # Read folders (--read): absolute paths, a leading ~ expanded (a brief's
@@ -902,7 +902,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   { echo "slug=${slug}"; echo "agent=${agent}";
     echo "surface=${surface}"; echo "workspace=${ws}"; echo "worktree=${start_dir}";
     echo "workdir=${start_dir}"; echo "worktree_managed=$( [[ -n "${isolated_from}" ]] && echo 2 || echo "${do_worktree}" )";
-    echo "worktree_root=${wt:-}";
+    echo "worktree_root=${wt:-}"; echo "base=$( [[ -n "${isolated_from}" ]] && echo "${base}" )";
     echo "workspace_managed=${new_ws}";
     echo "spawner_surface=${spawner_surface}";
     echo "spawner_workspace=${spawner_workspace}";

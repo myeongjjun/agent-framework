@@ -299,17 +299,47 @@ HOOK
   [ "$status" -ne 0 ]
 }
 
-@test "refuses to merge into a dirty base working tree" {
+@test "refuses to merge into a base working tree dirty in a file the worker changed" {
   base="$(make_base_repo)"
   wt="$(add_worker_branch "$base" dirty)"
   make_wip_commit "$wt" dirty 1
 
-  echo "uncommitted" >"${base}/junk.txt"
+  echo "uncommitted" >"${base}/file1.txt"
 
   cd "$base"
   run bash "$SCRIPT" dirty --yes
   [ "$status" -ne 0 ]
-  [[ "$output" == *"dirty"* ]]
+  [[ "$output" == *"dirty in files this merge changes (file1.txt)"* ]]
+}
+
+@test "refuses to merge into a base working tree with staged changes" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" staged)"
+  make_wip_commit "$wt" staged 1
+
+  echo "edit" >>"${base}/README.md"; git -C "$base" add README.md
+
+  cd "$base"
+  run bash "$SCRIPT" staged --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"staged changes"* ]]
+}
+
+# 12-18: an own-worktree sibling merges while another session edits the base tree.
+@test "merges around other uncommitted edits in the base tree and leaves them uncommitted" {
+  base="$(make_base_repo)"
+  wt="$(add_worker_branch "$base" around)"
+  make_wip_commit "$wt" around 1
+
+  echo "other session" >>"${base}/README.md"
+  echo "untracked" >"${base}/notes.txt"
+
+  cd "$base"
+  run bash "$SCRIPT" around --yes
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *"merging around them"* ]] || false
+  [ "$(git -C "$base" show --name-only --format= HEAD)" = file1.txt ]
+  [ "$(git -C "$base" status --porcelain)" = "$(printf ' M README.md\n?? notes.txt')" ]
 }
 
 @test "--dry-run prints plan and applies no changes" {
@@ -384,6 +414,19 @@ HOOK
 
   cd "$wt"
   run bash "$SCRIPT" inside --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not from inside a worker worktree"* ]]
+}
+
+# 12-18: sib's own worktree lives in <repo>/.sib/worktrees/<slug>; run from there the script
+# took the worktree as the base and died with "no commits ahead".
+@test "refuses to run from inside a sib own worktree (<repo>/.sib/worktrees/<slug>)" {
+  base="$(make_base_repo)"
+  git -C "$base" worktree add -q -b sib/own "$base/.sib/worktrees/own"
+  make_wip_commit "$base/.sib/worktrees/own" own 1
+
+  cd "$base/.sib/worktrees/own"
+  run bash "$SCRIPT" own --yes
   [ "$status" -ne 0 ]
   [[ "$output" == *"not from inside a worker worktree"* ]]
 }

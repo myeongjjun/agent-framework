@@ -25,7 +25,8 @@
 # Refuses:
 #   - Worker branch absent or matches multiple without --branch
 #   - Base in detached HEAD
-#   - Base working tree dirty (override: --force-dirty-base)
+#   - Base working tree with staged changes, or dirty in a file the worker changed
+#     (override: --force-dirty-base)
 #   - Worker branch has no commits ahead of merge-base
 #
 # No deploy by default for an agent under evaluation:
@@ -69,7 +70,8 @@ Flags:
 Refuses:
   - Worker branch absent or matches multiple without --branch
   - Base in detached HEAD
-  - Base working tree dirty (override: --force-dirty-base)
+  - Base working tree with staged changes, or dirty in a file the worker changed
+    (override: --force-dirty-base)
   - Worker branch has no commits ahead of merge-base
 
 No deploy by default:
@@ -139,7 +141,7 @@ done
 
 BASE_REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
 
-if [[ "$BASE_REPO" == *"/.local/share/sib/worktrees/"* ]]; then
+if [[ "$BASE_REPO" == *"/.local/share/sib/worktrees/"* || "$BASE_REPO" == *"/.sib/worktrees/"* ]]; then
   die "must be run from the base repo, not from inside a worker worktree (cwd=$BASE_REPO)"
 fi
 
@@ -204,9 +206,19 @@ fi
 # Refuse on dirty base unless overridden. Exclude `.worktrees/` via pathspec
 # so the check is robust even if the repo doesn't gitignore worktrees (from
 # Codex synth: more robust than gitignore-reliant detection).
+# Edits another session left in the base tree do not block the merge when
+# none is staged and none touches a file the worker changed: the merge stages
+# and commits the worker's files only. A sib own worktree exists because
+# another session works in the base tree, so its edits are the usual case.
 if (( FORCE_DIRTY_BASE == 0 )); then
   if [[ -n "$(git -C "$BASE_REPO" status --porcelain -- . ':(exclude).worktrees')" ]]; then
-    die "base working tree is dirty; commit/stash first or pass --force-dirty-base"
+    staged="$(git -C "$BASE_REPO" diff --cached --name-only)"
+    [[ -z "$staged" ]] || die "base working tree has staged changes; commit/unstage first or pass --force-dirty-base"
+    overlap="$(comm -12 \
+      <(git -C "$BASE_REPO" diff --name-only "$MERGE_BASE" "$WORKER_BRANCH" | sort -u) \
+      <({ git -C "$BASE_REPO" diff --name-only HEAD; git -C "$BASE_REPO" ls-files --others --exclude-standard; } | sort -u))"
+    [[ -z "$overlap" ]] || die "base working tree is dirty in files this merge changes ($(echo $overlap)); commit/stash first or pass --force-dirty-base"
+    info "base has other uncommitted edits, none in this merge; merging around them"
   fi
 fi
 

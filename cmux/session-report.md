@@ -32,6 +32,10 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
      running (background jobs, pending questions) / remaining (what is left of
      this task, or none).
   3. Use `not-ready` when anything the user asked for is left undone.
+- When the session works in its own sib worktree, it MUST merge `sib/<slug>` with `agent-promote.sh` before a `ready` report.
+  The brief from sib gives the command (local only, no push). When the merge
+  fails, the session reports `not-ready` with the reason and the branch name;
+  `brief report` refuses `ready` while the branch holds work the base lacks.
 - When the user asks to finish in the pane, the session MUST report again, also when it already reported.
   The report is the same report; the desk decides whether the pane closes.
 - `brief report` finds the desk at send time and keeps the report even when no
