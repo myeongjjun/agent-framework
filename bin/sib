@@ -80,6 +80,10 @@
 # stdout line 1 is a model name (empty: the agent's default model), line 2 an
 # optional reason. A missing file, a failing picker or a bad name changes
 # nothing. --kind names the kind of work, for pickers that choose by task.
+# With --agent and neither --model nor a picker's model, a model the agent
+# definition pins (`model:` in <workdir>/.claude/agents/ or ~/.claude/agents/)
+# is checked with one short `claude -p`, cached; when the account refuses it,
+# the session starts with --model default. SIB_MODEL_PROBE=0 turns it off.
 #
 # spawn exit codes: 5 prompt not delivered · 6 the pane waits at a start screen
 # (trust, update, hooks review) · 7 Codex rejected the model on the first turn.
@@ -387,6 +391,48 @@ pick_model() {
   echo "  model: ${m}${why:+ — ${why}}" >&2
   echo "${m}"
 }
+# Agent-definition model check (see the header). An agent definition can pin a
+# model (`model: fable` in orch.md). Claude does not refuse such a model at
+# start: the session opens and every turn fails (HTTP 403 behind a gateway that
+# does not offer it), and --fallback-model does not switch on that error. So before
+# the launch, one short `claude -p` asks for the pinned model. Only a clear
+# refusal (no access, unknown model) starts the session on the default model;
+# a timeout, a rate limit or any other error keeps the pinned model. The answer
+# is cached: a refusal for 1 hour, a success for 24 hours.
+SIB_AGENT_DIR="${SIB_AGENT_DIR:-$HOME/.claude/agents}"
+SIB_MODEL_CACHE="${SIB_MODEL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/sib/model-access}"
+SIB_MODEL_PROBE_TIMEOUT="${SIB_MODEL_PROBE_TIMEOUT:-30}"
+agent_def_model() {  # <def> <start dir> → the model the definition pins, or nothing
+  local f
+  for f in "$2/.claude/agents/$1.md" "${SIB_AGENT_DIR}/$1.md"; do
+    [[ -f "${f}" ]] || continue
+    awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit }
+         NR > 1 && /^model:/ { sub(/^model:[ \t]*/, ""); gsub(/["'"'"' \t\r]/, ""); print; exit }' "${f}"
+    return 0
+  done
+}
+# Prints "no <reason>" when the account clearly cannot use model $1; else nothing.
+model_refused() {
+  local m="$1" cache="${SIB_MODEL_CACHE}/$1" now line out
+  now="$(date +%s)"
+  if [[ -f "${cache}" ]]; then
+    read -r line < "${cache}" || true
+    set -- ${line}  # <ok|no> <epoch> [reason...]
+    if [[ "${1:-}" == ok && $(( now - ${2:-0} )) -lt 86400 ]]; then return 0; fi
+    if [[ "${1:-}" == no && $(( now - ${2:-0} )) -lt 3600 ]]; then shift 2; echo "no ${*:+ $*}"; return 0; fi
+  fi
+  out="$(perl -e 'alarm shift; exec @ARGV or exit 127' "${SIB_MODEL_PROBE_TIMEOUT}" \
+    claude -p --model "${m}" --tools "" --strict-mcp-config --setting-sources user \
+    --no-session-persistence --system-prompt "Reply with ok." --output-format json "ok" 2>&1 </dev/null)" || true
+  mkdir -p "${SIB_MODEL_CACHE}"
+  if grep -qiE '"api_error_status": ?(403|404)|permission_error|not_found_error|model_not_found|not available to your account|issue with the selected model' <<<"${out}"; then
+    line="$(grep -oE '"api_error_status": ?[0-9]+' <<<"${out}" | head -1 | grep -oE '[0-9]+$' || true)"
+    echo "no $(date +%s)${line:+ (HTTP ${line})}" > "${cache}"
+    echo "no ${line:+ (HTTP ${line})}"
+  elif grep -qE '"is_error": ?false' <<<"${out}"; then
+    echo "ok $(date +%s)" > "${cache}"
+  fi
+}
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d'; }
 
 cmd="${1:-}"; shift || true
@@ -618,6 +664,17 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   fi
   # An explicit --model wins; otherwise an installed picker may choose one.
   [[ -z "${model}" ]] && model="$(pick_model "${agent}" "${start_dir}" "${kind}")"
+  # With neither, an agent definition's pinned model is used if the account has it.
+  if [[ -z "${model}" && -n "${agent_def}" && "${SIB_MODEL_PROBE:-1}" != 0 ]]; then
+    def_model="$(agent_def_model "${agent_def}" "${start_dir}")"
+    if [[ -n "${def_model}" && "${def_model}" != inherit ]]; then
+      refused="$(model_refused "${def_model}")"
+      if [[ -n "${refused}" ]]; then
+        model=default
+        echo "  model: default — ${def_model} (pinned by agent ${agent_def}) is not available to this account${refused#no }" >&2
+      fi
+    fi
+  fi
   # Same flag for both agents: claude --model <m> / codex -m <m>.
   if [[ -n "${model}" ]]; then
     if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -m ${model}"; else agent_cmd+=" --model ${model}"; fi

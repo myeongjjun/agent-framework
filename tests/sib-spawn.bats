@@ -41,7 +41,25 @@ setup() {
   export SIB_LOCAL_PROFILE="$BATS_TEST_TMPDIR/orch-local.md"
   # No model picker unless a test installs one (never the machine's own).
   export SIB_MODEL_PICKER_FILE="$BATS_TEST_TMPDIR/model-picker"
+  # No agent definitions and no model-access cache from the machine.
+  export SIB_AGENT_DIR="$BATS_TEST_TMPDIR/agents" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
 }
+
+# An agent definition that pins model $2, and a `claude -p` stub that logs
+# its argv and prints $CLAUDE_OUT (the --output-format json result).
+pin_agent_model() {
+  mkdir -p "$SIB_AGENT_DIR"
+  printf -- '---\nname: %s\ndescription: "x"\nmodel: "%s"\n---\nbody\n' "$1" "$2" > "$SIB_AGENT_DIR/$1.md"
+  cat > "$STUBDIR/claude" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >> "$BATS_TEST_TMPDIR/claude.log"
+printf '%s\n' "${CLAUDE_OUT:-}"
+SH
+  chmod +x "$STUBDIR/claude"
+  export BATS_TEST_TMPDIR
+}
+REFUSED='{"type":"result","is_error":true,"api_error_status":403,"api_error_type":"permission_error","result":"API Error: 403"}'
+ANSWERED='{"type":"result","is_error":false,"result":"ok"}'
 
 # A local profile that sets the user's reply language.
 lang_profile() {
@@ -1360,6 +1378,41 @@ dock='{"ref":"pane:7","selected_surface_ref":"surface:77","surface_count":1,"doc
   grep -qF "exec claude --agent orch --plugin-dir $BATS_TEST_TMPDIR/my\\ mod" "$CMUX_STUB_LOG"
   run "$SIB" spawn plug-missing --plugin-dir "$BATS_TEST_TMPDIR/nope" --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
+}
+
+@test "agent model: a pinned model the account refuses starts on the default model" {
+  pin_agent_model orch fable
+  CLAUDE_OUT="$REFUSED" run "$SIB" spawn desk-nf --agent orch --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q -- "-p --model fable " "$BATS_TEST_TMPDIR/claude.log"
+  grep -q "exec claude --agent orch --model default" "$CMUX_STUB_LOG"
+  [[ "$output" == *"model: default — fable (pinned by agent orch) is not available to this account (HTTP 403)"* ]] || false
+  grep -qx "model=default" "$STATE/desk-nf.env"
+  # The refusal is cached: the next launch does not ask again.
+  CLAUDE_OUT="$ANSWERED" run "$SIB" spawn desk-nf2 --agent orch --workdir "$WORKDIR" --no-report
+  [ "$(grep -c -- '-p --model fable' "$BATS_TEST_TMPDIR/claude.log")" -eq 1 ]
+  grep -q "exec claude --agent orch --model default" "$CMUX_STUB_LOG"
+}
+
+@test "agent model: a pinned model the account answers keeps the definition's model" {
+  pin_agent_model orch fable
+  CLAUDE_OUT="$ANSWERED" run "$SIB" spawn desk-f --agent orch --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "exec claude --agent orch$" "$CMUX_STUB_LOG"
+  ! grep -q -- "--model" "$CMUX_STUB_LOG" || false
+}
+
+@test "agent model: an unclear answer, an explicit --model or SIB_MODEL_PROBE=0 keeps it" {
+  pin_agent_model orch fable
+  CLAUDE_OUT='{"type":"result","is_error":true,"api_error_status":429}' run "$SIB" spawn desk-u --agent orch --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  ! grep -q -- "--model" "$CMUX_STUB_LOG" || false
+  [ ! -f "$XDG_CACHE_HOME/sib/model-access/fable" ]
+  rm -f "$BATS_TEST_TMPDIR/claude.log"
+  CLAUDE_OUT="$REFUSED" run "$SIB" spawn desk-m --agent orch --model opus --workdir "$WORKDIR" --no-report
+  grep -q "exec claude --agent orch --model opus" "$CMUX_STUB_LOG"
+  CLAUDE_OUT="$REFUSED" SIB_MODEL_PROBE=0 run "$SIB" spawn desk-0 --agent orch --workdir "$WORKDIR" --no-report
+  [ ! -f "$BATS_TEST_TMPDIR/claude.log" ]
 }
 
 @test "--name titles a new workspace and needs --new-workspace" {
