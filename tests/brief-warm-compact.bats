@@ -106,6 +106,40 @@ answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
   ! grep -q '^deliver' "$STUB/calls" || false
 }
 
+desk_session() {  # session A is the desk; morning-brief.sh is stubbed to record the handover call
+  export BRIEF_DESK_PANEL=$A BRIEF_MORNING="$HOME/bin/morning-brief"
+  printf '#!/usr/bin/env bash\necho "morning $*" >> "$STUB/calls"\n' > "$BRIEF_MORNING"; chmod +x "$BRIEF_MORNING"
+  touch -t "$(date -v-60M +%Y%m%d%H%M)" "$T"
+}
+
+@test "warm-compact: an idle large desk is handed over on this clock, once, never compacted" {
+  answer 52 290000; desk_session
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "데스크 인계 시작: Task A · 291,000토큰 · 마지막 응답 52분 전" ]] || false
+  for _ in 1 2 3 4 5 6 7 8 9 10; do grep -qx "morning --handover" "$STUB/calls" && break; sleep 0.2; done; grep -qx "morning --handover" "$STUB/calls"
+  grep -q '"reason": "idle"' "$HOME/.cache/cmux/brief-events.jsonl"
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  ! grep -q '^deliver' "$STUB/calls" || false
+  [ "$(grep -c '^morning' "$STUB/calls")" -eq 1 ]
+}
+
+@test "warm-compact: a small or recent desk is left alone; a held desk past its cache is logged once as missed" {
+  answer 52 100000; desk_session
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; answer 40 290000; desk_session
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; answer 70 290000; desk_session; touch "$T"   # transcript written just now: handover_due holds
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "놓침 (데스크 인계 못 함, 캐시 식음): Task A · 291,000토큰 · 마지막 응답 70분 전" ]] || false
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  ! grep -q '^morning' "$STUB/calls" || false
+  ! grep -q '^deliver' "$STUB/calls" || false
+}
+
 @test "park: the card holds the open question and the pane's decisions survive the close" {
   answer 3000 120000 ephemeral_1h_input_tokens "Which option do we take?"
   CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Wiki or more tests?" --option wiki --option tests --recommendation wiki >/dev/null

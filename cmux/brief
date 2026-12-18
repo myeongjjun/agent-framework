@@ -110,8 +110,10 @@
                             (BRIEF_SHELF_DIR 로 바꾼다).
   brief warm-compact [--dry-run]
                             쉬는 Claude 세션(문맥 5만 토큰 이상)의 마지막 응답이 캐시 수명의 75~92%(1시간이면 45~55분)일 때
-                            그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·백그라운드 작업·포커스·데스크는
+                            그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·백그라운드 작업·포커스는
                             건너뛰고 다음 주기에 다시 본다. launchd 의 brief-warm-compact 가 5분마다 부른다.
+                            데스크는 압축하지 않고, 문맥 12만 토큰 이상(BRIEF_HANDOVER_IDLE_TOKENS)으로
+                            BRIEF_HANDOVER_IDLE_MIN(기본 50분) 쉬면 새 데스크로 인계한다(순찰 깨움이 없어도).
   brief card [--panel ID] [--hook]
                             이 pane(기본 CMUX_PANEL_ID)의 상태 카드: 할 일(TODO)·마지막 보고 상태·요약·열린 질문과 선택지·다음.
                             --hook 은 SessionStart(compact) 훅용: stdin 의 훅 이벤트를 읽고 {"systemMessage": 카드} 를 낸다.
@@ -3669,22 +3671,26 @@ def warm_compact(dry_run=False, now=None):
         done = {}
     desk, focus = (desk_panel() or "").lower(), focused_panel()
     out = []
-    for s in sessions():
+    ss = sessions()
+    for s in ss:
         f = cache_facts(s, now)
         who = s.get("title") or s["panel"]
         if not f or f["ttl"] < 3600 or f["tokens"] < 50_000 or s.get("state") == "working":
             continue
         key = s.get("session") or s["panel"]
+        if s["panel"].lower() == desk:
+            out += desk_idle_handover(f, key, done, ss, desk, now, dry_run, who)
+            continue
         if done.get(key) == f["stamp"] or f["age"] < 0.75 * f["ttl"] or f["age"] > 86400:
             continue  # 이 응답 뒤로 이미 한 번 넣었거나 놓침을 적었다: 되풀이하지 않는다
         if f["age"] > 0.92 * f["ttl"]:
             # 12-14 21:00-21:10: 맥이 잠든 사이에 창이 지나가 줄 하나 없이 식었다. 측정이 놓침을 세도록 한 번 적는다.
-            if s["panel"].lower() != desk and not dry_run:
+            if not dry_run:
                 done[key] = f["stamp"]
                 out.append(f"놓침 (압축 창 {int(0.75 * f['ttl']) // 60}-{int(0.92 * f['ttl']) // 60}분이 지나감): "
                            f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전")
             continue
-        why = ("데스크" if s["panel"].lower() == desk else "사용자가 보는 중" if s["panel"].lower() == focus
+        why = ("사용자가 보는 중" if s["panel"].lower() == focus
                else "선택 창" if input_state(s) == "dialog" else "입력 칸에 글" if input_box(s)[0]
                else "백그라운드 작업" if background_open(s) else "")
         if why:
@@ -3708,6 +3714,33 @@ def warm_compact(dry_run=False, now=None):
             json.dump(done, fh)
     stamp = time.strftime("%m-%d %H:%M ", time.localtime(now))  # launchd 로그에 시각이 없어 놓친 창을 가릴 수 없었다
     print("\n".join(stamp + line for line in out) or stamp + "압축할 세션 없음")
+
+
+# A desk that has just started (morning or handover) is already large at its first call. Below about twice that
+# size, a new desk costs about what re-writing the cold context would, and a lower floor would hand an untouched
+# desk over every hour through the night.
+DESK_IDLE_TOKENS = int(os.environ.get("BRIEF_HANDOVER_IDLE_TOKENS", "120000"))
+
+
+def desk_idle_handover(f, key, done, ss, desk, now, dry_run, who):
+    """The desk is not compacted: an idle large desk is handed over (ADR-012) on this 5-minute clock.
+    The patrol path checks idleness only when it has rows to wake the desk with, so a quiet desk was never
+    handed over and its next user turn re-wrote the whole cold context."""
+    if HANDOVER_IDLE <= 0 or f["tokens"] < DESK_IDLE_TOKENS or done.get(key) == f["stamp"] \
+            or f["age"] < HANDOVER_IDLE or f["age"] > 86400:
+        return []
+    line = f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전"
+    why = handover_due(ss, desk, now)
+    if dry_run:
+        return [("데스크 인계 대상: " if why else "데스크 인계 보류: ") + line]
+    if why:
+        start_handover(why, desk, now)
+        done[key] = f["stamp"]
+        return ["데스크 인계 시작: " + line]
+    if f["age"] > f["ttl"]:  # 캐시가 식을 때까지 인계 못 함: 측정이 세도록 한 번 적는다
+        done[key] = f["stamp"]
+        return ["놓침 (데스크 인계 못 함, 캐시 식음): " + line]
+    return ["데스크 인계 보류 (일하는 중·입력 칸에 글·인계 진행 중): " + line]
 
 
 REPORT_STATE_KO = {"ready": "끝남, 데스크 확인 대기", "not-ready": "남은 일 있음", "parked": "보류(선반)"}
