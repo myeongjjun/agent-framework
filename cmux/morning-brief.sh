@@ -85,12 +85,16 @@ desk_spawn() {
   done
   unset CMUX_WORKSPACE_ID CMUX_SURFACE_ID CMUX_PANEL_ID CMUX_TAB_ID
   echo "[$(date '+%F %T')] sib spawn $desk_slug${MORNING_BRIEF_HANDOVER:+ (handover: $MORNING_BRIEF_HANDOVER)}"
+  # BRIEF_DESK_REMOTE (local.env): every desk, morning or handover, starts with Remote Control on
+  # under that one name, so a phone finds today's desk by name. Unset: no Remote Control.
   "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "$desk_title" \
+    ${BRIEF_DESK_REMOTE:+--remote-control "$BRIEF_DESK_REMOTE"} \
     --workdir "$BRIEF_CWD" --no-report -- "$(cat "$PROMPT")" \
     || { rc=$?; echo "[$(date '+%F %T')] [morning-brief] sib spawn $desk_slug failed (exit $rc)"; }
 }
 export -f desk_spawn
 export SIB MOD PROMPT BRIEF_CWD desk_slug desk_title
+[ -n "${BRIEF_DESK_REMOTE:-}" ] && export BRIEF_DESK_REMOTE
 perl -MPOSIX -e 'POSIX::setsid() > 0 or die "setsid: $!\n"; exec @ARGV or die "exec: $!\n"' \
   "$BASH" -c desk_spawn >>"$LOG" 2>&1 </dev/null &
 # 자식이 setsid 로 그룹을 떠나기 전에 이 스크립트가 끝나면 그룹 정리에 같이 걸린다(실제로 걸렸다).

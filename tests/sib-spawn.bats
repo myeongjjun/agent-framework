@@ -1362,6 +1362,21 @@ dock='{"ref":"pane:7","selected_surface_ref":"surface:77","surface_count":1,"doc
   [ "$status" -ne 0 ]
 }
 
+@test "--remote-control starts claude with Remote Control under that name; codex refuses it" {
+  run "$SIB" spawn rc --agent orch --remote-control "my desk" --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qF "exec claude --agent orch --remote-control my\\ desk" "$CMUX_STUB_LOG"
+  run "$SIB" spawn rc-codex --codex --remote-control desk --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"claude-only"* ]]
+}
+
+@test "without --remote-control a spawn starts no Remote Control" {
+  run "$SIB" spawn plain --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  ! grep -q -- "--remote-control" "$CMUX_STUB_LOG"
+}
+
 @test "--name titles a new workspace and needs --new-workspace" {
   CMUX_STUB_WS="workspace:42" run "$SIB" spawn named --name "☀ Desk 11-25" --new-workspace --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
