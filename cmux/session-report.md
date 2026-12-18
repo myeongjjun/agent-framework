@@ -36,6 +36,9 @@ started: by `sib spawn`, by the user in a cmux pane, or with no task at all.
   The brief from sib gives the command (local only, no push). When the merge
   fails, the session reports `not-ready` with the reason and the branch name;
   `brief report` refuses `ready` while the branch holds work the base lacks.
+- When the repo takes changes through pull requests, the session MAY push a PR branch instead of the local merge.
+  `brief report` accepts `ready` when a remote branch other than the base
+  and other than `sib/*` holds the work. A local-only repo keeps the merge.
 - When the user asks to finish in the pane, the session MUST report again, also when it already reported.
   The report is the same report; the desk decides whether the pane closes.
 - `brief report` finds the desk at send time and keeps the report even when no

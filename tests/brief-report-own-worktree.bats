@@ -83,3 +83,53 @@ EOF
   run python3 "$BRIEF" report "done-report: ready | did: x"
   [ "$status" -eq 0 ] || { echo "$output"; false; }
 }
+
+# 12-18: a session in a repo that takes changes through pull requests pushed its work as a PR branch;
+# the local merge refused (the repo tree had another branch checked out), and ready was refused too.
+remote_setup() {
+  git init -q --bare "$HOME/remote.git"
+  git -C "$REPO" remote add origin "$HOME/remote.git"
+  git -C "$REPO" push -q origin main
+}
+
+@test "own worktree: work pushed to a PR branch (upstream of sib/<slug>) reports ready without a local merge" {
+  remote_setup
+  git -C "$WT" push -q -u origin sib/x:docs/review-history-65
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x | artifacts: PR #66"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qF "[agent] [message] [$DESK]" "$STUB/calls"
+}
+
+@test "own worktree: work rebased before the push still counts, by content" {
+  remote_setup
+  git -C "$REPO" commit -q --allow-empty -m "base moved"; git -C "$REPO" push -q origin main
+  git -C "$REPO" switch -q -c pr main
+  git -C "$REPO" checkout -q sib/x -- f; git -C "$REPO" commit -q -m "the work, rebased"
+  git -C "$REPO" push -q origin pr:feature-pr; git -C "$REPO" switch -q main
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -ne 0 ]  # no upstream and the tip is not contained: nothing points at feature-pr
+  git -C "$WT" branch -q -u origin/feature-pr
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+}
+
+@test "own worktree: a pushed copy named sib/* is not a delivery; the merge rule holds" {
+  remote_setup
+  git -C "$WT" push -q -u origin sib/x
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"agent-promote.sh x --target main --yes"* ]] || false
+  [[ "$output" == *"PR 가지로 push"* ]] || false
+}
+
+@test "own worktree: a remote branch that lacks part of the work does not let ready through" {
+  remote_setup
+  git -C "$WT" push -q -u origin sib/x:feature
+  echo more > "$WT/g"; git -C "$WT" add g; git -C "$WT" commit -q -m "more, not pushed"
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -ne 0 ]
+}

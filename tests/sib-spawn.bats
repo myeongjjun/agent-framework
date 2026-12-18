@@ -1578,7 +1578,7 @@ shared_tree_setup() {
   TOP="$(git -C "$WORKDIR" rev-parse --show-toplevel)"
   # The pane screen for a spawn of "do the thing": head of the contract,
   # tail of the Working tree line (its last 24 characters, spaces dropped).
-  local tail=" holds work not on main."; tail="${tail: -24}"; tail="${tail// /}"
+  local tail=" nor on a pushed remote branch."; tail="${tail: -24}"; tail="${tail// /}"
   OWN_SCREEN=$'❯\n──────────\ndothething---comple … '"$tail"$'\nworking (esc to interrupt)'
   mkdir -p "$STATE"
   printf 'slug=other\nagent=claude\nsurface=surface:80\nworkspace=workspace:1\nworktree=%s\nworktree_managed=0\n' "$WORKDIR" > "$STATE/other.env"
@@ -1602,6 +1602,8 @@ shared_tree_setup() {
   grep -q "cmux send .*completion contract.*Working tree (from sib): sib session 'other' already works in $TOP.*branch sib/second, cut from main" "$CMUX_STUB_LOG"
   # 12-18: the sibling merges its own work before it reports ready
   grep -q "Before you report ready, merge your own work into main yourself.*cd $TOP && agent-promote.sh second --target main --yes.*report not-ready" "$CMUX_STUB_LOG"
+  # a repo that takes changes through pull requests delivers by the push instead
+  grep -q "push your work to a PR branch instead of the local merge.*neither on main nor on a pushed remote branch" "$CMUX_STUB_LOG"
   [[ "$output" == *"own worktree: other shares $TOP"* ]]
 }
 

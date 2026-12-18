@@ -429,7 +429,13 @@ desk had to ask each one to merge):
   files, another branch is checked out, conflicts), the
   sibling reports not-ready with the reason and the branch;
 - `brief report` refuses `done-report: ready` while `sib/<slug>` holds work
-  the base branch (`base=` in the state file) does not have.
+  the base branch (`base=` in the state file) does not have;
+- in a repo that takes changes through pull requests, the push is the
+  delivery (12-18: a session pushed its PR branch, and the local merge
+  refused because the repo tree had another branch checked out): a remote
+  branch that holds the work, other than the base and other than `sib/*`,
+  lets the ready report through without a local merge. A repo with no
+  remote, or one that gets no such push, keeps the merge rule.
 
 When the pane closes, the worktree is handled the same way however it
 closed (`sib kill`, `brief done`, or by hand; `brief` runs `sib prune`

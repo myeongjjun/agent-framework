@@ -718,7 +718,7 @@ ${prompt}"
     if [[ -n "${prompt}" ]]; then
       prompt="${prompt}
 
-Working tree (from sib): sib session '${isolated_from}' already works in ${my_top}, so this session has its own git worktree ${wt} on branch sib/${slug}, cut from ${base}. Work and commit there; do not switch branches in ${my_top}. Before you report ready, merge your own work into ${base} yourself, local only, no push: \`cd ${my_top} && agent-promote.sh ${slug} --target ${base} --yes\`. If it refuses (uncommitted edits there touch your files, another branch is checked out, conflicts), do not force it: report not-ready with the reason and name sib/${slug}. brief report refuses a ready report while sib/${slug} holds work not on ${base}."
+Working tree (from sib): sib session '${isolated_from}' already works in ${my_top}, so this session has its own git worktree ${wt} on branch sib/${slug}, cut from ${base}. Work and commit there; do not switch branches in ${my_top}. Before you report ready, merge your own work into ${base} yourself, local only, no push: \`cd ${my_top} && agent-promote.sh ${slug} --target ${base} --yes\`. If it refuses (uncommitted edits there touch your files, another branch is checked out, conflicts), do not force it: report not-ready with the reason and name sib/${slug}. If the repo takes changes through pull requests, push your work to a PR branch instead of the local merge; that push is the delivery. brief report refuses a ready report while sib/${slug} holds work that is neither on ${base} nor on a pushed remote branch."
     fi
   fi
   # Read folders (--read): absolute paths, a leading ~ expanded (a brief's
