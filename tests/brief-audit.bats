@@ -611,7 +611,7 @@ EOF
   [ "$(echo "$output" | verdict)" = "ok" ]
   [[ "$output" == *"선반 카드 261218-task-a"* ]] || false
   run python3 "$BRIEF" closed
-  [[ "$output" != "! "* ]]
+  [[ "$output" != "! "* ]] || false
   rm "$HOME/.local/share/cmux/shelf/261218-task-a.md"
   run python3 "$BRIEF" audit --json --fresh
   [ "$(echo "$output" | verdict)" = "left" ]

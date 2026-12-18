@@ -447,7 +447,7 @@ make_commit() {
   cd "$base"
   run bash "$SCRIPT" keep --yes
   [ "$status" -eq 0 ]
-  [[ "$output" == *"commit msg:      fix(x): do the thing (from sib/keep) (+"* ]]
+  [[ "$output" == *"commit msg:      fix(x): do the thing (from sib/keep) (+"* ]] || false
 
   msg="$(git -C "$base" log -1 --format=%B)"
   expected="$(printf 'fix(x): do the thing (from sib/keep)\n\nWhy it was needed.\nSecond line.\n\nCo-Authored-By: Bot <bot@example.com>')"
