@@ -9,6 +9,11 @@
 # a single agent moving to a fresh pane to keep the parent session free. Opt
 # into `--worktree` when two siblings must edit in parallel (e.g. /collab's
 # dual-agent same-task pattern) so their changes do not collide.
+# One working tree, one live sibling: when another live sib already works in
+# the start dir's git working tree, the new sibling gets its own worktree at
+# <repo>/.sib/worktrees/<slug> on branch sib/<slug>, cut from the repo's
+# default branch (`--base` overrides). It keeps the completion contract.
+# `--shared` keeps the shared tree on purpose.
 #
 # Placement: by default the sibling splits the caller's current workspace.
 # Use `--workdir <path>` to start it in a different directory, `--workspace
@@ -29,7 +34,7 @@
 # one folder); `--workspace <desk's>` is refused.
 #
 # Subcommands:
-#   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree]
+#   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree | --shared]
 #             [--workdir <path>] [--workspace <id|ref> | --new-workspace] [--task <name>]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
 #             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
@@ -376,6 +381,20 @@ load_state() {
   # defaults for state files written before these fields existed
   : "${worktree_managed:=0}" "${workspace_managed:=0}"
 }
+# The branch a new own-worktree starts from: the repo's default branch
+# (origin/HEAD, else a local main or master), local if it exists, else the
+# remote one; HEAD when neither is known. Never the shared tree's HEAD, which
+# may be another session's feature branch.
+default_branch() {
+  local b c
+  b="$(git -C "$1" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null || true)"; b="${b#origin/}"
+  if [[ -z "${b}" ]]; then
+    for c in main master; do git -C "$1" show-ref --verify --quiet "refs/heads/${c}" && { b="${c}"; break; }; done
+  fi
+  if [[ -n "${b}" ]] && git -C "$1" show-ref --verify --quiet "refs/heads/${b}"; then echo "${b}"
+  elif [[ -n "${b}" ]] && git -C "$1" show-ref --verify --quiet "refs/remotes/origin/${b}"; then echo "origin/${b}"
+  else echo HEAD; fi
+}
 # Model picker seam (see the header). Prints a model name or nothing; never fails.
 SIB_MODEL_PICKER_FILE="${SIB_MODEL_PICKER_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sib/model-picker}"
 pick_model() {
@@ -452,7 +471,7 @@ spawn)
   # Default: normal permission gates (interactive sibling you supervise in the pane).
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
-  base="HEAD"; do_worktree=0; prompt=""
+  base="HEAD"; base_set=0; do_worktree=0; shared=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
   agent_def=""; plugin_dir=""; ws_name=""; reads=(); task=""
   while (($#)); do case "$1" in
@@ -466,8 +485,9 @@ spawn)
     --task)             shift; task="${1:?--task needs a task name}" ;;
     --read)             shift; reads+=("${1:?--read needs a path}") ;;
     --yolo)             yolo=1 ;;
-    --base)             shift; base="${1:?--base needs branch}" ;;
+    --base)             shift; base="${1:?--base needs branch}"; base_set=1 ;;
     --worktree)         do_worktree=1 ;;
+    --shared)           shared=1 ;;
     --workdir|--cwd)    shift; workdir="${1:?--workdir needs a path}" ;;
     --workspace)        shift; target_ws="${1:?--workspace needs an id|ref}" ;;
     --new-workspace)    new_ws=1 ;;
@@ -479,6 +499,7 @@ spawn)
     *)                  die "unknown spawn arg: $1" ;;
   esac; shift || true; done
   [[ -n "${target_ws}" ]] && (( new_ws )) && die "--workspace and --new-workspace are mutually exclusive"
+  (( do_worktree && shared )) && die "--worktree and --shared are mutually exclusive"
   [[ -n "${ws_name}" ]] && (( ! new_ws )) && die "--name titles a new workspace; use it with --new-workspace"
   [[ -z "${task}" || "${task}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--task must be a plain name (letters, digits, . _ -): ${task}"
   # Every placement but --new-workspace splits a pane of the caller's
@@ -636,6 +657,46 @@ ${prompt}"
     start_dir="${wt}"
   fi
   [[ -d "${start_dir}" ]] || die "start dir does not exist: ${start_dir}"
+  # One working tree, one live sibling (12-18: two sibs shared a working
+  # tree; one checked out its feature branch, the other cut its branch on top
+  # of that session's commit, and the commit leaked into the other's PR).
+  # The worktree goes inside the repo: Claude's folder trust of the repo
+  # covers it, so the start needs no trust dialog and no trust change.
+  isolated_from=""
+  if (( ! do_worktree && ! shared )); then
+    my_top="$(git -C "${start_dir}" rev-parse --show-toplevel 2>/dev/null || true)"
+    if [[ -n "${my_top}" ]]; then
+      for g in "${STATE_DIR}"/state/*.env; do
+        [[ -f "${g}" && "$(state_get "${g}" slug)" != "${slug}" ]] || continue
+        wd="$(state_get "${g}" worktree)"
+        [[ -n "${wd}" && -d "${wd}" ]] || continue
+        [[ "$(git -C "${wd}" rev-parse --show-toplevel 2>/dev/null || true)" == "${my_top}" ]] || continue
+        [[ -z "$(prune_if_dead "${g}")" ]] || continue
+        isolated_from="$(state_get "${g}" slug)"; break
+      done
+    fi
+  fi
+  if [[ -n "${isolated_from}" ]]; then
+    git -C "${my_top}" show-ref --verify --quiet "refs/heads/sib/${slug}" \
+      && die "branch sib/${slug} exists in ${my_top}: pick another slug, or pass --shared"
+    if (( ! base_set )); then base="$(default_branch "${my_top}")"; fi
+    sub="$(git -C "${start_dir}" rev-parse --show-prefix 2>/dev/null || true)"
+    wt="${my_top}/.sib/worktrees/${slug}"
+    [[ -e "${wt}" ]] && die "worktree exists: ${wt}"
+    excl="$(git -C "${my_top}" rev-parse --git-path info/exclude)"
+    [[ "${excl}" == /* ]] || excl="${my_top}/${excl}"
+    mkdir -p "$(dirname "${excl}")"
+    grep -qxF "/.sib/" "${excl}" 2>/dev/null || echo "/.sib/" >> "${excl}"
+    git -C "${my_top}" worktree add -b "sib/${slug}" "${wt}" "${base}" >/dev/null
+    start_dir="${wt}${sub:+/${sub%/}}"
+    [[ -d "${start_dir}" ]] || start_dir="${wt}"
+    echo "  worktree: ${isolated_from} already works in ${my_top}, so ${slug} gets ${wt} (branch sib/${slug} from ${base}); --shared keeps one tree" >&2
+    if [[ -n "${prompt}" ]]; then
+      prompt="${prompt}
+
+Working tree (from sib): sib session '${isolated_from}' already works in ${my_top}, so this session has its own git worktree ${wt} on branch sib/${slug}, cut from ${base}. Work and commit there; do not switch branches in ${my_top}. Name sib/${slug} in your done-report: the user or the desk merges it (\`agent-promote.sh ${slug}\` from ${my_top})."
+    fi
+  fi
   # Read folders (--read): absolute paths, a leading ~ expanded (a brief's
   # `Reads: ~/x` line arrives unexpanded). See the usage text for the flags.
   read_dirs=()
@@ -816,7 +877,8 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   # records the resolved start dir explicitly for newer consumers.
   { echo "slug=${slug}"; echo "agent=${agent}";
     echo "surface=${surface}"; echo "workspace=${ws}"; echo "worktree=${start_dir}";
-    echo "workdir=${start_dir}"; echo "worktree_managed=${do_worktree}";
+    echo "workdir=${start_dir}"; echo "worktree_managed=$( [[ -n "${isolated_from}" ]] && echo 2 || echo "${do_worktree}" )";
+    echo "worktree_root=${wt:-}";
     echo "workspace_managed=${new_ws}";
     echo "spawner_surface=${spawner_surface}";
     echo "spawner_workspace=${spawner_workspace}";
@@ -960,7 +1022,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     exit 5
   fi
   echo "✓ sib '${slug}' (${agent}) → ${ws} ${surface} $([[ ${booted} == 1 ]] && echo '[booted]' || echo '[booting…]')"
-  echo "  workdir: ${start_dir}$( (( new_ws )) && echo '  (dedicated workspace)'; (( do_worktree )) && echo '  (worktree)')"
+  echo "  workdir: ${start_dir}$( (( new_ws )) && echo '  (dedicated workspace)'; (( do_worktree )) && echo '  (worktree)'; [[ -n "${isolated_from}" ]] && echo "  (own worktree: ${isolated_from} shares ${my_top})")"
   [[ "${trust}" == added ]] && echo "  trust: pre-trusted from ${SIB_TRUST_FILE}"
   echo "  talk: focus the pane, or  sib send ${slug} \"...\""
   ;;
@@ -1031,7 +1093,18 @@ kill)
     surface_alive "${surface}" "${workspace}" \
       && die "pane ${surface} is still open — state kept; close it in cmux, then re-run sib kill ${slug}"
   fi
-  if (( worktree_managed )) && (( ! keep_wt )); then
+  if (( worktree_managed == 2 )) && (( ! keep_wt )); then
+    # An own-worktree sibling (one working tree, one live sibling): its
+    # branch holds the session's work, so it stays; a dirty tree stays too.
+    wt_root="$(state_get "$f" worktree_root)"; : "${wt_root:=${worktree}}"
+    main_top="$(git -C "${wt_root}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+    main_top="${main_top%/.git}"
+    if [[ -n "${main_top}" ]] && git -C "${main_top}" worktree remove "${wt_root}" 2>/dev/null; then
+      echo "  removed worktree ${wt_root}; branch sib/${slug} kept"
+    else
+      echo "  kept worktree ${wt_root} (uncommitted changes, or git refused); branch sib/${slug} kept" >&2
+    fi
+  elif (( worktree_managed )) && (( ! keep_wt )); then
     git worktree remove --force "${worktree}" 2>/dev/null || true
     git branch -D "sib/${slug}" 2>/dev/null || true
   fi

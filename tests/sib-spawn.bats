@@ -32,6 +32,9 @@ setup() {
   # A real working dir for --workdir targeting.
   WORKDIR="$BATS_TEST_TMPDIR/target"
   mkdir -p "$WORKDIR"
+  # Run outside any git repo: a spawn from the clone itself would find the
+  # test's other sibs in one working tree and add worktrees to the clone.
+  cd "$BATS_TEST_TMPDIR"
   # Codex first-turn watch: one look, no wait (tests that need it raise it).
   export SIB_CODEX_TURN_CHECK=0
   # Polls: a stubbed screen changes only on sends and keys, so more polls
@@ -1560,4 +1563,84 @@ do the thing"
   run "$SIB" spawn role-bad --role boss --no-report -- "x"
   [ "$status" -ne 0 ]
   [[ "$output" == *"--role must be do, hand-off or improve"* ]] || false
+}
+
+# --- one working tree, one live sibling (12-18) -----------------------------
+
+# $WORKDIR as a repo whose default branch is main, with another session's
+# feature branch checked out, and a live sib 'other' recorded in it.
+shared_tree_setup() {
+  local g=(git -C "$WORKDIR" -c user.email=t@t -c user.name=t)
+  "${g[@]}" init -q -b main
+  "${g[@]}" commit -q --allow-empty -m init
+  "${g[@]}" checkout -q -b other-feature
+  "${g[@]}" commit -q --allow-empty -m "other session's commit"
+  TOP="$(git -C "$WORKDIR" rev-parse --show-toplevel)"
+  # The pane screen for a spawn of "do the thing": head of the contract,
+  # tail of the Working tree line (its last 24 characters, spaces dropped).
+  local tail=" from $TOP)."; tail="${tail: -24}"; tail="${tail// /}"
+  OWN_SCREEN=$'❯\n──────────\ndothething---comple … '"$tail"$'\nworking (esc to interrupt)'
+  mkdir -p "$STATE"
+  printf 'slug=other\nagent=claude\nsurface=surface:80\nworkspace=workspace:1\nworktree=%s\nworktree_managed=0\n' "$WORKDIR" > "$STATE/other.env"
+}
+
+@test "a sib spawned into a working tree a live sib uses gets its own worktree from the default branch" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  wt="$TOP/.sib/worktrees/second"
+  [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD)" = sib/second ]
+  # cut from main, not from the other session's branch
+  [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$WORKDIR" rev-parse main)" ]
+  # the shared tree keeps its branch and shows no new files
+  [ "$(git -C "$WORKDIR" rev-parse --abbrev-ref HEAD)" = other-feature ]
+  [ -z "$(git -C "$WORKDIR" status --porcelain)" ]
+  grep -qx "workdir=$wt" "$STATE/second.env"
+  grep -qx "worktree_managed=2" "$STATE/second.env"
+  grep -q "cmux send .*completion contract.*Working tree (from sib): sib session 'other' already works in $TOP.*branch sib/second, cut from main" "$CMUX_STUB_LOG"
+  [[ "$output" == *"own worktree: other shares $TOP"* ]]
+}
+
+@test "--shared keeps the shared working tree" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  run "$SIB" spawn second --shared --no-report -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$TOP/.sib" ]
+  grep -qx "worktree_managed=0" "$STATE/second.env"
+  ! grep -q "Working tree (from sib)" "$CMUX_STUB_LOG"
+}
+
+@test "a dead sib in the working tree does not move the new one" {
+  shared_tree_setup
+  touch "${CMUX_STUB_LOG}.closed-surface:80"
+  cd "$WORKDIR"
+  run "$SIB" spawn second --no-report -- "the task prompt"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$TOP/.sib" ]
+  grep -qx "worktree_managed=0" "$STATE/second.env"
+}
+
+@test "sib kill of an own-worktree sibling removes a clean worktree and keeps its branch" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  run "$SIB" kill second
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ ! -e "$TOP/.sib/worktrees/second" ]
+  git -C "$WORKDIR" show-ref --verify --quiet refs/heads/sib/second
+}
+
+@test "sib kill keeps a dirty own worktree" {
+  shared_tree_setup
+  cd "$WORKDIR"
+  CMUX_STUB_SCREEN="$OWN_SCREEN" run "$SIB" spawn second -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  echo wip > "$TOP/.sib/worktrees/second/wip.txt"
+  run "$SIB" kill second
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ -f "$TOP/.sib/worktrees/second/wip.txt" ]
+  [[ "$output" == *"kept worktree"* ]]
 }
