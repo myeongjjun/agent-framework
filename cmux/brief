@@ -110,8 +110,12 @@
                             (BRIEF_SHELF_DIR 로 바꾼다).
   brief warm-compact [--dry-run]
                             쉬는 Claude 세션(문맥 5만 토큰 이상)의 마지막 응답이 캐시 수명의 75~92%(1시간이면 45~55분)일 때
-                            그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·백그라운드 작업·포커스는
-                            건너뛰고 다음 주기에 다시 본다. launchd 의 brief-warm-compact 가 5분마다 부른다.
+                            그 pane 에 `/compact` 를 한 번 넣는다. 입력 칸에 글·선택 창·포커스는 건너뛰고 다음 주기에
+                            다시 본다(백그라운드 작업은 건너뛰지 않는다). launchd 의 brief-warm-compact 가 5분마다 부른다.
+                            사용자만 기다리는 세션은 압축 대신 보관하고 닫는다(모델 턴 없음, `brief park` 카드):
+                            45분(BRIEF_AUTO_PARK_MIN, 0 이면 끔) 쉬었고, 마지막 입력 뒤 보고가 ready·parked 이거나,
+                            `brief ask` 로 기록한 질문이 있고 트리가 깨끗하거나 마지막 입력 뒤 보고가 있을 때.
+                            포커스·입력 칸에 글·백그라운드 작업·(기록된 질문 없는) 선택 창이면 보류한다.
                             데스크는 압축하지 않고, 문맥 12만 토큰 이상(BRIEF_HANDOVER_IDLE_TOKENS)으로
                             BRIEF_HANDOVER_IDLE_MIN(기본 50분) 쉬면 새 데스크로 인계한다(순찰 깨움이 없어도).
   brief card [--panel ID] [--hook]
@@ -254,7 +258,7 @@
   brief render              Sessions 패널 파일을 다시 생성한다(install.sh 가 호출).
   brief <명령> --help        이 도움말(어느 명령 뒤에 붙여도 보내거나 바꾸지 않는다).
 """
-import argparse, contextlib, datetime, hashlib, json, os, re, shlex, subprocess, sys, tempfile, time, uuid
+import argparse, contextlib, datetime, hashlib, io, json, os, re, shlex, subprocess, sys, tempfile, time, uuid
 from collections.abc import Iterator
 
 CMUX = os.environ.get("BRIEF_CMUX", "/Applications/cmux.app/Contents/Resources/bin/cmux")  # 시험용 재정의
@@ -3647,28 +3651,54 @@ def cache_facts(s, now=None):
 WARM_COMPACT_TEXT = ("/compact Keep every open question to the user and every decision word for word. Keep paths, "
                      "commands, unpushed state, running jobs and the next step.")
 WARM_COMPACT_STATE = os.environ.get("BRIEF_WARM_COMPACT_STATE") or os.path.join(HOME, ".cache/cmux/warm-compact.json")
-BG_LAUNCH = ("running in background with ID", "Async agent launched")
+TASK_ID = re.compile(r"<task-id>([^<\s]+)</task-id>")
 
 
 def background_open(s):
-    """True when the transcript tail shows a background shell or agent launched and not yet reported back."""
+    """True when the transcript shows a background shell or agent launched and not yet ended. A launch is the
+    tool result's backgroundTaskId (shell) or async agentId; it ends with a <task-id> notification (as a turn,
+    a queued command or a queue entry), a task_status that is not running, or a TaskStop on its id.
+    12-18: counting text matches took a session that only quoted the marker words, or whose notification was
+    merged into a queued turn, for one with a job still running, and held it until its cache expired."""
     path = transcript(s)
     if not path:
         return False
-    launched = done = 0
+    launched, ended = set(), set()
     for line in tail(path):
-        if '"tool_result"' in line and any(m in line for m in BG_LAUNCH):
-            launched += 1
-        elif "<task-notification>" in line and '"type":"user"' in line:
-            done += 1
-    return launched > done
+        if "backgroundTaskId" in line or '"async_launched"' in line:
+            try:
+                r = json.loads(line).get("toolUseResult")
+            except ValueError:
+                continue
+            if isinstance(r, dict):
+                tid = r.get("backgroundTaskId") or (r.get("agentId") if r.get("status") == "async_launched" else None)
+                if tid:
+                    launched.add(str(tid))
+        if "task-id>" in line:
+            ended.update(TASK_ID.findall(line))
+        if '"task_status"' in line or '"TaskStop"' in line:
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            a = o.get("attachment") or {}
+            if a.get("type") == "task_status" and a.get("taskId") and a.get("status") not in ("running", "pending"):
+                ended.add(str(a["taskId"]))
+            for b in (o.get("message") or {}).get("content") or []:
+                if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "TaskStop":
+                    i = b.get("input") or {}
+                    ended.add(str(i.get("task_id") or i.get("shell_id") or ""))
+    return bool(launched - ended)
 
 
 def warm_compact(dry_run=False, now=None):
     """Compact each idle Claude session once, at the last warm moment of its prompt cache (75-92 % of a 1-hour
     lifetime since its last normal response, context 50K tokens or more). Reading the context then costs the
     cached price, and a later answer re-writes only the small compacted context. Skips, and retries next tick,
-    when the box holds text, a dialog is open, a background task runs or the user looks at the pane."""
+    when the box holds text, a dialog is open or the user looks at the pane. A running background task does not
+    skip it (12-18: that skip lost 11 windows in a day): the task keeps running and reports into the compacted
+    session, as it does after Claude Code's own auto-compact. A finished or answer-waiting session is parked and
+    closed instead (auto_park)."""
     now = time.time() if now is None else now
     try:
         done = json.load(open(WARM_COMPACT_STATE))
@@ -3680,6 +3710,11 @@ def warm_compact(dry_run=False, now=None):
     for s in ss:
         f = cache_facts(s, now)
         who = s.get("title") or s["panel"]
+        if s["panel"].lower() != desk and s.get("state") == "idle" and s.get("agent") == "claude":
+            lines, handled = auto_park(s, f, done, focus, now, dry_run)
+            out += lines
+            if handled:
+                continue
         if not f or f["ttl"] < 3600 or f["tokens"] < 50_000 or s.get("state") == "working":
             continue
         key = s.get("session") or s["panel"]
@@ -3696,12 +3731,12 @@ def warm_compact(dry_run=False, now=None):
                            f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전")
             continue
         why = ("사용자가 보는 중" if s["panel"].lower() == focus
-               else "선택 창" if input_state(s) == "dialog" else "입력 칸에 글" if input_box(s)[0]
-               else "백그라운드 작업" if background_open(s) else "")
+               else "선택 창" if input_state(s) == "dialog" else "입력 칸에 글" if input_box(s)[0] else "")
         if why:
             out.append(f"건너뜀 ({why}): {who}")
             continue
-        line = f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전"
+        line = f"{who} · {f['tokens']:,}토큰 · 마지막 응답 {f['age'] // 60}분 전" \
+            + (" · 백그라운드 작업 진행 중" if background_open(s) else "")
         if dry_run:
             out.append("압축 대상: " + line)
             continue
@@ -3719,6 +3754,62 @@ def warm_compact(dry_run=False, now=None):
             json.dump(done, fh)
     stamp = time.strftime("%m-%d %H:%M ", time.localtime(now))  # launchd 로그에 시각이 없어 놓친 창을 가릴 수 없었다
     print("\n".join(stamp + line for line in out) or stamp + "압축할 세션 없음")
+
+
+AUTO_PARK_MIN = float(os.environ.get("BRIEF_AUTO_PARK_MIN", "45"))  # 0: off
+
+
+def auto_park(s, f, done, focus, now, dry_run):
+    """Park and close an idle session that only waits on the user, before its cache expires (no model turn in it).
+    12-18: 28 of 32 panes sat idle for hours; each later nudge (done-request, answer relay) re-wrote the whole
+    context. A session qualifies after AUTO_PARK_MIN idle minutes (the compaction window opens at 45), when
+      - its last report came after the user's last input in the pane and is ready or parked, or
+      - it has recorded decisions (`brief ask`), and its tree is clean or a report came after the last input.
+    Never when the user looks at the pane, text is in its box, a background task runs, or (without a recorded
+    decision) a dialog is open. The card keeps the decisions and the last question (`brief park`).
+    Returns (log lines, handled). When not handled (not qualified, or held), warm-compact goes on with it."""
+    if AUTO_PARK_MIN <= 0:
+        return [], False
+    tt = turns(s)
+    last = (f["stamp"] if f else 0) or tt["active"]
+    if not last or now - last < AUTO_PARK_MIN * 60:
+        return [], False
+    key = "park:" + (s.get("session") or s["panel"])
+    if done.get(key) == int(last):
+        return [], False  # already tried after this answer: do not repeat
+    panel = s["panel"].lower()
+    rec = last_report(panel) or {}
+    after = bool(rec) and rec.get("at", 0) >= int(tt["input"])
+    try:
+        asked = any(r["panel"] == panel for r in load_decisions()["items"])
+    except SystemExit:
+        asked = False
+    if after and rec.get("state") in ("ready", "parked"):
+        why = f"보고 {rec['state']}"
+    elif asked and (after or not git_facts(s.get("cwd")).get("uncommitted")):
+        why = "답을 기다리는 기록된 질문"
+    else:
+        return [], False
+    who = s.get("title") or s["panel"]
+    hold = ("사용자가 보는 중" if panel == focus else "입력 칸에 글" if input_box(s)[0]
+            else "백그라운드 작업" if background_open(s)
+            else "선택 창" if not asked and input_state(s) == "dialog" else "")
+    if hold:
+        return [f"보관 보류 ({hold}): {who} · {why}"], False
+    line = f"{who} · {why} · 마지막 응답 {int(now - last) // 60}분 전"
+    if dry_run:
+        return ["보관 대상: " + line], True
+    done[key] = int(last)
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            card = park(s["panel"])
+    except SystemExit as e:
+        return [f"보관 못 함: {line} ({e})"], False
+    with contextlib.redirect_stdout(buf):
+        err = close_session(s, False, f"auto-park: {why}, shelf card {os.path.basename(card)[:-3]}")
+    log_event("auto-park", s["panel"], who, text=os.path.basename(card)[:-3], why=why, closed=not err)
+    return [("보관하고 닫음: " if not err else "보관했지만 못 닫음: ") + line + f" · 카드 {card}" + (f" ({err})" if err else "")], True
 
 
 # A desk that has just started (morning or handover) is already large at its first call. Below about twice that

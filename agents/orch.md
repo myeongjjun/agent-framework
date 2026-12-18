@@ -365,6 +365,9 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
   - When `brief done` is held, the desk MUST park the session with `brief park <ref>` instead.
   - The desk MUST check the card before it runs the close command that `brief park` prints.
   - `brief warm-compact` (launchd, every 5 minutes) compacts an idle large session once before its cache expires.
+  - It also parks and closes a session that only waits on the user, at 45 idle minutes (no model turn).
+  - Such a session has a ready or parked report after the last input, or a recorded `brief ask`.
+  - The desk MUST read the card (`brief shelf`) when the user asks about a session that left this way.
 - `brief patrol --read`, `brief review [days]` (what the user said and ran at the desk).
 - `brief ledger --subscriber desk` — the reports since your last read, in full (text, cwd, title, panel,
   time, and `missing`: required fields a report lacks). The ledger keeps every report; reading removes

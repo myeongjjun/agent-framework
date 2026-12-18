@@ -19,6 +19,7 @@ printf 'cmux' >> "$STUB/calls"; printf ' [%s]' "$@" >> "$STUB/calls"; echo >> "$
 case "$1 $2" in
   "current --json") cat "$STUB/current.json" ;;
   "agent inbox") echo '{"messages":[]}' ;;
+  "identify --no-caller") cat "$STUB/identify.json" 2>/dev/null ;;
   "list-workspaces --json") echo '{"workspaces":[]}' ;;
   *) : ;;
 esac
@@ -95,15 +96,107 @@ answer() {  # $1 minutes ago, $2 context tokens, $3 cache bucket, $4 text
   [ "$n" -le 160 ]
 }
 
-@test "warm-compact: a background task still running skips the session until it reports back" {
+@test "warm-compact: a running background task does not skip the session; the line says the task runs" {
   answer 50 90000
-  echo '{"type":"user","message":{"content":[{"type":"tool_result","content":"Command running in background with ID: b1"}]}}' >> "$T"
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"Command running in background with ID: b1"}]},"toolUseResult":{"backgroundTaskId":"b1"}}\n' >> "$T"
   run python3 "$BRIEF" warm-compact
-  [[ "$(body)" == "건너뜀 (백그라운드 작업): Task A" ]] || false
-  echo '{"type":"user","message":{"content":"<task-notification> done </task-notification>"}}' >> "$T"
+  [[ "$(body)" == "압축 넣음: Task A"*"백그라운드 작업 진행 중" ]] || false
+  [ "$(grep -c '^deliver' "$STUB/calls")" -eq 1 ]
+}
+
+@test "background_open: a launch ends by its task-id (turn, queue entry), task_status or TaskStop; quoted words are no launch" {
+  answer 50 90000
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","content":"grep: running in background with ID, Async agent launched"}]}}\n' >> "$T"
+  python3 - "$BRIEF" "$T" <<'PY'
+import json, runpy, sys
+sys_argv, path = sys.argv[1], sys.argv[2]
+sys.argv = ["brief", "noop"]
+g = runpy.run_path(sys_argv, run_name="x")
+g["background_open"].__globals__["transcript"] = lambda s: path  # run_path returns a copy of the globals
+bo = lambda: g["background_open"]({"agent": "claude"})
+w = lambda o: open(path, "a").write(json.dumps(o) + "\n")
+assert not bo(), "quoted marker words are no launch"
+w({"type": "user", "toolUseResult": {"backgroundTaskId": "b1"}})
+w({"type": "user", "toolUseResult": {"status": "async_launched", "isAsync": True, "agentId": "a2"}})
+w({"type": "user", "toolUseResult": {"backgroundTaskId": "b3"}})
+assert bo()
+w({"type": "queue-operation", "operation": "enqueue", "content": "<task-notification>\n<task-id>b1</task-id>\n"})
+w({"type": "attachment", "attachment": {"type": "task_status", "taskId": "a2", "status": "running"}})
+assert bo()
+w({"type": "attachment", "attachment": {"type": "task_status", "taskId": "a2", "status": "completed"}})
+assert bo()
+w({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "TaskStop", "input": {"task_id": "b3"}}]}})
+assert not bo()
+PY
+}
+
+report() {  # $1 state, $2 seconds ago (default 0): the pane's last `brief report` in the ledger
+  python3 - "$HOME/.cache/cmux/brief-ledger.jsonl" "$A" "$1" "${2:-0}" <<'PY'
+import json, sys, time
+open(sys.argv[1], "a").write(json.dumps({"seq": 1, "at": int(time.time()) - int(sys.argv[4]), "panel": sys.argv[2],
+    "title": "Task A", "text": "done-report: " + sys.argv[3], "state": sys.argv[3]}) + "\n")
+PY
+}
+
+@test "auto-park: a session with a ready report after the last input is parked and closed at 45 idle minutes, no turn" {
+  answer 46 30000 ephemeral_1h_input_tokens "Pushed? No, left unpushed. Push now?"
+  report ready
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관하고 닫음: Task A · 보고 ready · 마지막 응답 46분 전 · 카드 "* ]] || false
+  card=$(ls "$HOME/.local/share/cmux/shelf/"*.md)
+  grep -q '상태: parked' "$card"
+  grep -q 'Push now?' "$card"
+  grep -qF "cmux [close-surface] [--surface] [$A]" "$STUB/calls"
+  ! grep -q '^deliver' "$STUB/calls" || false
+  grep -q '"auto-park"' "$HOME/.cache/cmux/brief-events.jsonl"
+  echo '{"items":[]}' > "$STUB/current.json"
+  run python3 "$BRIEF" decisions
+  [[ "$output" == *"Push now?"* ]] || false
+}
+
+@test "auto-park: too early, a not-ready report, or a report older than the last input leave the session to warm-compact" {
+  answer 30 90000; report ready
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "압축할 세션 없음" ]
+  : > "$T"; : > "$HOME/.cache/cmux/brief-ledger.jsonl"; answer 50 90000; report not-ready
   run python3 "$BRIEF" warm-compact --dry-run
   [[ "$(body)" == "압축 대상: Task A"* ]] || false
-  ! grep -q '^deliver' "$STUB/calls" || false
+  : > "$HOME/.cache/cmux/brief-ledger.jsonl"; report ready 7200
+  run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "압축 대상: Task A"* ]] || false
+  : > "$HOME/.cache/cmux/brief-ledger.jsonl"; report ready
+  BRIEF_AUTO_PARK_MIN=0 run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "압축 대상: Task A"* ]] || false
+  ! ls "$HOME/.local/share/cmux/shelf/"*.md 2>/dev/null || false
+}
+
+@test "auto-park: a recorded question parks a clean session; uncommitted work with no report keeps it open" {
+  git init -q "$HOME/repo" && echo x > "$HOME/repo/f"
+  sed -i '' "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
+  answer 50 90000 ephemeral_1h_input_tokens "Which one?"
+  CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Wiki or more tests?" --option wiki --option tests --recommendation wiki >/dev/null
+  run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "압축 대상: Task A"* ]] || false
+  report not-ready
+  run python3 "$BRIEF" warm-compact --dry-run
+  [[ "$(body)" == "보관 대상: Task A · 답을 기다리는 기록된 질문 · 마지막 응답 50분 전" ]] || false
+  : > "$HOME/.cache/cmux/brief-ledger.jsonl"; rm "$HOME/repo/f"
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관하고 닫음: Task A · 답을 기다리는 기록된 질문"* ]] || false
+  grep -q 'Wiki or more tests?' "$(ls "$HOME/.local/share/cmux/shelf/"*.md)"
+}
+
+@test "auto-park: held while the user looks at the pane or a background task runs; the hold does not cost the compaction" {
+  answer 50 90000; report ready
+  printf '{"focused":{"surface_id":"%s"}}' "$(tr A-Z a-z <<<"$A")" > "$STUB/identify.json"
+  run python3 "$BRIEF" warm-compact
+  [ "$(body)" = "보관 보류 (사용자가 보는 중): Task A · 보고 ready"$'\n'"건너뜀 (사용자가 보는 중): Task A" ]
+  rm "$STUB/identify.json"
+  printf '{"type":"user","toolUseResult":{"backgroundTaskId":"b1"}}\n' >> "$T"
+  run python3 "$BRIEF" warm-compact
+  [[ "$(body)" == "보관 보류 (백그라운드 작업): Task A · 보고 ready"$'\n'"압축 넣음: Task A"*"백그라운드 작업 진행 중" ]] || false
+  ! ls "$HOME/.local/share/cmux/shelf/"*.md 2>/dev/null || false
+  ! grep -q 'close-surface' "$STUB/calls" || false
 }
 
 desk_session() {  # session A is the desk; morning-brief.sh is stubbed to record the handover call
