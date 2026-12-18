@@ -5,7 +5,7 @@
 - **Status**: Active
 - **Scope**: every persona and layer that installs a per-user launchd job (LaunchAgent)
 - **Created**: 2026-12-02
-- **Last Verified**: 2026-12-04
+- **Last Verified**: 2026-12-18
 
 ## Description
 
@@ -25,6 +25,13 @@ tool, the morning note and the `guard-launchd-name.sh` hook all use it.
 - **R5** `launchd-name-lint` MUST skip a job whose Label matches a glob in its ignore file.
 - **R6** The `guard-launchd-name.sh` hook MUST block `launchctl bootstrap` or `load` of a flagged plist.
 - **R7** `launchd-job install` MUST use the `launchd-name-lint` check for a launcher name.
+- **R8** When a job needs a privacy permission, it MUST run from a named app bundle that spawns it.
+
+A privacy permission dialog (microphone, camera, screen recording) is a second
+place a job's name shows. A job marks the need with a `# tcc: <permission>`
+line in its executable script. `launchd-name-lint` flags such a job unless its
+executable is inside `*.app/Contents/MacOS/`, and `--notes` lists each job whose
+dialog would show a runner.
 
 ## Scope
 
@@ -41,6 +48,12 @@ every installer built its own plist. One registration tool and one check
 keep new jobs from bringing the anonymous items back. A session that loaded
 a plist by hand without running the check brought two "node" items back, so
 the check also runs as a hook before the plist is loaded.
+
+A permission dialog names the process that launchd started, and the grant
+goes to that process's code. A named wrapper that `exec`s a runner becomes
+that runner, so a microphone dialog showed "uv", and the grant would cover
+every job that uv starts. A launcher inside a named app bundle stays the
+parent, so the dialog shows the app's name and the grant covers that app only.
 
 ## Verification
 
@@ -61,6 +74,7 @@ grep -rn "launchctl bootstrap\|Library/LaunchAgents" <repo>   # R1: only launchd
 | R5 | `tests/launchd-name-lint.bats` |
 | R6 | `tests/guard-launchd-name.bats` |
 | R7 | `tests/launchd-job.bats` |
+| R8 | `tests/launchd-name-lint.bats`, `tests/guard-launchd-name.bats` |
 
 ## Exceptions
 

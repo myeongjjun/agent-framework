@@ -18,8 +18,22 @@ This is the one name check: the rule, the launchd-job constraint, the
 morning note, scripts/verify.sh, `launchd-job install` and the
 guard-launchd-name.sh hook all use it.
 
+Privacy permission dialogs (microphone, camera, screen recording, ...) are a
+second place a name shows. They name the process launchd started, and the
+grant goes to that process's code. A named wrapper that ends in `exec uv ...`
+becomes "uv" there, and a script with its own shebang shows its interpreter.
+So a job that needs such a permission runs from a named app bundle whose
+launcher starts the real command as a child. A wrapper or script marks that
+need with a comment line:
+
+    # tcc: microphone
+
+A job whose executable carries that line and is not inside an app bundle
+(`*.app/Contents/MacOS/`) is a finding too (kind "tcc"). --notes also lists,
+without failing, each job whose permission dialog would show a runner.
+
 Usage:
-  launchd-name-lint [--json] [--quiet] [PLIST|DIR ...]
+  launchd-name-lint [--json] [--quiet] [--notes] [PLIST|DIR ...]
   launchd-name-lint --hook < pre-tool-use.json
 
 With no paths it checks ~/Library/LaunchAgents/*.plist. A directory means
@@ -36,8 +50,8 @@ one glob per line in ${XDG_CONFIG_HOME:-~/.config}/launchd-name-lint/ignore
 (LAUNCHD_NAME_LINT_IGNORE overrides the path). `#` starts a comment.
 
 Exit codes:
-  0  no finding
-  1  one or more jobs run under a generic name
+  0  no finding (notes do not count)
+  1  one or more jobs run under a generic name, or need a permission outside an app bundle
   2  usage error or an unreadable plist; with --hook, the command is blocked
 """
 import fnmatch
@@ -106,8 +120,55 @@ def load(path):
     return json.loads(r.stdout)
 
 
-def check(path, globs):
-    """Return (finding or None, error or None)."""
+TCC_MARKER = re.compile(r"^\s*#\s*tcc:\s*(\S.*?)\s*$", re.M)
+APP_EXECUTABLE = re.compile(r"\.app/Contents/MacOS/[^/]+$")
+EXEC_LINE = re.compile(r"^\s*exec\s+(.+)$", re.M)
+
+
+def script_text(exe):
+    """The text of a script executable, or None for a binary, a missing file or a big file."""
+    try:
+        with open(os.path.expanduser(exe), "rb") as f:
+            head = f.read(65536)
+    except OSError:
+        return None
+    if not head.startswith(b"#!") or b"\0" in head:
+        return None
+    return head.decode("utf-8", "replace")
+
+
+def command_name(words_):
+    """The program a command line runs: past VAR=x assignments and `env [-flags]`."""
+    rest = list(words_)
+    while rest:
+        w = rest.pop(0)
+        if ASSIGNMENT.match(w):
+            continue
+        if os.path.basename(w) == "env":
+            while rest and (rest[0].startswith("-") or ASSIGNMENT.match(rest[0])):
+                rest.pop(0)
+            continue
+        return os.path.basename(w)
+    return ""
+
+
+def dialog_runner(exe, text):
+    """The name a permission dialog shows for a script executable: what it execs, else its interpreter."""
+    body = "\n".join(l for l in text.splitlines()[1:] if not l.lstrip().startswith("#"))
+    execs = EXEC_LINE.findall(body)
+    if execs:
+        try:
+            return command_name(shlex.split(execs[-1], comments=True))
+        except ValueError:
+            return command_name(execs[-1].split())
+    try:
+        return command_name(shlex.split(text.splitlines()[0][2:]))
+    except ValueError:
+        return ""
+
+
+def check(path, globs, notes=None):
+    """Return (finding or None, error or None); append to notes the jobs a permission dialog misnames."""
     try:
         data = load(path)
     except Exception as e:  # noqa: BLE001 — any parse failure is reported, not raised
@@ -122,9 +183,23 @@ def check(path, globs):
     if not exe:  # not a runnable job (e.g. an empty placeholder plist): nothing is listed
         return None, None
     name = os.path.basename(exe)
-    if not is_generic(name):
+    if is_generic(name):
+        return {"kind": "name", "plist": path, "label": label, "executable": exe,
+                "shown_as": name}, None
+    if APP_EXECUTABLE.search(exe):
         return None, None
-    return {"plist": path, "label": label, "executable": exe, "shown_as": name}, None
+    text = script_text(exe)
+    if text is None:
+        return None, None
+    runner = dialog_runner(exe, text)
+    marker = TCC_MARKER.search(text)
+    if marker:
+        return {"kind": "tcc", "plist": path, "label": label, "executable": exe,
+                "shown_as": runner or name, "tcc": marker.group(1)}, None
+    # `open` hands off to Launch Services: the opened app asks under its own name.
+    if notes is not None and runner and runner != "open" and is_generic(runner):
+        notes.append({"plist": path, "label": label, "executable": exe, "dialog_shows": runner})
+    return None, None
 
 
 # --- PreToolUse hook --------------------------------------------------------
@@ -245,6 +320,26 @@ def hook():
             findings.append(f)
     if not findings:
         return 0
+    tcc = [f for f in findings if f["kind"] == "tcc"]
+    findings = [f for f in findings if f["kind"] == "name"]
+    if tcc:
+        lines = "\n".join(f"  {f['plist']}: {f['label']} needs \"{f['tcc']}\" but runs "
+                          f"{f['executable']}, so the permission dialog shows \"{f['shown_as']}\""
+                          for f in tcc)
+        print(f"""BLOCKED: this command loads a LaunchAgent that needs a privacy permission
+(its executable has a `# tcc:` line) but does not run from a named app bundle
+(rule ~/.claude/rules/launchd-named-programs.md):
+{lines}
+
+Fix, then load it again:
+  - Build a small app <Name>.app: Info.plist with CFBundleIdentifier, CFBundleName
+    and a usage description per permission (e.g. NSMicrophoneUsageDescription),
+    and Contents/MacOS/<job-name>, a launcher that starts this script as a child
+    (posix_spawn + waitpid, passing SIGTERM on). It must not exec the script.
+  - Point Program / ProgramArguments[0] at <Name>.app/Contents/MacOS/<job-name>.
+  - Check with: launchd-name-lint <plist>""", file=sys.stderr)
+    if not findings:
+        return 2
     lines = "\n".join(f"  {f['plist']}: {f['label']} runs {f['executable']}, "
                       f"so Login Items shows it as \"{f['shown_as']}\"" for f in findings)
     print(f"""BLOCKED: this command loads a LaunchAgent that System Settings > Login Items
@@ -269,11 +364,13 @@ If other software writes and rewrites this job itself, add its label glob to
 def main(argv):
     if argv[:1] == ["--hook"]:
         return hook()
-    as_json = quiet = False
+    as_json = quiet = show_notes = False
     paths = []
     for a in argv:
         if a == "--json":
             as_json = True
+        elif a == "--notes":
+            show_notes = True
         elif a in ("-q", "--quiet"):
             quiet = True
         elif a in ("-h", "--help"):
@@ -286,22 +383,33 @@ def main(argv):
             paths.append(a)
 
     globs = ignore_globs()
-    findings, errors = [], []
+    findings, errors, notes = [], [], []
     for p in plist_paths(paths):
-        f, e = check(p, globs)
+        f, e = check(p, globs, notes)
         if f:
             findings.append(f)
         if e:
             errors.append(e)
 
     if as_json:
-        print(json.dumps({"findings": findings, "errors": errors}, ensure_ascii=False, indent=1))
+        out = {"findings": findings, "errors": errors}
+        if show_notes:
+            out["notes"] = notes
+        print(json.dumps(out, ensure_ascii=False, indent=1))
     else:
         for e in errors:
             print(e, file=sys.stderr)
         for f in findings:
-            print(f"{f['plist']}: {f['label']} shows as \"{f['shown_as']}\" in Login Items "
-                  f"(runs {f['executable']}) — point it at a named executable")
+            if f["kind"] == "tcc":
+                print(f"{f['plist']}: {f['label']} needs \"{f['tcc']}\" and its permission dialog "
+                      f"shows \"{f['shown_as']}\" (runs {f['executable']}) — run it from a named app bundle")
+            else:
+                print(f"{f['plist']}: {f['label']} shows as \"{f['shown_as']}\" in Login Items "
+                      f"(runs {f['executable']}) — point it at a named executable")
+        if show_notes:
+            for n in notes:
+                print(f"note: {n['label']}: a permission dialog would show \"{n['dialog_shows']}\" "
+                      f"(runs {n['executable']}); fine while it needs no privacy permission")
         if not quiet and not findings and not errors:
             print("launchd-name-lint: ok")
     if errors:

@@ -229,7 +229,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
   launchd_out="$(python3 -I "${FRAMEWORK_ROOT}/bin/launchd-name-lint" --quiet 2>/dev/null)"
   if [[ -n "${launchd_out}" ]]; then
     say "${launchd_out}"
-    say "[verify] launchd jobs run under a generic name — register them with launchd-job install"
+    say "[verify] launchd jobs run under a generic name — register them with launchd-job install (a job that needs a privacy permission: a named app bundle, rules/launchd-named-programs.md)"
     exit 4
   fi
 fi
