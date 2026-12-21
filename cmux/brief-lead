@@ -10,8 +10,12 @@
    부르지 않고 `escalate` 로 돌려준다(exit 3). 데스크는 그것을 `결정 필요`에 올린다. 부정·제외된 낱말
    ("push 는 하지 않음")과 이름 속 낱말("doc-scope-checker")은 넘는 것이 아니고, 배경 문장에만 나온
    낱말은 모델에게 알려 판단하게 한다.
-3. 아니면 도구 없는 비대화식 모델(claude -p --tools "")에 영역 절 전체(범위·권한표·결정 기록·교훈)와
-   질문을 주고 결정과 근거를 받는다. 결정문이 경계를 건드리면 escalate 로 낮춘다.
+3. 아니면 도구 없는 비대화식 모델(claude -p --tools "")에 영역 절(범위·권한표·시험·교훈 전부, 결정 기록은
+   일부)과 질문을 주고 결정과 근거를 받는다. 결정문이 경계를 건드리면 escalate 로 낮춘다.
+   결정 기록은 최근 BRIEF_LEAD_RECENT(기본 40)줄, 질문과 드문 낱말이 겹치는 옛 줄 BRIEF_LEAD_MATCHED(기본 40)줄,
+   그 줄들이 시각으로 인용한 줄과 그 줄을 되돌린 줄만 보낸다(lead_log_lines). 변하지 않는 부분을 앞에 둔다.
+   5시간 사용량이 BRIEF_LEAD_STOP_PCT(기본 80)% 이상이거나 15분 안에 한도 응답을 받았으면 모델을 부르지 않고
+   보류한다(exit 1: 담당 없이 권한표 적용). 모든 호출은 CALLS 에 입력 크기·사용량·오류와 함께 남는다.
 0. 영역 시험의 멈춤 조건(Trial 의 `Stop when`)을 Decision log 에서 직접 센다. 걸렸으면 모델을 부르지 않고
    거절한다(exit 2, 이유와 그때부터의 실제 단계). 데스크가 시험 단계를 기억으로 이어받지 않게 한다.
 4. 권한이 decide 이고 결과가 decide 면 그 영역의 Decision log 에 `by:lead` 한 줄을 더한다(`via:lead`).
@@ -21,9 +25,10 @@
 --dry-run 은 모델을 부르지 않고 경계 판정과 모델에 넘길 글만 보여 준다.
 종료 코드: 0 결정·권고·dry-run, 1 호출/입력 오류(담당 없이 권한표 적용), 2 권한·시험 거절, 3 사용자에게 넘김.
 시험용 재정의: BRIEF_AREAS, BRIEF_LOCAL(먼저 묻는 영역), BRIEF_LEAD_CMD(모델 대신 실행할 명령:
-표준 입력으로 글을 받고 JSON 을 낸다), BRIEF_LEAD_MODEL(기본 opus), BRIEF_LEAD_NOW(기록 시각 MM-DD HH:MM).
+표준 입력으로 글을 받고 JSON 을 낸다), BRIEF_LEAD_MODEL(기본 opus), BRIEF_LEAD_NOW(기록 시각 MM-DD HH:MM),
+BRIEF_LEAD_USAGE_FILE(5시간 사용량 기록, desk-eval 과 같은 token-usage.jsonl).
 """
-import datetime as dt, json, os, re, shlex, subprocess, sys, tempfile, time
+import datetime as dt, json, math, os, re, shlex, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
 AREAS = os.environ.get("BRIEF_AREAS") or os.path.join(HOME, ".config/cmux/orch-areas.md")
@@ -32,6 +37,23 @@ LOCAL = os.environ.get("BRIEF_LOCAL") or os.path.join(HOME, ".config/cmux/orch-l
 # 사용자가 고른 것은 `asked` 로 남는다.
 CALLS = os.environ.get("BRIEF_LEAD_CALLS") or os.path.join(HOME, ".local/share/cmux/lead-calls.jsonl")
 KINDS = ("place", "answer", "close", "commit", "rules")
+
+# 입력 줄이기와 한도 보류: 예전에는 호출마다 영역 절 전체(결정 기록 전부)를 보냈다.
+RECENT = int(os.environ.get("BRIEF_LEAD_RECENT", "40"))
+MATCHED = int(os.environ.get("BRIEF_LEAD_MATCHED", "40"))
+LOG_MAX_BYTES = int(os.environ.get("BRIEF_LEAD_LOG_MAX_BYTES", "60000"))
+# 5시간('Session') 사용량: desk-eval(check_usage)과 같은 기록. 없거나 낡았으면 보류하지 않는다 —
+# 입력이 작아진 호출 하나를 막는 것보다, 기록기가 멈췄을 때 담당이 조용히 꺼지는 쪽이 더 나쁘다.
+USAGE_FILE = os.environ.get("BRIEF_LEAD_USAGE_FILE") or os.path.join(HOME, ".local/state/cmux/token-usage.jsonl")
+STOP_PCT = float(os.environ.get("BRIEF_LEAD_STOP_PCT", "80"))
+USAGE_MAX_AGE = 700
+LIMIT_HOLD = 900  # 한도 응답을 받은 뒤 이만큼(초)은 다시 부르지 않는다
+LIMIT_RE = re.compile(r"\b429\b|rate[ _-]?limit|usage limit|limit reached|limit exceeded|exceeded .*limit|"
+                      r"hit your limit|too many requests", re.I)
+
+
+class LimitHit(RuntimeError):
+    """claude -p 가 429·사용량 한도를 알렸다."""
 
 # 어떤 권한표로도 영역 담당에게 넘어가지 않는 것(설계안 5.2, 데스크 정의의 Never·보안·바깥 일).
 # 보수적으로 잡는다: 잘못 걸리면 사용자에게 한 번 더 묻는 것으로 끝나고, 놓치면 넘지 말 선을 넘는다.
@@ -298,6 +320,7 @@ SYSTEM = """You are the area lead (영역 담당) for one work area on this mach
 judgment question that a working session asked the user. You decide it from the area profile alone.
 Rules:
 - Read the Decision log first. A logged decision by:user answers the question; follow it and cite it.
+  You see part of the log: the latest lines and older lines that share words with the question.
 - Never contradict a by:user line. A line with reversed_by is no longer in force.
 - Decide only what the Permissions table lets this kind decide, inside Scope.
 - Return verdict "escalate" when the question needs a new goal or scope the user never set, touches
@@ -316,15 +339,90 @@ SCHEMA = {"type": "object", "required": ["verdict", "decision", "reason"],
                          "based_on": {"type": "array", "items": {"type": "string"}}}}
 
 
+# ---------- 결정 기록 고르기 ----------
+TERM = re.compile(r"[0-9a-f]{7,40}\b|[A-Za-z][A-Za-z0-9_.\-/]{2,}|[가-힣]{2,}")
+PARTICLE = re.compile(r"(?:으로|에서|에게|까지|부터|하고|이나|처럼|보다|은|는|이|가|을|를|에|의|로|와|과|도|만)$")
+STAMP = re.compile(r"\b\d\d-\d\d \d\d:\d\d\b")
+
+
+def terms(text):
+    """낱말 집합: 영문·경로·커밋은 소문자로, 한글은 끝 조사 하나를 뗀다(두 글자 이상 남을 때)."""
+    out = set()
+    for t in TERM.findall(text):
+        if t[0] >= "가":
+            s = PARTICLE.sub("", t)
+            out.add(s if len(s) >= 2 else t)
+        else:
+            out.add(t.lower().strip(".-/"))
+    return out
+
+
+def lead_log_lines(log, question):
+    """(보낼 결정 기록 줄, 최근 몇 줄) — 원래 순서. 최근 RECENT 줄 + 질문과 드문 낱말이 겹치는 옛 줄 MATCHED 줄
+    + 질문이 시각으로 가리킨 줄 + 고른 줄이 시각으로 인용한 줄 + 고른 줄을 되돌린 뒤의 줄. LOG_MAX_BYTES 를 넘으면
+    점수가 낮은 옛 줄부터 뺀다. 드묾(idf)은 줄 수 대비 그 낱말이 나온 줄 수: 흔한 낱말은 점수가 거의 없다."""
+    n = len(log)
+    recent = set(range(max(0, n - RECENT), n))
+    toks = [terms(l[14:]) for l in log]  # 시각 뒤만: kind·by 칸도 흔한 낱말이라 점수에 거의 안 든다
+    df = {}
+    for ts in toks:
+        for t in ts:
+            df[t] = df.get(t, 0) + 1
+    q = terms(question)
+    # 이름(shared-tree-check, agent-scout, 3e75d6b, cmux/brief)은 일반 낱말보다 두 배: 한 번 겹쳐도 같은 일이다
+    idf = {t: math.log(n / df[t]) * (2 if re.search(r"[-_/.]|\d", t) else 1)
+           for t in q if t in df and df[t] <= max(2, n // 10)}
+    score = {i: sum(idf.get(t, 0) for t in toks[i]) for i in range(n) if i not in recent}
+    # 드문 낱말 하나(줄의 5% 이하에 나온 것)만큼은 겹쳐야 한다: 흔한 낱말 하나가 맞은 줄까지 끌어오지 않게
+    floor = math.log(max(n, 2) / max(2, n // 20)) if n > 40 else 0.01
+    best = sorted((i for i, s in score.items() if s >= floor), key=lambda i: -score[i])[:MATCHED]
+    stamp_at = {l[2:13]: i for i, l in enumerate(log)}
+    pick = recent | set(best) | {stamp_at[s] for s in STAMP.findall(question) if s in stamp_at}
+    for i in sorted(pick):  # 한 번만 따라간다: 인용한 줄, 되돌린 줄
+        pick |= {stamp_at[s] for s in STAMP.findall(log[i][14:]) if s in stamp_at and stamp_at[s] < i}
+        st = log[i][2:13]
+        pick |= {j for j in range(i + 1, n) if st in log[j][14:] and UNDO.search(log[j])}
+    drop = sorted((i for i in pick if i not in recent), key=lambda i: score.get(i, 0))
+    size = sum(len(log[i].encode()) + 1 for i in pick)
+    while size > LOG_MAX_BYTES and drop:
+        i = drop.pop(0)
+        pick.discard(i)
+        size -= len(log[i].encode()) + 1
+    return [log[i] for i in sorted(pick)], len(recent)
+
+
+def split_profile(section):
+    """(고정 부분, 결정 기록 줄들) — 고정 부분은 결정 기록을 뺀 절 전체(제목·Scope·Permissions·Trial·Lessons)."""
+    fixed, log, on = [], [], False
+    for l in section.splitlines():
+        if l.startswith("### "):
+            on = l.startswith("### Decision log")
+            if on:
+                continue
+        if on:
+            if LOG_LINE.match(l):
+                log.append(l)
+        else:
+            fixed.append(l)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(fixed)).strip(), log
+
+
 def prompt_for(title, section, kind, level, question, ref, soft=()):
+    """(모델에 넘길 글, 보낸 결정 기록 줄 수, 전체 줄 수). 변하지 않는 부분(영역 계약)을 앞에, 결정 기록·질문을 뒤에."""
     note = ""
     if soft:
         note = ("\nBoundary words in the background of the question (not in what is asked): "
                 + ", ".join(f"{w} ({c})" for c, w in soft)
                 + ". If the action you decide does any of these, return escalate.\n")
-    return (f"Area: {title}\nKind: {kind} (permission: {level})\nAsked by session: {ref or '-'}\n\n"
-            f"--- area profile ---\n{section.strip()}\n--- end of profile ---\n\n"
+    fixed, log = split_profile(section)
+    lines, r = lead_log_lines(log, question)
+    text = (f"Area: {title}\n\n--- area profile ---\n{fixed}\n--- end of profile ---\n\n"
+            f"--- Decision log: {len(lines)} of {len(log)} lines, oldest first (the last {r}, older lines that share "
+            f"words with the question, lines these cite, and lines that undid them) ---\n"
+            + "".join(l + "\n" for l in lines)
+            + f"--- end of decision log ---\n\nKind: {kind} (permission: {level})\nAsked by session: {ref or '-'}\n\n"
             f"Question the session asked the user:\n{question.strip()}\n{note}")
+    return text, len(lines), len(log)
 
 
 def model_error_text(raw: str) -> str:
@@ -359,8 +457,48 @@ def model_failure(stdout: str, stderr: str, code: int, label: str) -> RuntimeErr
     return RuntimeError(f"{label} 호출 실패(CLI exit {code}): {one_line(detail, 700)}{hint}")
 
 
+LAST = {}  # 마지막 모델 호출의 사용량(note_call 이 기록한다)
+
+
+def five_hour_used(now=None):
+    """가장 새 5시간('Session') 사용량 %, USAGE_MAX_AGE 보다 낡았거나 없으면 None (desk-eval 과 같은 규칙)."""
+    now = now or time.time()
+    used = None
+    try:
+        for line in open(USAGE_FILE):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("label") == "Session" and now - r.get("t", 0) <= USAGE_MAX_AGE:
+                used = r.get("used")
+    except OSError:
+        return None
+    return used
+
+
+def hold_reason(now=None):
+    """모델을 부르지 않을 이유, 없으면 None: 5시간 사용량이 STOP_PCT 이상, 또는 LIMIT_HOLD 안의 한도 응답."""
+    now = now or time.time()
+    used = five_hour_used(now)
+    if isinstance(used, (int, float)) and used >= STOP_PCT:
+        return f"5시간 사용량 {used:g}% ≥ {STOP_PCT:g}%"
+    try:
+        for line in open(CALLS):
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(c, dict) and c.get("limit") and now - c.get("at", 0) < LIMIT_HOLD:
+                return f"{int((now - c['at']) // 60)}분 전 한도 응답(그 뒤 {LIMIT_HOLD // 60}분은 부르지 않음)"
+    except OSError:
+        pass
+    return None
+
+
 def run_model(prompt: str) -> dict:
     """Call the configured CLI and surface its actual failure reason."""
+    LAST.clear()
     cmd = os.environ.get("BRIEF_LEAD_CMD")
     env = {k: v for k, v in os.environ.items() if not k.startswith("CMUX_")}  # pane 의 에이전트로 잡히지 않게
     if cmd:
@@ -383,8 +521,15 @@ def run_model(prompt: str) -> dict:
     except ValueError:
         envelope = None
     reported_error = isinstance(envelope, dict) and envelope.get("is_error") is True
+    if isinstance(envelope, dict) and isinstance(envelope.get("usage"), dict):
+        u = envelope["usage"]
+        LAST["usage"] = {k: u[k] for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+                                           "output_tokens") if isinstance(u.get(k), int)}
     if p.returncode != 0 or reported_error:
-        raise model_failure(p.stdout, p.stderr, p.returncode, label)
+        err = model_failure(p.stdout, p.stderr, p.returncode, label)
+        if LIMIT_RE.search(f"{p.stderr} {model_error_text(p.stdout)}"):
+            raise LimitHit(str(err))
+        raise err
     return parse_reply(p.stdout)
 
 
@@ -438,14 +583,20 @@ def append_log(path, key, line):
 
 
 def note_call(res):
-    """호출 한 건을 CALLS 에 한 줄로 남긴다(곁기록: 실패해도 호출 결과는 그대로)."""
+    """호출 한 건을 CALLS 에 한 줄로 남긴다(곁기록: 실패해도 호출 결과는 그대로).
+    모델에 넘긴 글은 남기지 않고 크기만: in_bytes, log_lines [보낸 줄, 전체 줄], usage(토큰), error, limit."""
+    row = {"at": int(time.time()), "panel": os.environ.get("CMUX_PANEL_ID", ""),
+           "area": res["area"], "kind": res["kind"], "verdict": res["verdict"],
+           "question": one_line(res["question"], 300), "ref": res.get("ref", "")}
+    for k in ("in_bytes", "log_lines", "model", "secs", "error", "limit"):
+        if res.get(k) not in (None, ""):
+            row[k] = res[k]
+    if LAST.get("usage"):
+        row["usage"] = LAST["usage"]
     try:
         os.makedirs(os.path.dirname(CALLS), exist_ok=True)
         with open(CALLS, "a") as f:
-            f.write(json.dumps({"at": int(time.time()), "panel": os.environ.get("CMUX_PANEL_ID", ""),
-                                "area": res["area"], "kind": res["kind"], "verdict": res["verdict"],
-                                "question": one_line(res["question"], 300), "ref": res.get("ref", "")},
-                               ensure_ascii=False) + "\n")
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
     except OSError as e:
         print(f"brief lead: 호출 기록을 못 남김({e})", file=sys.stderr)
 
@@ -532,16 +683,31 @@ def main(argv):
         res.update(verdict="escalate", hits=hits,
                    reason="묻는 일이 영역 담당에게 넘어가지 않는 경계를 넘는다 — 데스크가 `결정 필요`에 올린다")
         return out(3)
-    prompt = prompt_for(title, section, kind, level, question, opts.get("ref"), mentions)
+    prompt, sent, total = prompt_for(title, section, kind, level, question, opts.get("ref"), mentions)
+    res.update(in_bytes=len(prompt.encode()) + len(SYSTEM.encode()), log_lines=[sent, total])
     if "dry-run" in flags:
         res.update(verdict="dry-run", prompt=prompt)
         return out(0)
+    held = hold_reason()
+    if held:
+        res.update(verdict="held", error=held)
+        note_call(res)
+        print(f"영역 담당 보류(모델 안 부름): {held}", file=sys.stderr)
+        print("종료 코드 1: 영역 담당 없이 기존 권한표를 적용하세요.", file=sys.stderr)
+        return 1
+    if not os.environ.get("BRIEF_LEAD_CMD"):
+        res["model"] = os.environ.get("BRIEF_LEAD_MODEL", "opus")
+    t0 = time.time()
     try:
         r = run_model(prompt)
     except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError) as e:
+        res.update(verdict="error", error=one_line(str(e), 300), secs=round(time.time() - t0, 1),
+                   limit=isinstance(e, LimitHit) or None)
+        note_call(res)
         print(f"영역 담당 호출 실패: {e}", file=sys.stderr)
         print("종료 코드 1: 영역 담당 없이 기존 권한표를 적용하세요.", file=sys.stderr)
         return 1
+    res["secs"] = round(time.time() - t0, 1)
     res.update(decision=one_line(r["decision"]), reason=one_line(r.get("reason", "")),
                based_on=[one_line(b, 160) for b in (r.get("based_on") or [])][:5])
     if r["verdict"] == "escalate":

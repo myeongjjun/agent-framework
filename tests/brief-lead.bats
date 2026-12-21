@@ -8,6 +8,7 @@ LEAD="$BATS_TEST_DIRNAME/../cmux/brief-lead"
 setup() {
   export BRIEF_AREAS="$BATS_TEST_TMPDIR/orch-areas.md" BRIEF_LOCAL="$BATS_TEST_TMPDIR/orch-local.md"
   export BRIEF_LEAD_CALLS="$BATS_TEST_TMPDIR/lead-calls.jsonl" BRIEF_LEAD_NOW="11-24 10:00" CALLED="$BATS_TEST_TMPDIR/called" PROMPT="$BATS_TEST_TMPDIR/prompt"
+  export BRIEF_LEAD_USAGE_FILE="$BATS_TEST_TMPDIR/token-usage.jsonl"
   cat >"$BRIEF_AREAS" <<'EOF'
 # orch area profiles
 
@@ -60,7 +61,7 @@ fake() {
   cat >"$BATS_TEST_TMPDIR/model" <<EOF
 #!/bin/sh
 touch "$CALLED"; cat >"$PROMPT"
-python3 -c 'import json,sys; print(json.dumps({"type":"result","result":"","structured_output":json.load(open(sys.argv[1]))}))' "$BATS_TEST_TMPDIR/reply"
+python3 -c 'import json,sys; print(json.dumps({"type":"result","result":"","structured_output":json.load(open(sys.argv[1])),"usage":{"input_tokens":5,"cache_creation_input_tokens":1200,"cache_read_input_tokens":3000,"output_tokens":80}}))' "$BATS_TEST_TMPDIR/reply"
 EOF
   chmod +x "$BATS_TEST_TMPDIR/model"
   export BRIEF_LEAD_CMD="$BATS_TEST_TMPDIR/model"
@@ -87,7 +88,7 @@ lead_lines() { grep -c '| by:lead |' "$BRIEF_AREAS" || true; }
   [ -n "$output" ]
 }
 
-@test "decide: the model gets the whole area profile with the decision log, not other areas" {
+@test "decide: the model gets the area profile and its decision log, not other areas" {
   "$LEAD" A "질문" >/dev/null
   grep -q 'by:user | 스킬 description 은 영어로 둔다' "$PROMPT"
   grep -q '^| answer | decide |' "$PROMPT"
@@ -411,4 +412,117 @@ PY
 @test "trial: no Stage line means no trial check" {
   run "$LEAD" B "질문" --kind place
   [[ "$output" != *"시험 멈춤"* ]] || false
+}
+
+# ---------- trimmed input, call log, hold on limit ----------
+
+# filler <n>: n plain Decision log lines in area A, dated 11-01 .. (one per minute).
+filler() {
+  python3 - "$BRIEF_AREAS" "$1" <<'PY'
+import sys
+p, n = sys.argv[1], int(sys.argv[2])
+s = open(p).read()
+i = s.index("### Lessons")
+lines = "".join(f"- 11-01 {h:02d}:{mi:02d} | place | by:desk | 평범한 배치 {k} 번째 세션을 띄움 | ref:filler-{k}\n"
+                for k, (h, mi) in enumerate((x // 60, x % 60) for x in range(n)))
+open(p, "w").write(s[:i].rstrip("\n") + "\n" + lines + "\n" + s[i:])
+PY
+}
+
+@test "trimmed input: the fixed profile comes first, then the last N log lines and old lines that share rare words" {
+  log_add "- 11-02 09:00 | rules | by:user | quux-widget 는 로컬에만 둔다 | ref:q1"
+  log_add "- 11-02 09:05 | answer | by:desk | 오래된 다른 일을 정함 | ref:z1"
+  filler 80
+  log_add "- 11-24 09:00 | place | by:desk | 최근 배치 | ref:recent"
+  BRIEF_LEAD_RECENT=5 "$LEAD" A "quux-widget 을 공유 저장소로 옮길까요?" >/dev/null
+  grep -q 'by:user | quux-widget 는 로컬에만 둔다' "$PROMPT"
+  ! grep -q '오래된 다른 일을 정함' "$PROMPT" || false
+  ! grep -q '평범한 배치 3 번째' "$PROMPT" || false
+  grep -q '최근 배치' "$PROMPT"
+  grep -q '^--- Decision log: [0-9]* of 84 lines' "$PROMPT"
+  # stable part before the log, kind and question after it
+  [ "$(grep -n '^| answer | decide |' "$PROMPT" | cut -d: -f1)" -lt "$(grep -n '^--- Decision log' "$PROMPT" | cut -d: -f1)" ]
+  [ "$(grep -n '^Kind: answer' "$PROMPT" | cut -d: -f1)" -gt "$(grep -n '^--- end of decision log' "$PROMPT" | cut -d: -f1)" ]
+}
+
+@test "trimmed input: a kept line brings the line it cites and the later line that undid it" {
+  log_add "- 11-02 09:00 | rules | by:user | 첫 결정 | ref:a"
+  log_add "- 11-02 09:10 | rules | by:user | quux-widget 는 11-02 09:00 결정을 따른다 | ref:b"
+  log_add "- 11-02 09:20 | rules | by:user | 11-02 09:10 결정을 되돌림 | ref:c"
+  filler 80
+  BRIEF_LEAD_RECENT=5 "$LEAD" A "quux-widget 을 어떻게 둘까요?" >/dev/null
+  grep -q '| 첫 결정 |' "$PROMPT"
+  grep -q '11-02 09:10 결정을 되돌림' "$PROMPT"
+}
+
+@test "trimmed input: the log part stays under its byte cap, recent lines first" {
+  filler 80
+  BRIEF_LEAD_RECENT=10 BRIEF_LEAD_LOG_MAX_BYTES=2000 "$LEAD" A "평범한 배치를 어떻게 할까요?" >/dev/null
+  n=$(sed -n '/^--- Decision log/,/^--- end of decision log/p' "$PROMPT" | grep -c '^- ')
+  [ "$n" -eq 10 ]
+}
+
+@test "call log: input size, log lines and token usage, but no profile text" {
+  run "$LEAD" A "질문" --ref r1
+  [ "$status" -eq 0 ]
+  python3 - "$BRIEF_LEAD_CALLS" "$PROMPT" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1, rows
+r = rows[0]
+assert r["verdict"] == "decide" and r["ref"] == "r1"
+assert r["in_bytes"] > len(open(sys.argv[2], "rb").read()), r
+assert r["log_lines"] == [1, 1], r
+assert r["usage"] == {"input_tokens": 5, "cache_creation_input_tokens": 1200, "cache_read_input_tokens": 3000, "output_tokens": 80}, r
+assert "secs" in r and "error" not in r
+raw = open(sys.argv[1]).read()
+assert "Covers" not in raw and "스킬 description 은 영어로" not in raw
+PY
+}
+
+@test "call log: a failed call is logged with its error and exits 1" {
+  printf '#!/bin/sh\ncat >/dev/null; echo "boom" >&2; exit 4\n' >"$BATS_TEST_TMPDIR/model"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"기존 권한표"* ]] || false
+  grep -q '"verdict": "error"' "$BRIEF_LEAD_CALLS"
+  grep -q 'boom' "$BRIEF_LEAD_CALLS"
+  ! grep -q '"limit"' "$BRIEF_LEAD_CALLS" || false
+  [ "$(lead_lines)" -eq 0 ]
+}
+
+@test "hold: 5-hour usage at the stop line holds the call without the model, exit 1" {
+  now=$(date +%s)
+  echo "{\"t\": $now, \"label\": \"Session\", \"used\": 85.0}" >"$BRIEF_LEAD_USAGE_FILE"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 1 ]
+  [ ! -e "$CALLED" ]
+  [[ "$output" == *"보류"* ]] || false
+  [[ "$output" == *"기존 권한표"* ]] || false
+  grep -q '"verdict": "held"' "$BRIEF_LEAD_CALLS"
+  [ "$(lead_lines)" -eq 0 ]
+}
+
+@test "hold: usage under the line, stale or missing does not hold" {
+  now=$(date +%s)
+  echo "{\"t\": $now, \"label\": \"Session\", \"used\": 40.0}" >"$BRIEF_LEAD_USAGE_FILE"
+  run "$LEAD" A "질문"; [ "$status" -eq 0 ]
+  echo "{\"t\": $((now - 3600)), \"label\": \"Session\", \"used\": 99.0}" >"$BRIEF_LEAD_USAGE_FILE"
+  run "$LEAD" A "질문"; [ "$status" -eq 0 ]
+  rm -f "$BRIEF_LEAD_USAGE_FILE"
+  run "$LEAD" A "질문"; [ "$status" -eq 0 ]
+  BRIEF_LEAD_STOP_PCT=30 run "$LEAD" A "질문"; [ "$status" -eq 0 ]
+}
+
+@test "hold: a usage-limit reply is logged as limit and holds the next call without the model" {
+  printf '#!/bin/sh\ncat >/dev/null; echo "{\\"is_error\\":true,\\"result\\":\\"Claude AI usage limit reached\\"}"; exit 1\n' >"$BATS_TEST_TMPDIR/model"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 1 ]
+  grep -q '"limit": true' "$BRIEF_LEAD_CALLS"
+  fake '{"verdict":"decide","decision":"x","reason":"y"}'
+  rm -f "$CALLED"
+  run "$LEAD" A "질문"
+  [ "$status" -eq 1 ]
+  [ ! -e "$CALLED" ]
+  [[ "$output" == *"한도 응답"* ]] || false
 }

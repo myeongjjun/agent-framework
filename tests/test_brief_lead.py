@@ -24,6 +24,7 @@ def lead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     monkeypatch.setattr(mod, "AREAS", str(areas))
     monkeypatch.setattr(mod, "LOCAL", str(tmp_path / "local.md"))
     monkeypatch.setattr(mod, "CALLS", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setattr(mod, "USAGE_FILE", str(tmp_path / "token-usage.jsonl"))
     for key in ("BRIEF_LEAD_CMD", "BRIEF_LEAD_MODEL", "BRIEF_LEAD_TIMEOUT", "CODEX_SANDBOX"):
         monkeypatch.delenv(key, raising=False)
     return mod
@@ -57,7 +58,10 @@ def test_auth_error_after_metadata_is_reported_without_decision(
     assert "기존 권한표" in out.err
     assert "padding" not in out.err
     assert Path(lead.AREAS).read_text() == before
-    assert not Path(lead.CALLS).exists()
+    rows = [json.loads(l) for l in Path(lead.CALLS).read_text().splitlines()]
+    assert [r["verdict"] for r in rows] == ["error"]
+    assert "Not logged in" in rows[0]["error"] and "limit" not in rows[0]
+    assert "padding" not in Path(lead.CALLS).read_text()
 
 
 @pytest.mark.parametrize(("stdout", "stderr", "expected"), [
@@ -117,3 +121,12 @@ def test_malformed_success_still_fails(lead: types.ModuleType,
     response(monkeypatch, lead, "not JSON", code=0)
     with pytest.raises(RuntimeError, match="JSON"):
         lead.run_model("question")
+
+
+def test_limit_reply_raises_limit_hit(lead: types.ModuleType,
+                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    response(monkeypatch, lead, json.dumps({"is_error": True, "result": "API Error: 429 Too Many Requests",
+                                            "usage": {"input_tokens": 3, "output_tokens": 0}}), code=1)
+    with pytest.raises(lead.LimitHit):
+        lead.run_model("question")
+    assert lead.LAST["usage"] == {"input_tokens": 3, "output_tokens": 0}
