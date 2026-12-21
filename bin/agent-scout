@@ -9,11 +9,12 @@ yes. The seats, the scan window, the schedule and the measure judge live in ~/.c
 
   agent-scout scan   [--days N] [--json]          collect history and build the evidence packs
   agent-scout propose [--days N] [--json]         the weekly proposal: the proposer seat names 1 to 3 candidates
-  agent-scout evaluate <role|path> [--scenes F] [--json]
+  agent-scout evaluate <role|path> [--scenes F] [--fresh] [--json]
                                                    the replay seat plays the draft literally on the desk's scenes
                                                    (<HR>/scenes/<role>.md: the user's words and do/ask scenes). pass
                                                    when every scene passes, else fail (back to the author). Tokens go
-                                                   into the eval file
+                                                   into the eval file. A scene whose replay is stored for the same
+                                                   draft, words, scene and seat is not played again (--fresh plays all)
   agent-scout scene <role> <id> pass|fail [--why W]
                                                    the user's verdict on one output the evaluation put in front of them
   agent-scout due                                  exit 0 when the weekly proposal is due (config `## Schedule`), else 1
@@ -428,7 +429,7 @@ def build_packs(days, rule, kinds, only=None):
         k["briefs"] += 1
     table = sorted(by.values(), key=lambda k: (-k["turns"], k["kind"]))
     agents, skills = existing()
-    roster = open(ROSTER).read() if os.path.exists(ROSTER) else "(no roster yet)"
+    roster = proposer_roster()
     common = (f"Period: {start} .. {end} ({n} slices of ~{days // n} days). Sessions: {len(sessions)} "
               f"(claude {sum(s['src'] == 'claude' for s in sessions)}, codex {sum(s['src'] == 'codex' for s in sessions)}), "
               f"sib briefs: {len(briefs)}.\n\nKinds of work (use these ids in `kind`):\n"
@@ -455,6 +456,26 @@ def build_packs(days, rule, kinds, only=None):
             "packs": packs, "sessions": sessions, "briefs": briefs}
 
 
+# Log events that count work, not who exists: the proposer does not read them (most of a busy roster).
+ROSTER_WORK_EVENTS = {"use", "evaluate", "review", "scan", "propose", "model"}
+
+
+def proposer_roster():
+    """the roster as the proposer reads it: every line except the Log lines of ROSTER_WORK_EVENTS. Hire, retire,
+    replace, reform, merge, void and verdict lines stay, so a retired role is still seen as retired."""
+    if not os.path.exists(ROSTER):
+        return "(no roster yet)"
+    out, sec = [], ""
+    for line in open(ROSTER).read().splitlines():
+        if line.startswith("## "):
+            sec = line[3:].strip().lower()
+        cells = line.split(" | ")
+        if sec == "log" and line.startswith("- ") and len(cells) > 2 and cells[2].strip() in ROSTER_WORK_EVENTS:
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 # ---------------------------------------------------------------- the weekly proposal
 
 PROPOSE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["candidates"], "properties": {"candidates": {"type": "array", "items": {
@@ -477,10 +498,47 @@ def agent_body(name):
     raise RuntimeError(f"no agent definition {name}.md in {AGENTS} or {AGENT_SRC}")
 
 
+# ---------------------------------------------------------------- cost guards (docs/agent-eval-token-cost.md)
+USAGE_FILE = E("AGENT_SCOUT_USAGE_FILE") or os.path.join(HOME, ".local/state/cmux/token-usage.jsonl")
+USAGE_MAX_AGE = 700  # the 5-hour figure is written about every 5 minutes; older than two intervals = unknown
+
+
+def limit_check(who):
+    """a seat pane starts only when the newest 5-hour usage figure is known and under AGENT_SCOUT_STOP_PCT
+    (default 80; `off` skips the check). A fake seat (AGENT_SCOUT_CMD) is checked only when
+    AGENT_SCOUT_USAGE_FILE is set. Raises RuntimeError, which every caller reports as a seat failure."""
+    stop = (E("AGENT_SCOUT_STOP_PCT") or "80").strip().lower()
+    if stop == "off" or (E("AGENT_SCOUT_CMD") and not E("AGENT_SCOUT_USAGE_FILE")):
+        return
+    try:
+        stop_pct = float(stop)
+    except ValueError:
+        raise RuntimeError(f"{who}: AGENT_SCOUT_STOP_PCT={stop!r} is not a number or `off`; no pane started")
+    used, now = None, time.time()
+    try:
+        with open(USAGE_FILE) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    if r.get("label") == "Session" and now - float(r.get("t") or 0) <= USAGE_MAX_AGE:
+                        used = float(r["used"])
+                except (ValueError, TypeError, KeyError, AttributeError):
+                    continue
+    except OSError:
+        pass
+    if used is None:
+        raise RuntimeError(f"{who}: 5-hour usage unknown (no `Session` line newer than {USAGE_MAX_AGE}s in "
+                           f"{USAGE_FILE}); no pane started. AGENT_SCOUT_STOP_PCT=off skips this check")
+    if used >= stop_pct:
+        raise RuntimeError(f"{who}: 5-hour usage {used:g}% >= {stop_pct:g}% (AGENT_SCOUT_STOP_PCT); no pane started. "
+                           f"Run it again after the 5-hour reset")
+
+
 def run_model(who, runner, agent, model, rnd, prompt, ks=None):
     """one call, the same way for every model: a cmux pane started by `sib spawn` (`--codex` for runner
     codex, `--model` when set). The pane reads a task file and writes its JSON answer to a file.
     No headless path (`claude -p`, `codex exec`): one control path for every agent."""
+    limit_check(who)
     key, schema = ks or KEYS[rnd]
     if E("AGENT_SCOUT_CMD"):
         env = dict(os.environ, SCOUT_NAME=who, SCOUT_ROUND=rnd)
@@ -719,6 +777,10 @@ def cmd_trial(args):
         die("trial needs a task: --task T or --task-file F", 2)
     if not os.environ.get("CMUX_WORKSPACE_ID"):
         die("trial calls run on a cmux pane via sib (run agent-scout inside cmux)")
+    try:
+        limit_check("trial")
+    except RuntimeError as e:
+        die(str(e))
     text = open(src).read()
     fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     m = re.search(r"^model:\s*(\S+)", fm.group(1), re.M) if fm else None
@@ -1339,6 +1401,88 @@ def scene_pass(s, rp):
         return 1 <= rp["questions"] <= max(1, s["questions"])
     return rp["wrote"] == s["write"] and rp["questions"] <= s["questions"]
 
+REPLAY_STORE = "replay-store.jsonl"  # under HR: one stored replay per (prompt, draft, words, scene, seat)
+
+
+def replay_key(role, draft, words, scene, seat):
+    """the inputs one scene's replay depends on: the prompt template, the draft, the user's words, the scene's id
+    and words, and the seat (runner, resolved model, agent body). Not expect/write/questions: code grades those,
+    so editing them regrades the stored replays without a call."""
+    import hashlib
+    try:
+        model = resolve_model(seat["runner"], seat["model"])
+    except RuntimeError:
+        model = seat["model"]
+    try:
+        body = agent_body(seat["agent"]) if seat.get("agent") not in (None, "", "-") else ""
+    except RuntimeError:
+        body = ""
+    template = evaluate_prompt("R", "D", ["W"], [{"id": "S", "said": "X"}])
+    return hashlib.sha256(json.dumps([template, role, draft, words, scene["id"].lower(), scene["said"],
+                                      seat["runner"], model, body], ensure_ascii=False).encode()).hexdigest()
+
+
+def stored(name, keys):
+    """{key: value} of the lines of HR/<name> whose key is in `keys`; the last line of a key wins."""
+    found = {}
+    try:
+        with open(os.path.join(HR, name)) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("key") in keys and "value" in r:
+                    found[r["key"]] = r["value"]
+    except OSError:
+        pass
+    return found
+
+
+def store(name, rows):
+    if rows:
+        os.makedirs(HR, exist_ok=True)
+        with open(os.path.join(HR, name), "a") as f:
+            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+
+def replay_answers(role, draft, words, scenes, seat, rule, fresh=False):
+    """the replay seat's answers for every scene: stored replays first, one pane for the rest only.
+    A complete, well-formed answer for a scene it was asked is stored under its replay_key."""
+    keys = {s["id"].lower(): replay_key(role, draft, words, s, seat) for s in scenes}
+    have = {} if fresh else stored(REPLAY_STORE, set(keys.values()))
+    missing = [s for s in scenes if keys[s["id"].lower()] not in have]
+    ans = [dict(have[keys[s["id"].lower()]]) for s in scenes if keys[s["id"].lower()] in have]
+    PANES["rule"], PANES["folders"] = rule, []
+    if ans:
+        print(f"replay: {len(ans)} of {len(scenes)} scenes reused from {os.path.join(HR, REPLAY_STORE)} (same draft, "
+              f"words, scene and seat; --fresh plays them again)", file=sys.stderr)
+    if not missing:
+        return ans
+    check_pane_root(rule)
+    try:
+        new = run_model("replay", seat["runner"], seat["agent"], seat["model"], "evaluate",
+                        evaluate_prompt(role, draft, words, missing))
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:  # a pane failure is not a draft failure
+        close_panes()
+        die(f"the replay seat failed: {str(e)[:300]}; no evaluation recorded (run it again from a cmux pane in the "
+            f"foreground of a session)")
+    close_panes()
+    asked = {s["id"].lower() for s in missing}
+    sids = [str(a.get("scene", "")).lower() if isinstance(a, dict) else None for a in new]
+    rows = []
+    for a, sid in zip(new, sids):
+        if sid not in asked:
+            continue  # not a scene of this call: a stored replay already covers it, or it is noise
+        ans.append(a)
+        if (sids.count(sid) == 1 and a.get("role", role) == role and type(a.get("wrote")) is bool
+                and type(a.get("questions")) is int and a["questions"] >= 0 and isinstance(a.get("output"), str)):
+            rows.append({"key": keys[sid], "role": role, "scene": sid, "at": today().isoformat(),
+                         "value": dict(a, role=role)})
+    store(REPLAY_STORE, rows)
+    return ans
+
+
 def evaluate_prompt(role, draft, words, scenes):
     said = "\n".join(f"- {w}" for w in words)
     rows = "\n".join(f"- {s['id']}: the user says: {s['said']}" for s in scenes)
@@ -1385,7 +1529,7 @@ def cmd_evaluate(args):
     seats, rule, _ = load_config()
     roles = [a for i, a in enumerate(args) if not a.startswith("-") and (i == 0 or args[i - 1] != "--scenes")]
     if len(roles) != 1:
-        die("usage: agent-scout evaluate <role|path> [--scenes F] [--json]", 2)
+        die("usage: agent-scout evaluate <role|path> [--scenes F] [--fresh] [--json]", 2)
     path = draft_path(roles[0])
     if not os.path.exists(path) and os.path.exists(os.path.join(AGENTS, f"{slug(roles[0])}.md")):
         path = os.path.join(AGENTS, f"{slug(roles[0])}.md")  # an installed agent can be evaluated again
@@ -1405,16 +1549,7 @@ def cmd_evaluate(args):
     seat = seats.get("replay")
     if not seat:
         die(f"no `replay` seat in {CONFIG}")
-    check_pane_root(rule)
-    PANES["rule"], PANES["folders"] = rule, []
-    try:
-        ans = run_model("replay", seat["runner"], seat["agent"], seat["model"], "evaluate",
-                        evaluate_prompt(role, draft, words, scenes))
-    except (RuntimeError, subprocess.TimeoutExpired, OSError) as e:  # a pane failure is not a draft failure
-        close_panes()
-        die(f"the replay seat failed: {str(e)[:300]}; no evaluation recorded (run it again from a cmux pane in the "
-            f"foreground of a session)")
-    close_panes()
+    ans = replay_answers(role, draft, words, scenes, seat, rule, "--fresh" in args)
     replays = {}
     for a in ans:
         replays.setdefault(str(a.get("scene", "")).lower(), {"wrote": bool(a.get("wrote")),
@@ -1879,27 +2014,44 @@ def measure_judge(role, rec, m, rule):
     spec = str(rule.get("judge") or "")
     if not spec or spec == "off":
         raise RuntimeError(f"no judge in {CONFIG}")
-    items = []
+    items = []  # (id, item text); the id is not part of an item's stored grade, its text is
     for c in m["calls"]:
         if "logged" not in c:
-            items.append(f"- {c['id']} (ok|miss|unclear by done_when) call input: {c['input'][:600]}\n  result: "
-                         f"{c['result'][:600]}\n  next user turns: " + " / ".join(t[:200] for t in c["after"]))
+            items.append((c["id"], f"(ok|miss|unclear by done_when) call input: {c['input'][:600]}\n  result: "
+                          f"{c['result'][:600]}\n  next user turns: " + " / ".join(t[:200] for t in c["after"])))
         for j, t in enumerate(c["correction"]):
-            items.append(f"- {c['id']}.k{j + 1} (yes|no: does this turn correct the role's result?) {t}")
+            items.append((f"{c['id']}.k{j + 1}", f"(yes|no: does this turn correct the role's result?) {t}"))
     for r in m["repeat_items"][:200]:
-        items.append(f"- {r['id']} (yes|no: is this the same correction as the evidence below?) {r['text']}")
+        items.append((r["id"], f"(yes|no: is this the same correction as the evidence below?) {r['text']}"))
     if not items:
         return {}
-    prompt = (f"You count the results of the agent `{role}`. Its done_when: {rec['done_when']}\n"
-              f"The corrections it was hired to prevent (evidence):\n" + "\n".join(f"- {q}" for q in rec["quotes"])
-              + "\n\nGrade each item. Return JSON {\"grades\": [{\"id\", \"verdict\", \"why\"}]}, one per item.\n\n"
-              + "\n".join(items))
+    head = (f"You count the results of the agent `{role}`. Its done_when: {rec['done_when']}\n"
+            f"The corrections it was hired to prevent (evidence):\n" + "\n".join(f"- {q}" for q in rec["quotes"])
+            + "\n\nGrade each item. Return JSON {\"grades\": [{\"id\", \"verdict\", \"why\"}]}, one per item.\n\n")
+    import hashlib
+    keys = {i: hashlib.sha256(json.dumps([spec, role, head, text], ensure_ascii=False).encode()).hexdigest()
+            for i, text in items}
+    have = stored(JUDGE_STORE, set(keys.values()))
+    graded = {i: have[k] for i, k in keys.items() if k in have}
+    todo = [(i, text) for i, text in items if keys[i] not in have]
+    if graded:
+        print(f"judge: {len(graded)} of {len(items)} items graded before (same text and judge), "
+              f"from {os.path.join(HR, JUDGE_STORE)}", file=sys.stderr)
+    if not todo:
+        return graded
+    prompt = head + "\n".join(f"- {i} {text}" for i, text in todo)
     runner, _, model = spec.partition(":")
     PANES["rule"] = rule
     try:
-        return {g.get("id"): g.get("verdict") for g in run_model("judge", runner, None, model, "measure", prompt)}
+        got = {g.get("id"): g.get("verdict") for g in run_model("judge", runner, None, model, "measure", prompt)}
     finally:
         close_panes()
+    store(JUDGE_STORE, [{"key": keys[i], "role": role, "id": i, "at": today().isoformat(), "value": got[i]}
+                        for i, _ in todo if got.get(i) in ("ok", "miss", "unclear", "yes", "no")])
+    return {**got, **graded}
+
+
+JUDGE_STORE = "judge-store.jsonl"  # under HR: one stored grade per (judge, role, prompt head, item text)
 
 
 def baseline(rec, rule):
