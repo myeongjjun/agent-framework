@@ -11,7 +11,9 @@ job its own launcher file named after the job, so the list shows that name.
       Read a rendered plist (any ProgramArguments, e.g. /bin/bash script arg).
       Write a launcher <launchers>/<NAME> that execs the original argv, point
       the job at that launcher alone, write <agents>/<Label>.plist and, unless
-      --no-load, reload it (launchctl bootout + bootstrap). NAME defaults to the
+      --no-load, reload it (launchctl bootout + bootstrap). When both files
+      already hold the same bytes it writes nothing and reloads nothing; it only
+      bootstraps a job that is not loaded. NAME defaults to the
       Label without a leading reverse-domain part ("com.", "org.", ...).
       --no-load writes the files only; the caller loads the job itself later.
       Prints "installed", "updated" or "unchanged" and the label and name.
@@ -129,18 +131,25 @@ def cmd_install(argv):
         print(f"would write {launcher}:\n{script}")
         print(f"would write {dest}:\n{body.decode()}")
         return 0
+    # Write and reload only on a change. A rewritten plist, even with the same
+    # bytes, makes macOS show its "background activity" notice again, and the
+    # callers run install on every sync.
     same = (launcher.is_file() and launcher.read_text() == script
+            and os.access(launcher, os.X_OK)
             and dest.is_file() and dest.read_bytes() == body)
     existed = dest.is_file()
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    launcher.write_text(script)
-    launcher.chmod(0o755)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(body)
+    if not same:
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        launcher.write_text(script)
+        launcher.chmod(0o755)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
     if load:
         domain = f"gui/{os.getuid()}"
-        launchctl("bootout", f"{domain}/{label}", check=False)
-        launchctl("bootstrap", domain, str(dest))
+        if not same:
+            launchctl("bootout", f"{domain}/{label}", check=False)
+        if not same or launchctl("print", f"{domain}/{label}", check=False).returncode != 0:
+            launchctl("bootstrap", domain, str(dest))
     state = "unchanged" if same else ("updated" if existed else "installed")
     print(f"{state} {label} as {name}{'' if load else ' (not loaded)'}")
     return 0

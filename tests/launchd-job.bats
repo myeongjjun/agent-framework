@@ -91,3 +91,51 @@ exe_of() {  # exe_of <plist>
   [ ! -e "$T/agents/com.example.widget.nightly.plist" ]
   [ ! -e "$T/launchers/example.widget.nightly" ]
 }
+
+fake_launchctl() {  # fake_launchctl <print-exit>: log every call to $T/calls
+  mkdir -p "$T/stub"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = print ] && exit %s\nexit 0\n' "$T" "$1" > "$T/stub/launchctl"
+  chmod +x "$T/stub/launchctl"
+  PATH="$T/stub:$PATH"
+}
+
+stamp() {  # stamp <file>...: size, mtime in ns and sha of each file
+  python3 -I -c 'import hashlib,os,sys
+for p in sys.argv[1:]: print(p, os.stat(p).st_mtime_ns, hashlib.sha256(open(p,"rb").read()).hexdigest())' "$@"
+}
+
+@test "a second install with the same input rewrites nothing and does not reload; a changed input does" {
+  fake_launchctl 0
+  plist="$T/agents/com.example.widget.nightly.plist" launcher="$T/launchers/example.widget.nightly"
+  python3 -I "$TOOL" install "$T/src/job.plist"
+  grep -q '^bootstrap ' "$T/calls"
+  touch -t 202001010000 "$plist" "$launcher"
+  before="$(stamp "$plist" "$launcher")"
+  : > "$T/calls"
+  run python3 -I "$TOOL" install "$T/src/job.plist"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "unchanged com.example.widget.nightly as example.widget.nightly" ]] || false
+  [ "$(stamp "$plist" "$launcher")" = "$before" ]
+  [ -z "$(grep -E '^(bootout|bootstrap) ' "$T/calls")" ]
+  run python3 -I "$TOOL" install "$T/src/job.plist" --no-load
+  [[ "$output" == unchanged* ]] || false
+  [ "$(stamp "$plist" "$launcher")" = "$before" ]
+
+  sed 's|<integer>3</integer>|<integer>4</integer>|' "$T/src/job.plist" > "$T/src/job4.plist"
+  : > "$T/calls"
+  run python3 -I "$TOOL" install "$T/src/job4.plist"
+  [[ "$output" == updated* ]] || false
+  [ "$(stamp "$plist" "$launcher")" != "$before" ]
+  grep -q '<integer>4</integer>' "$plist"
+  grep -q '^bootout ' "$T/calls"
+  grep -q '^bootstrap ' "$T/calls"
+}
+
+@test "an unchanged job that is not loaded is bootstrapped without a bootout" {
+  python3 -I "$TOOL" install "$T/src/job.plist" --no-load
+  fake_launchctl 113
+  run python3 -I "$TOOL" install "$T/src/job.plist"
+  [[ "$output" == unchanged* ]] || false
+  grep -q '^bootstrap ' "$T/calls"
+  [ -z "$(grep '^bootout ' "$T/calls")" ]
+}
