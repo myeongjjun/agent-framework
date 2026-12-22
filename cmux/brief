@@ -28,7 +28,7 @@
                             결정이 아닐 수 있어 남기지 않는다). 자세한 것은 `brief decided --help`.
   brief ask <질문> --option A --option B --recommendation A [--due YYYY-MM-DD] [--key K]
                             CMUX_PANEL_ID 의 열린 결정을 기록한다. --json <배열|-> 로 여러 질문을 한 번에 기록한다.
-                            --no-session 은 세션 없는 질문, --clear ID... 는 해결된 질문 해제(ID 없이는 오류, pane 전부는
+                            --no-session 은 세션 없는 질문(기한을 안 적으면 오늘, 미룰 질문은 brief backlog add), --clear ID... 는 해결된 질문 해제(ID 없이는 오류, pane 전부는
                             --clear --panel <panel>). --list [--key K] 는 이 pane 의 열린 기록을 id·key·질문으로 보인다.
                             기한이 오늘까지인 --no-session 질문(허브 도착 등)은 그 자리에서 순찰을 돌려 데스크를
                             깨운다(10분 간격 대신 1분에 한 번까지).
@@ -1496,7 +1496,11 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
             raise ValueError("질문은 비어 있지 않은 JSON 배열입니다")
         expiry = getattr(a, "expires", None) or ""
         records = [decision_input(r, panel, expiry) for r in raw]
-        for r in records:
+        undated = set()  # 기한 없이 온 세션 없는 질문: 오늘로 채워 보관에 묻히지 않게 한다(미룰 것은 backlog add)
+        for n, r in enumerate(records):
+            if a.no_session and not backlog and not r["due"]:
+                r["due"] = datetime.date.today().isoformat()
+                undated.add(n)
             if a.key is not None:
                 r["key"] = a.key
             if order is not None:
@@ -1510,7 +1514,7 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
     saved = []
     with decision_store() as state:
         expire_decisions(state)
-        for r in records:
+        for n, r in enumerate(records):
             if a.key is not None:
                 old = next((x for x in state["items"] if (x["panel"], x.get("key")) == (panel, a.key)), None)
             else:
@@ -1520,6 +1524,8 @@ def ask_cmd(argv: list[str], backlog: bool = False) -> None:
                 old = {"id": decision_id(state), "created": time.time()}
                 state["items"].append(old)
             old.pop("source_text", None)
+            if n in undated and old.get("due", "") > r["due"]:
+                r["due"] = old["due"]  # 다시 물을 때 기한을 생략해도 앞서 적은 뒷날 기한은 남는다
             old.update(r)
             old["raised"] = time.time()
             decision_event(state, "decision_changed", old)

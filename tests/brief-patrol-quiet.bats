@@ -89,7 +89,7 @@ woke() { grep -qi "\[agent\] \[message\] \[$DESK\] \[--from\] \[orch-patrol\]" "
   CMUX_PANEL_ID="$DESK" run python3 "$BRIEF" ask --no-session "push it?" --option go --option hold --recommendation go
   [ "$status" -eq 0 ]
   grep -q '"by_desk": true' "$HOME/.local/share/cmux/decisions.json"
-  CMUX_PANEL_ID="$A" python3 "$BRIEF" ask --no-session "other?" --option a --option b --recommendation a
+  CMUX_PANEL_ID="$A" python3 "$BRIEF" ask --no-session "other?" --option a --option b --recommendation a --due 2999-01-01
   [ "$(grep -o '"by_desk": true' "$HOME/.local/share/cmux/decisions.json" | wc -l)" -eq 1 ]
 }
 
@@ -110,11 +110,12 @@ EOF
   woke
 }
 
-@test "ask: a session question keeps the 10-minute pacing; a no-session one without a due date does not wake" {
+@test "ask: a session question keeps the 10-minute pacing; one with a later due date or in the backlog does not wake" {
   seed '{}'
   notified 120
   CMUX_PANEL_ID="$A" BRIEF_PATROL_MIN=10 python3 "$BRIEF" ask "session q?" --option a --recommendation a >/dev/null
-  BRIEF_PATROL_MIN=10 python3 "$BRIEF" ask --no-session "later?" --option a --recommendation a >/dev/null
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" ask --no-session "later?" --option a --recommendation a --due 2999-01-01 >/dev/null
+  BRIEF_PATROL_MIN=10 python3 "$BRIEF" backlog add "some day?" --option a --recommendation a >/dev/null
   ! woke || false
   BRIEF_PATROL_MIN=10 python3 "$BRIEF" patrol
   ! woke || false

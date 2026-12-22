@@ -89,7 +89,7 @@ PY
 @test "decisions: links survive renumbering and explicit no-session rows have no dead binding" {
   ask 'Linked?' >/dev/null
   ask 'Due?' --no-session --due "$today" >/dev/null
-  ask 'Deferred?' --no-session >/dev/null
+  python3 "$BRIEF" backlog add 'Deferred?' --option A --recommendation A >/dev/null
   printf '%s' '{"items":[{"panel":"pane-a","done":false},{"panel":"pane-b","done":false}]}' > "$HOME/.cache/cmux/brief-plan.json"
   python3 "$BRIEF" decisions > "$BRIEF_DESK_DIR/Desk/270101.md"
   printf '%s' '{"items":[{"panel":"pane-b","done":false},{"panel":"pane-a","done":false}]}' > "$HOME/.cache/cmux/brief-plan.json"

@@ -277,6 +277,8 @@ PY
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/launchd-names.sh")" = "$FW/cmux/morning-launchd-names.sh" ]
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/desk-usage.sh")" = "$FW/cmux/morning-desk-usage.sh" ]
   [ "$(readlink "$HOME/.config/cmux/morning-brief.d/outside-material.sh")" = "$FW/cmux/morning-outside-material.sh" ]
+  [ "$(readlink "$HOME/.config/cmux/morning-brief.d/stale-uncommitted.sh")" = "$FW/cmux/morning-stale-uncommitted.sh" ]
+  [ "$(readlink "$HOME/.local/bin/stale-uncommitted")" = "$FW/bin/stale-uncommitted" ]
   [ "$(readlink "$HOME/.local/bin/outside-material")" = "$FW/bin/outside-material" ]
   [ -f "$HOME/.local/share/cmux/orch/outside-sources.md" ]
   [ "$(readlink "$HOME/.local/bin/launchd-name-lint")" = "$FW/bin/launchd-name-lint" ]

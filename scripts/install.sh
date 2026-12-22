@@ -478,6 +478,13 @@ if [[ -f "${CMUX_SRC}/morning-desk-usage.sh" ]]; then
   link_file "${CMUX_SRC}/morning-desk-usage.sh" \
     "${HOME}/.config/cmux/morning-brief.d/desk-usage.sh" "cmux morning-brief.d/desk-usage.sh"
 fi
+# Stale uncommitted work (bin/stale-uncommitted): a morning check that hands the desk one line per
+# repository whose main checkout holds paths uncommitted for more than 2 days, with their writer.
+if [[ -f "${CMUX_SRC}/morning-stale-uncommitted.sh" ]]; then
+  run chmod +x "${CMUX_SRC}/morning-stale-uncommitted.sh"
+  link_file "${CMUX_SRC}/morning-stale-uncommitted.sh" \
+    "${HOME}/.config/cmux/morning-brief.d/stale-uncommitted.sh" "cmux morning-brief.d/stale-uncommitted.sh"
+fi
 # Outside material (bin/outside-material): a morning check that hands the desk one line about the
 # daily first-party list and the weekly topic search, and which run is due. The source list is a seed.
 if [[ -f "${CMUX_SRC}/morning-outside-material.sh" ]]; then

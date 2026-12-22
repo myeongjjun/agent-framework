@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""stale-uncommitted — find finished work left uncommitted in main checkouts, and who wrote it.
+
+Every other check asks one session "are these files yours?", so work whose writer has no pane, or is
+gone, passes all of them. This one asks each repository instead: which paths have been uncommitted for
+more than 2 days, and which session wrote them last? It is read-only: it commits, deletes and reverts
+nothing, takes no git lock and calls no model.
+
+  stale-uncommitted [--days N] [--json]    one line per repository that has such paths
+  stale-uncommitted --repo DIR [...]       only this repository, one line per path
+
+Repositories: the main checkout behind every folder in the sib and brief records of the last 90 days
+(sib state/*.env and killed.jsonl, brief-closed.jsonl). A removed sib worktree under
+<repo>/.sib/worktrees/ counts for <repo>. Linked worktrees, and other repositories inside a checkout,
+are not checked.
+
+Age: the file's modification time; for a deleted path, that of the nearest folder left. A path edited
+again within the limit is not reported, so work in progress stays quiet.
+
+Writer: the session with the last recorded edit after the path's last commit and not after the file's
+modification time. Evidence is that of shared-tree-check (Claude Code edit tools and Bash edit diffs,
+Codex FileChange items), read from ~/.claude/projects and every ~/.codex*/sessions, compressed rollouts
+too. A Codex shell command records no file list: a path it wrote is "unknown writer".
+"open" means `brief sessions` lists the writer now; a session outside cmux is never listed.
+
+Ignore list: ~/.config/stale-uncommitted/ignore, one path or glob per line (~ allowed, # comments), for
+files the user keeps uncommitted on purpose. A folder covers what is in it.
+
+Exit codes: 0 nothing stale · 1 stale paths found · 2 usage.
+"""
+import argparse
+import collections
+import datetime as dt
+import fnmatch
+import glob
+import json
+import os
+import re
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = str(Path.home())
+SIB = os.environ.get("SIB_DATA_DIR") or os.path.join(
+    os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "sib")
+CLOSED = os.path.join(HOME, ".cache/cmux/brief-closed.jsonl")
+IGNORE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "stale-uncommitted/ignore")
+BRIEF = os.environ.get("STALE_UNCOMMITTED_BRIEF", "brief")
+RECORD_DAYS = 90
+SLACK = 60  # an edit is logged up to this long after the write it made
+SHOWN = 3   # writers named on a repository's line, and paths named per writer
+
+
+def git(repo, *args):
+    """git output, or None when it fails. No optional locks: `git status` must not rewrite the index."""
+    p = subprocess.run(["git", "--no-optional-locks", "-C", repo, *args], capture_output=True)
+    return p.stdout.decode("utf-8", "surrogateescape") if p.returncode == 0 else None
+
+
+def short(path):
+    return "~" + path[len(HOME):] if path == HOME or path.startswith(HOME + "/") else path
+
+
+def jsonl(path):
+    try:
+        lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+    except OSError:
+        return
+    for line in lines:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict):
+            yield r
+
+
+def recorded_folders(now):
+    """Folders the desk's sessions worked in, from the sib and brief records."""
+    out = set()
+    for f in glob.glob(os.path.join(SIB, "state", "*.env")):
+        try:
+            text = open(f, encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        out.update(re.findall(r"^workdir=(.+)$", text, re.M))
+    for path, key in ((os.path.join(SIB, "killed.jsonl"), "workdir"), (CLOSED, "cwd")):
+        for r in jsonl(path):
+            if r.get(key) and (r.get("at") or 0) >= now - RECORD_DAYS * 86400:
+                out.add(r[key])
+    return {os.path.expanduser(d) for d in out}
+
+
+def main_checkout(folder):
+    """The main checkout of the repository holding this folder, or None."""
+    if not os.path.isdir(folder):
+        folder = folder.partition("/.sib/worktrees/")[0]
+        if not os.path.isdir(folder):
+            return None
+    out = git(folder, "worktree", "list", "--porcelain", "-z")
+    first = out.split("\0\0", 1)[0].split("\0") if out else []
+    if not first or not first[0].startswith("worktree ") or "bare" in first:
+        return None
+    return os.path.realpath(first[0][len("worktree "):])
+
+
+def ignored(path, patterns):
+    return any(fnmatch.fnmatchcase(path, p) or fnmatch.fnmatchcase(path, p + "/*") for p in patterns)
+
+
+def ignore_patterns():
+    try:
+        lines = open(IGNORE, encoding="utf-8").read().splitlines()
+    except OSError:
+        return []
+    return [os.path.expanduser(x.strip()).rstrip("/") for x in lines if x.strip() and not x.lstrip().startswith("#")]
+
+
+def changed_at(path):
+    """When the path last changed; for a deleted one, when the nearest folder left did."""
+    while True:
+        try:
+            return os.lstat(path).st_mtime
+        except OSError:
+            path = os.path.dirname(path)
+
+
+def uncommitted(repo):
+    """[(relative path, git status letters)], or None when git cannot read the repository."""
+    out = git(repo, "status", "--porcelain", "-z", "--untracked-files=all")
+    if out is None:
+        return None
+    rows, fields = [], iter(out.split("\0"))
+    for x in fields:
+        if not x:
+            continue
+        if not x.endswith("/"):  # a folder here is another repository or worktree inside this one
+            rows.append((x[3:], x[:2]))
+        if "R" in x[:2] or "C" in x[:2]:
+            next(fields, None)  # the old name
+    return rows
+
+
+def last_commit(repo, rel):
+    out = (git(repo, "log", "-1", "--format=%ct", "--", rel) or "").strip()
+    return int(out) if out else 0
+
+
+def transcripts():
+    return (glob.glob(os.path.join(HOME, ".claude/projects/**/*.jsonl"), recursive=True),
+            [f for ext in ("jsonl", "jsonl.zst")
+             for f in glob.glob(os.path.join(HOME, ".codex*/sessions/**/*." + ext), recursive=True)])
+
+
+def agent_of(transcript):
+    home = next((p for p in transcript[len(HOME):].split("/") if p.startswith(".codex")), "")
+    return home[1:] or "claude"
+
+
+def add_writers(rows):
+    """Name the session that wrote each path last; a path without evidence keeps writer None."""
+    if not rows:
+        return
+    find_edits = runpy.run_path(str(Path(__file__).resolve().parent / "shared-tree-check"))["find_edits"]
+    since = {r["path"]: 0 if r["status"] == "??" else last_commit(r["repo"], r["rel"]) for r in rows}
+    until = {r["path"]: r["changed"] + SLACK for r in rows}
+    # A writer's transcript is at least as new as the file it wrote.
+    hits = find_edits(since, until, {r["path"]: r["repo"] for r in rows}, *transcripts(),
+                      oldest=min(r["changed"] for r in rows) - SLACK)
+    for r in rows:
+        if hits.get(r["path"]):
+            sid, (when, tf) = max(hits[r["path"]].items(), key=lambda kv: kv[1][0])
+            r["writer"] = {"session": sid, "agent": agent_of(tf), "at": int(when), "transcript": tf}
+
+
+def open_sessions():
+    """{session id: pane} from `brief sessions`, or None when it cannot tell."""
+    try:
+        p = subprocess.run([BRIEF, "sessions"], capture_output=True, text=True, timeout=60)
+        return {x["session"]: x.get("panel", "") for x in json.loads(p.stdout) if x.get("session")}
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
+def scan(repos, days, now):
+    patterns, rows, skipped = ignore_patterns(), [], 0
+    for repo in sorted(repos):
+        found = uncommitted(repo)
+        if found is None:
+            print(f"stale-uncommitted: git cannot read {short(repo)}, skipped", file=sys.stderr)
+            continue
+        for rel, status in found:
+            path = os.path.join(repo, rel)
+            changed = changed_at(path)
+            if now - changed <= days * 86400:
+                continue
+            if ignored(path, patterns):
+                skipped += 1
+                continue
+            rows.append({"repo": repo, "rel": rel, "path": path, "status": status, "changed": changed,
+                         "days": round((now - changed) / 86400, 1), "writer": None, "open": False, "panel": ""})
+    add_writers(rows)
+    if any(r["writer"] for r in rows):
+        live = open_sessions()
+        titles = {r.get("session"): r.get("title") for r in jsonl(CLOSED)}
+        for r in rows:
+            w = r["writer"]
+            if w:
+                w["title"] = titles.get(w["session"]) or ""
+                r["open"] = None if live is None else w["session"] in live
+                r["panel"] = (live or {}).get(w["session"], "")
+    return rows, skipped
+
+
+def writer_text(r):
+    w = r["writer"]
+    if not w:
+        return "unknown writer"
+    state = {True: f"open in pane {r['panel']}", False: "not open", None: "open or not: unknown"}[r["open"]]
+    title = f' "{w["title"]}"' if w["title"] else ""
+    at = dt.datetime.fromtimestamp(w["at"]).strftime("%m-%d %H:%M")
+    return f"{w['agent']} {w['session']}{title} ({state}, last edit {at})"
+
+
+def printable(text):
+    return re.sub(r"[\x00-\x1f\x7f]", "?", text.encode("utf-8", "replace").decode("utf-8"))
+
+
+def repo_line(repo, rows, days):
+    groups = collections.defaultdict(list)
+    for r in rows:
+        groups[r["writer"]["session"] if r["writer"] else ""].append(r)
+    parts = []
+    order = sorted(groups.items(), key=lambda kv: (kv[0] == "", -len(kv[1])))
+    known = [g for sid, g in order if sid]
+    for g in known[:SHOWN] + [g for sid, g in order if not sid]:
+        more = f" +{len(g) - SHOWN}" if len(g) > SHOWN else ""
+        newest = max(g, key=lambda r: r["writer"]["at"] if r["writer"] else 0)
+        parts.append(f"{writer_text(newest)}: {', '.join(r['rel'] for r in g[:SHOWN])}{more}")
+    if len(known) > SHOWN:
+        parts.append(f"{len(known) - SHOWN} more writer(s): {sum(map(len, known[SHOWN:]))} path(s)")
+    alone = sum(not r["open"] for r in rows)
+    return printable(f"stale-uncommitted {short(repo)}: {len(rows)} path(s) uncommitted > {days:g} days, "
+                     f"{alone} without an open session, oldest {max(r['days'] for r in rows):g} days · "
+                     + " · ".join(parts) + f" · all: stale-uncommitted --repo {short(repo)}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="stale-uncommitted", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--days", type=float, default=2)
+    p.add_argument("--repo", action="append", metavar="DIR")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args()
+    now = time.time()
+    folders = [os.path.abspath(os.path.expanduser(d)) for d in a.repo] if a.repo else recorded_folders(now)
+    repos = {main_checkout(d) for d in folders} - {None}
+    if a.repo and not repos:
+        p.error("--repo is not in a git work tree")
+    rows, skipped = scan(repos, a.days, now)
+    if a.json:
+        print(json.dumps({"days": a.days, "repos": sorted(repos), "ignored": skipped, "paths": rows},
+                         ensure_ascii=True, indent=1))
+    elif a.repo:
+        for r in sorted(rows, key=lambda r: r["changed"]):
+            print(printable(f"{r['days']:g}d {r['status']} {short(r['path'])} · {writer_text(r)}"))
+    else:
+        by_repo = collections.defaultdict(list)
+        for r in rows:
+            by_repo[r["repo"]].append(r)
+        for repo, g in by_repo.items():
+            print(repo_line(repo, g, a.days))
+    return 1 if rows else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

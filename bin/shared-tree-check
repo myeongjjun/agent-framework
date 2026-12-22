@@ -418,54 +418,55 @@ def diff_sides(diff: object) -> tuple[DiffSide, DiffSide] | None:
     return tuple(before), tuple(after)
 
 
-def main():
-    if os.environ.get("SHARED_TREE_OK") == "1":
-        return 0
-    me = {os.environ.get("SHARED_TREE_SELF")} - {None, ""} or \
-        {os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CODEX_THREAD_ID")} - {None, ""}
-    if not me:
-        return 0
+def read_transcript(tf):
+    """The transcript's text. Codex compresses old rollouts to .jsonl.zst."""
+    if not tf.endswith(".zst"):
+        with open(tf, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
     try:
-        root = git("rev-parse", "--show-toplevel").strip()
-        staged = [p for p in git("diff", "--cached", "--name-only", "-z").split("\0") if p]
-    except subprocess.CalledProcessError:
-        return 2
-    if not staged:
-        return 0
+        out = subprocess.run(["zstd", "-dcq", "--", tf], capture_output=True).stdout
+    except FileNotFoundError as e:
+        raise OSError("zstd is not installed") from e
+    return out.decode("utf-8", errors="replace")
 
-    # A file's window opens at its last commit; an edit after that may still be uncommitted.
-    since = {}
-    for rel in staged:
-        out = git("log", "-1", "--format=%ct", "--", rel).strip()
-        since[os.path.join(root, rel)] = int(out) if out else 0
-    oldest = min(since.values())
-    until = float(os.environ.get("SHARED_TREE_UNTIL") or "inf")
 
-    tdir = os.environ.get("SHARED_TREE_TRANSCRIPTS") or os.path.join(
-        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
-    hits = {}  # abs path -> {session: (last edit epoch, transcript)}
+ABS_STRING = re.compile(r'"(/[^"\\]*)"')
+
+
+def names_any(text, paths):
+    """Does this JSON text hold one of the paths as a whole string? One pass, however many paths."""
+    return not paths.keys().isdisjoint(ABS_STRING.findall(text))
+
+
+def find_edits(since, until, root_of, claude_files, codex_files, me=(), oldest=None):
+    """Which sessions edited these files? {abs path: {session: (last edit epoch, transcript)}}.
+    since / until: abs path -> the edits that count lie after since and not after until (no
+    entry in until: no limit). root_of: abs path -> its work tree. me: sessions to leave out.
+    oldest: skip a transcript last written at or before this time (default: the earliest since)."""
+    inf = float("inf")
+    oldest = min(since.values()) if oldest is None else oldest
+    hits = {}
     def hit(sid, when, path, tf):
-        if sid in me or path not in since or not since[path] < when <= until:
+        if sid in me or path not in since or not since[path] < when <= until.get(path, inf):
             return
         prev = hits.setdefault(path, {}).get(sid)
         if not prev or when > prev[0]:
             hits[path][sid] = (when, tf)
 
-    for tf in glob.glob(os.path.join(tdir, "**", "*.jsonl"), recursive=True):
+    for tf in claude_files:
         try:
             if os.path.getmtime(tf) <= oldest:
                 continue
-            with open(tf, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            text = read_transcript(tf)
         except OSError:
             continue
-        if not any(p in text for p in since):
+        if not names_any(text, since):
             continue
         commands = {}  # Bash tool_use id -> (command text, cwd, start epoch)
         for line in text.splitlines():
             if '"tool_use"' not in line and '"bashEditDiff"' not in line:
                 continue
-            if '"Bash"' not in line and not any(p in line for p in since):
+            if '"Bash"' not in line and not names_any(line, since):
                 continue
             try:
                 d = json.loads(line)
@@ -492,39 +493,37 @@ def main():
                     if not isinstance(diff, dict):
                         continue
                     cmd, cwd, start = commands.get(c.get("tool_use_id"), ("", None, None))
-                    git_op = commits = None
+                    git_op, commits = {}, {}  # tree -> what the command did there
                     for f in diff.get("files") or []:
                         path = f.get("filePath") if isinstance(f, dict) else None
                         if path not in since:
                             continue
+                        root = root_of[path]
                         if names_file(cmd, cwd, path):
-                            if commits is None:
-                                commits = start is not None and git_writes_in(
+                            if root not in commits:
+                                commits[root] = start is not None and git_writes_in(
                                     cmd, cwd, root, lambda sub, args: sub in COMMITS)
-                            touched.append((path, int(start) if commits else when))
+                            touched.append((path, int(start) if commits[root] else when))
                             continue
-                        if git_op is None:
-                            git_op = start is not None and git_writes_in(cmd, cwd, root)
-                        if git_op:
+                        if root not in git_op:
+                            git_op[root] = start is not None and git_writes_in(cmd, cwd, root)
+                        if git_op[root]:
                             touched.append((path, int(start)))
             for path, at in touched:
                 hit(sid, at, path, tf)
 
-    cdir = os.environ.get("SHARED_TREE_CODEX_TRANSCRIPTS") or os.path.join(
-        os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
     codex = {}  # (session, path) -> chronological changes within the commit window
-    for tf in glob.glob(os.path.join(cdir, "**", "*.jsonl"), recursive=True):
+    for tf in codex_files:
         try:
             if os.path.getmtime(tf) <= oldest:
                 continue
-            with open(tf, encoding="utf-8", errors="replace") as fh:
-                text = fh.read()
+            text = read_transcript(tf)
         except OSError:
             continue
-        if not any(p in text for p in since):
+        if not names_any(text, since):
             continue
         for line in text.splitlines():
-            if '"FileChange"' not in line or not any(p in line for p in since):
+            if '"FileChange"' not in line or not names_any(line, since):
                 continue
             try:
                 d = json.loads(line)
@@ -539,7 +538,7 @@ def main():
                 continue
             changes = item.get("changes") if isinstance(item.get("changes"), dict) else {}
             for path, ch in changes.items():
-                if sid not in me and path in since and since[path] < when <= until:
+                if sid not in me and path in since and since[path] < when <= until.get(path, inf):
                     sides = None
                     if (item.get("status") == "completed" and isinstance(ch, dict)
                             and ch.get("type") == "update" and not ch.get("move_path")):
@@ -561,6 +560,38 @@ def main():
         for when, tf, _ in pending:
             hit(sid, when, path, tf)
 
+    return hits
+
+
+def main():
+    if os.environ.get("SHARED_TREE_OK") == "1":
+        return 0
+    me = {os.environ.get("SHARED_TREE_SELF")} - {None, ""} or \
+        {os.environ.get("CLAUDE_CODE_SESSION_ID"), os.environ.get("CODEX_THREAD_ID")} - {None, ""}
+    if not me:
+        return 0
+    try:
+        root = git("rev-parse", "--show-toplevel").strip()
+        staged = [p for p in git("diff", "--cached", "--name-only", "-z").split("\0") if p]
+    except subprocess.CalledProcessError:
+        return 2
+    if not staged:
+        return 0
+
+    # A file's window opens at its last commit; an edit after that may still be uncommitted.
+    since = {}
+    for rel in staged:
+        out = git("log", "-1", "--format=%ct", "--", rel).strip()
+        since[os.path.join(root, rel)] = int(out) if out else 0
+    until = float(os.environ.get("SHARED_TREE_UNTIL") or "inf")
+
+    tdir = os.environ.get("SHARED_TREE_TRANSCRIPTS") or os.path.join(
+        os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+    cdir = os.environ.get("SHARED_TREE_CODEX_TRANSCRIPTS") or os.path.join(
+        os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "sessions")
+    hits = find_edits(since, dict.fromkeys(since, until), dict.fromkeys(since, root),
+                      glob.glob(os.path.join(tdir, "**", "*.jsonl"), recursive=True),
+                      glob.glob(os.path.join(cdir, "**", "*.jsonl"), recursive=True), me)
     if not hits:
         return 0
     print("shared-tree-check: commit blocked — staged files hold edits from another session.", file=sys.stderr)

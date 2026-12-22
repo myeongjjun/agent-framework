@@ -213,7 +213,8 @@ def test_stale_copied_record_does_not_make_input_urgent(brief: types.ModuleType)
 
 
 def test_due_activation_survives_default_expiry(brief: types.ModuleType) -> None:
-    record = add(brief, "Later?", "--no-session")
+    brief.ask_cmd(["Later?", "--option", "A", "--recommendation", "A"], backlog=True)
+    record = brief.load_decisions()["items"][-1]
     with brief.decision_store() as state:
         state["items"][0].update(expires="2000-01-01", due="2000-01-02")
     with brief.decision_store() as state:
@@ -664,3 +665,24 @@ def test_clear_keeps_the_removed_record_in_the_archive(brief: types.ModuleType) 
     brief.ask_cmd(["--clear", record["id"]])
     archived = json.loads(Path(brief.DECISION_ARCHIVE).read_text().splitlines()[-1])
     assert archived["what"] == "decision_cleared" and archived["record"]["question"] == "Clear me?"
+
+
+def test_undated_no_session_question_is_due_today(brief: types.ModuleType, capsys: pytest.CaptureFixture) -> None:
+    today = brief.datetime.date.today().isoformat()
+    record = add(brief, "Whose files?", "--no-session")
+    assert (record["due"], record["expires"], record["expiry_kind"]) == (today, "", "")
+    batch = [{"question": q, "options": ["a"], "recommendation": "a", **due}
+             for q, due in (("Batch?", {}), ("Batch later?", {"due": "2999-01-01"}))]
+    brief.ask_cmd(["--no-session", "--json", json.dumps(batch)])
+    view = brief.decision_view()
+    assert {r["question"] for r in view["decisions"]} == {"Whose files?", "Batch?"}
+    assert [(r["question"], r["due"]) for r in view["deferred"]] == [("Batch later?", "2999-01-01")]
+    # Asked again without a date, the date given earlier stays.
+    assert add(brief, "Batch later?", "--no-session")["due"] == "2999-01-01"
+
+
+def test_due_default_leaves_session_questions_and_backlog_alone(brief: types.ModuleType) -> None:
+    assert add(brief, "In a pane?")["due"] == ""
+    brief.ask_cmd(["Some day?", "--option", "a", "--recommendation", "a"], backlog=True)
+    later = next(r for r in brief.load_decisions()["items"] if r["question"] == "Some day?")
+    assert later["due"] == "" and later["expiry_kind"] == "default"

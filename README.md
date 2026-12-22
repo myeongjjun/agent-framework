@@ -51,6 +51,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `bin/launchd-job` | Register per-user macOS launchd jobs under their own executable names; check for jobs still named after interpreters. |
 | `bin/seed-diff` | Compare the local desk profiles with their seeds by section and slot, one line per difference; `install.sh` runs it and never rewrites a profile. |
 | `bin/shared-tree-check` | Pre-commit check for staged files edited by another Claude or Codex session. |
+| `bin/stale-uncommitted` | Read-only check of the main checkouts the desk's sessions work in: paths uncommitted for more than 2 days and the session that wrote them. |
 | `bin/l1-leak-check` | Check commits or tracked files for environment-specific words derived from the local profile. |
 | `hooks/HOOKS.md` | Hook manifest: event, matcher and timeout of each hook below. |
 | `hooks/general/guard-acp-direct-edit.sh` | Warn on (and log) agent edits to `agent-context/`; steer to the ACP skills. |
