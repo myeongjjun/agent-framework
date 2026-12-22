@@ -464,6 +464,7 @@ model_refused() {
   now="$(date +%s)"
   if [[ -f "${cache}" ]]; then
     read -r line < "${cache}" || true
+    # shellcheck disable=SC2086  # split into words on purpose
     set -- ${line}  # <ok|no> <epoch> [reason...]
     if [[ "${1:-}" == ok && $(( now - ${2:-0} )) -lt 86400 ]]; then return 0; fi
     if [[ "${1:-}" == no && $(( now - ${2:-0} )) -lt 3600 ]]; then shift 2; echo "no ${*:+ $*}"; return 0; fi

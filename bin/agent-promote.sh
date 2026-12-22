@@ -217,7 +217,7 @@ if (( FORCE_DIRTY_BASE == 0 )); then
     overlap="$(comm -12 \
       <(git -C "$BASE_REPO" diff --name-only "$MERGE_BASE" "$WORKER_BRANCH" | sort -u) \
       <({ git -C "$BASE_REPO" diff --name-only HEAD; git -C "$BASE_REPO" ls-files --others --exclude-standard; } | sort -u))"
-    [[ -z "$overlap" ]] || die "base working tree is dirty in files this merge changes ($(echo $overlap)); commit/stash first or pass --force-dirty-base"
+    [[ -z "$overlap" ]] || die "base working tree is dirty in files this merge changes (${overlap//$'\n'/ }); commit/stash first or pass --force-dirty-base"
     info "base has other uncommitted edits, none in this merge; merging around them"
   fi
 fi
