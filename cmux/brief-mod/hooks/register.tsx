@@ -133,6 +133,33 @@ export function recIndex(options: string[], rec: string): number {
   return near.length === 1 ? near[0] ?? -1 : -1
 }
 
+// 내 차례 줄의 앞: 누구의 결정인가. TODO 번호, 번호 없는 세션, 선반 카드, 맡은 세션 없음(데스크가 받음).
+export const whoOf = (d: { n: number; panel: string; card?: string }): string =>
+  d.n > 0 ? `${d.n}번` : d.panel ? '세션' : d.card ? '선반' : '데스크'
+
+// 내 차례 줄의 제목: 질문의 첫 구절(괄호 안은 빼고, 첫 `: `·`?`·`. ` 앞까지). 질문 전체는 띠에 있다.
+export const topicOf = (q: string): string => {
+  const s = q.replace(/\s*[(（][^()（）]*[)）]/g, '').replace(/\s+/g, ' ').trim()
+  return (/^(.{4,}?)(?::\s|\?|\.\s|$)/.exec(s)?.[1] ?? s).trim()
+}
+
+// w 칸에 맞춘다: 넘치면 낱말 경계에서 끊고 `…`(낱말 하나가 w 보다 길 때만 글자 경계).
+export function fitCells(s: string, w: number): string {
+  if (cells(s) <= w) return s
+  let out = ''
+  for (const word of s.split(' ')) {
+    const next = out ? `${out} ${word}` : word
+    if (cells(next) > w - 1) break
+    out = next
+  }
+  if (!out) for (const ch of s) { if (cells(out + ch) > w - 1) break; out += ch }
+  return `${out}…`
+}
+
+// 진행 중 한 줄에 묶인 세션들의 TODO 번호(` — ` 앞의 `(N번)`). 하나뿐이면 길이 1.
+export const sessionNos = (text: string): string[] =>
+  [...(text.split(' — ')[0] ?? '').matchAll(/\((\d+)번/g)].map(m => m[1] ?? '')
+
 // 선택지 이름: 괄호 앞까지.
 export const optionName = (o: string): string => (o.split(/[(（]/)[0] ?? o).trim()
 
@@ -509,10 +536,10 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        {view.now && (
+        {view.now && !panelUp && (
           // 데스크 문서의 **지금** 은 두 문장까지다. 자르지 않고 접어 보인다(R4: 잘린 글 없음).
-          // 옆에 Desk 패널이 있으면 거기에 온전히 있으니 띠에서는 두 줄까지만(결정 기록을 밀어내지 않게).
-          <Text wrap="wrap" maxLines={panelUp && dec ? 2 : undefined}>
+          // 옆에 Desk 패널이 있으면 맨 위에 온전히 있으니 띠에는 두지 않는다(띠는 패널에 없는 것만).
+          <Text wrap="wrap">
             <Text bold color="claude">☀ 지금 </Text>
             {view.now}
             {view.updated ? <Text dimColor>{`  ${view.updated}`}</Text> : null}
@@ -526,7 +553,7 @@ export const register: Register = on => {
             {chip('나빠짐', view.board.some(r => r.series) ? worse.length : null, 'error')}
           </Box>
         )}
-        {first && (
+        {first && !panelUp && (
           <Text wrap="truncate-end" color="error">
             {`▲ ${first.label} ${fmt(first.today)}`}
             <Text dimColor>{` 어제 ${fmt(first.prev)}${worse.length > 1 ? ` · 나빠진 지표 ${worse.length - 1}개 더` : ''}`}</Text>
@@ -612,18 +639,17 @@ export const register: Register = on => {
     const rows = queue(view)
     const open = rows.filter(d => !d.answered)
     const at = open.length ? ((await read($, pick)) % open.length + open.length) % open.length : 0
-    // TODO 번호가 위 칸(내 차례·돌아감)에 이미 나온 세션은 TODO 목록에서 뺀다(R3). 숫자 키는 그 번호가
-    // 처음 보이는 버튼 하나에 붙는다: 내 차례의 `→ N번`, 아니면 돌아감 줄, 아니면 TODO 줄.
+    // 숫자 키는 그 TODO 번호가 처음 보이는 버튼 하나에 붙는다: 내 차례의 `→N`, 아니면 진행 중 줄.
+    // 위 두 칸에 나오지 않은 TODO 는 접힌 줄에 수로만 남는다(프롬프트에서 /go N).
     const decNos = new Set(open.filter(d => d.panel).map(d => d.n).filter(n => n > 0))
     const runNos = new Set(view.running.map(itemNo).filter(n => n > 0))
     const covered = new Set([...decNos, ...runNos].filter(n => view.todo.some(it => it.n === n)))
     const rest = view.todo.filter(it => !it.done && !covered.has(it.n))
-    const keyOf = (n: number, where: 'dec' | 'run' | 'todo'): string | undefined => {
+    const keyOf = (n: number, where: 'dec' | 'run'): string | undefined => {
       if (n < 1 || n > 9) return undefined
-      const owner = decNos.has(n) ? 'dec' : runNos.has(n) ? 'run' : 'todo'
-      return owner === where ? String(n) : undefined
+      return (decNos.has(n) ? 'dec' : 'run') === where ? String(n) : undefined
     }
-    const paneHint = paneKeysHint([...decNos, ...runNos, ...rest.map(it => it.n)])
+    const paneHint = paneKeysHint([...decNos, ...runNos])
     const answered = rows.filter(d => d.answered)
     const worse = worsening(view.board)
     const closed = closedToday(view.board)
@@ -690,78 +716,87 @@ export const register: Register = on => {
       )
     }
 
+    // The pane is three blocks: 지금, 내 차례 (one row per open decision), 진행 중 (one row per
+    // session). The timeline, answered rows, 예약, 끝남 and the rest of TODO fold into one count line.
+    // A row is fitted to the body's width, so it never wraps; the whole question is on the band.
+    const cols = Math.max(24, e.props.bodyColumns ?? 56)
+    const whoW = Math.max(0, ...open.map(d => cells(whoOf(d))))
+    const decRow = (d: QueueRow, k: number) => {
+      const arrow = d.panel ? (d.n > 0 ? `→${d.n}` : '→pane') : d.card ? '→카드' : ''
+      const letters = d.options.slice(0, 7).map((_, j) => 'abcdefg'[j]).join(' ')
+      const lead = `${k === at ? '▶' : ' '} ${pad(whoOf(d), whoW)} `
+      const tail = letters ? ` ${letters}` : ''
+      const hk = d.panel && open.findIndex(o => o.panel === d.panel) === k ? keyOf(d.n, 'dec') : undefined
+      // A plain Button with a hotkey draws `k: ` before its label.
+      const room = cols - cells(lead) - cells(tail) - (arrow ? cells(arrow) + 1 + (hk ? hk.length + 2 : 0) : 0)
+      const label = fitCells(topicOf(d.head) + ((d.count ?? 1) > 1 ? ` · 외 ${(d.count ?? 1) - 1}건` : ''), room)
+      return (
+        <Box key={`dec-${d.key}`} flexDirection="row" columnGap={1}>
+          <Button key={`dec-pick-${d.key}`} plain onPress={() => void update($, pick, () => k)}>
+            <Text wrap="truncate-end">
+              <Text color="warning" bold>{lead}</Text>
+              {pad(label, room)}
+              {tail ? <Text dimColor>{tail}</Text> : null}
+            </Text>
+          </Button>
+          {d.panel && <Button key={`dec-go-${d.key}`} plain dimColor hotkey={hk} onPress={go(d.panel)}>{arrow}</Button>}
+          {!d.panel && d.card && <Button key={`dec-open-${d.key}`} plain dimColor onPress={() => void openCard($, d.card)}>{arrow}</Button>}
+        </Box>
+      )
+    }
+    const runRow = (t: string, k: number) => {
+      const n = itemNo(t)
+      const nos = sessionNos(t)
+      const nx = nextCheck(t)
+      const lead = `● ${n ? String(n).padEnd(3) : '   '}`
+      const name = nos.length > 1 ? `${nos.join('·')}번 (세션 ${nos.length}개)` : itemName(t)
+      const tail = nx ? ` ${nx}` : ''
+      const hk = n > 0 && view.running.findIndex(t2 => itemNo(t2) === n) === k ? keyOf(n, 'run') : undefined
+      const room = Math.max(4, cols - cells(lead) - cells(tail) - (hk ? hk.length + 2 : 0))
+      const label = `${lead}${pad(fitCells(name, room), room)}`
+      return (
+        <Box key={`run-${k}`} flexDirection="row">
+          {n > 0
+            ? <Button key={`run-go-${k}`} plain hotkey={hk} onPress={go(n)}><Text wrap="truncate-end">{label}</Text></Button>
+            : <Text wrap="truncate-end">{label}</Text>}
+          {tail ? <Text dimColor wrap="truncate-end">{tail}</Text> : null}
+        </Box>
+      )
+    }
+    const folded = [
+      view.recent[0] ? `최근 ${view.recent[0].at}` : '최근 기록 없음',
+      `예약 ${view.standing.length}`,
+      `끝남 ${closed ?? view.finished.length}`,
+      `나빠짐 ${withSeries.length ? worse.length : '-'}`,
+      view.evals?.overdue.length ? `판정 밀림 ${view.evals.overdue.length}` : '',
+      rest.length ? `그 밖 TODO ${rest.length}` : '',
+    ].filter(Boolean).join(' · ')
+
     return (
       <Box flexDirection="column">
         <Text dimColor>{[view.file, view.updated && `갱신 ${view.updated}`].filter(Boolean).join(' · ')}</Text>
-        {view.now && <Text bold wrap="wrap">{view.now}</Text>}
+        {view.now && <Text wrap="wrap"><Text bold color="claude">☀ </Text><Text bold>{view.now}</Text></Text>}
 
         <Box flexDirection="column" marginTop={1}>
-          <Text bold>최근</Text>
-          {view.recent.length === 0 && <Text dimColor>  기록 없음</Text>}
-          {view.recent.map(ev => (
-            <Text wrap="wrap"><Text dimColor>{`${ev.at}  `}</Text>{ev.text}</Text>
-          ))}
-        </Box>
-
-        <Box flexDirection="column" marginTop={1}>
-          {head('내 차례', open.length, 'warning', [answered.length ? `답함 ${answered.length}` : '', open.length ? '줄을 누르면 띠에 올림' : ''].filter(Boolean).join(' · '))}
+          {head('내 차례', open.length, 'warning', [answered.length ? `답함 ${answered.length}` : '', `보관 ${view.backlog}`].filter(Boolean).join(' · '))}
           {open.length === 0 && <Text dimColor>  없음</Text>}
-          {open.map((d, k) => {
-            const { panel, verb } = d
-            const tail = d.options.length ? d.options.slice(0, 7).map((_, j) => 'abcdefg'[j]).join(' ') : ''
-            // 줄을 누르면 띠에 올리고, 세션이 딸린 줄은 끝의 `→ N번` 이 그 pane 으로, 선반 카드 줄은 `→ 카드 열기` 가 그 세션을 다시 열고 그리로 간다(R7: 누른 대로).
-            return (
-              <Box key={`dec-${d.key}`} flexDirection="row" columnGap={1}>
-                <Box flexShrink={1}>
-                  <Button key={`dec-pick-${d.key}`} plain onPress={() => void update($, pick, () => k)}>
-                    <Text wrap="truncate-end">
-                      <Text color="warning" bold>{k === at ? '▶' : ' '}</Text>
-                      <Text bold>{String(k + 1).padStart(3)} </Text>
-                      <Text color="warning">{pad(verb, 5)}</Text>
-                      {`${d.n > 0 ? `${d.n}번 ` : ''}${rowLabel(d)}`}
-                      {tail ? <Text dimColor>{`  ${tail}`}</Text> : null}
-                    </Text>
-                  </Button>
-                </Box>
-                {panel && <Button key={`dec-go-${d.key}`} plain dimColor hotkey={open.findIndex(o => o.panel === panel) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(panel)}>{d.n > 0 ? `→ ${d.n}번` : '→ pane'}</Button>}
-                {d.card && <Button key={`dec-open-${d.key}`} plain dimColor onPress={() => void openCard($, d.card)}>→ 카드 열기</Button>}
-              </Box>
-            )
-          })}
-          {answered.map(d => (
-            <Text key={`dec-${d.key}`} wrap="wrap" dimColor>{`  ✓ ${d.n ? `${d.n}번 ` : ''}${rowLabel(d)} · ${ANSWERED} (${d.answered.slice(-5)} 입력)`}</Text>
-          ))}
-          {rows.some(d => (d.count ?? 1) > 1) && <Text dimColor>전체 목록: brief decisions --all</Text>}
-          <Text dimColor>{`보관 ${view.backlog}건`}</Text>
+          {open.map(decRow)}
         </Box>
 
         <Box flexDirection="column" marginTop={1}>
-          {head('돌아감', view.running.length, 'suggestion')}
+          {head('진행 중', view.running.length, 'suggestion')}
           {view.running.length === 0 && <Text dimColor>  없음</Text>}
-          {view.running.map((t, k) => {
-            const n = itemNo(t)
-            const label = `● ${n ? `${n} ` : ''}${itemName(t)}`
-            const nx = nextCheck(t)
-            return (
-              <Box flexDirection="column">
-                {n > 0 ? <Button key={`run-go-${k}`} plain hotkey={view.running.findIndex(t2 => itemNo(t2) === n) === k ? keyOf(n, 'run') : undefined} onPress={go(n)}>{label}</Button> : <Text wrap="wrap">{label}</Text>}
-                {nx && <Text wrap="wrap" dimColor>{`   다음 확인: ${nx}`}</Text>}
-              </Box>
-            )
-          })}
+          {view.running.map(runRow)}
         </Box>
 
-        {block('예약', view.standing)}
         {view.shelf.length > 0 && block('선반', view.shelf)}
 
         <Box flexDirection="column" marginTop={1}>
-          {head('끝남', view.finished.length, 'success', closed !== null && closed !== view.finished.length ? `데스크 문서 ${view.finished.length} · 닫은 세션 ${closed}` : '')}
-          {view.finished.length === 0 && <Text dimColor>  없음</Text>}
-          {view.finished.map(t => (
-            <Text wrap="wrap">{`✓ ${itemName(t)}`}{checkedAt(t) ? <Text dimColor>{`  ${checkedAt(t)}`}</Text> : null}</Text>
-          ))}
+          <Text dimColor wrap="wrap">{folded}</Text>
+          {paneHint && <Text wrap="wrap" dimColor>{paneHint}</Text>}
         </Box>
 
+        {worse.length > 0 && (
         <Box flexDirection="column" marginTop={1}>
           {head('나빠짐', worse.length, 'error', withSeries.length ? '0 기준 7일 · 오늘만 색' : '')}
           {withSeries.length === 0 && <Text dimColor>  기록 없음</Text>}
@@ -810,22 +845,7 @@ export const register: Register = on => {
             </Box>
           )}
         </Box>
-
-        <Box flexDirection="column" marginTop={1}>
-          <Text>
-            <Text bold>{`그 밖 TODO ${rest.length}`}</Text>
-            <Text dimColor>{`  전체 ${view.todo.filter(it => !it.done).length}/${view.todo.length} · 위 칸에 나온 ${covered.size}`}</Text>
-          </Text>
-          {paneHint && <Text wrap="wrap" dimColor>{paneHint}</Text>}
-          {rest.map(it => (
-            <Box flexDirection="column">
-              <Button key={`todo-go-${it.n}`} plain hotkey={keyOf(it.n, 'todo')} onPress={go(it.n)}>
-                {`${it.n}번 ${it.title}${it.review ? ' · 완료 검토 중' : ''}`}
-              </Button>
-              {it.do && <Text wrap="wrap" dimColor>{`   ${it.do}`}</Text>}
-            </Box>
-          ))}
-        </Box>
+        )}
       </Box>
     )
   })

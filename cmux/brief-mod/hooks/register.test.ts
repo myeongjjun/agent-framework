@@ -159,19 +159,21 @@ test('desk document edits fold to one line; other edits and ctrl+o stay as they 
   }
 })
 
-test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars with the replacement line and overdue verdicts', async ($, on) => {
+test('the Desk pane: 지금, one row per decision and per running session, the rest as counts, and bars only when a metric got worse', async ($, on) => {
   const calls: string[][] = []
   harness(on, calls, { exitCode: 0, stdout: DOC(), stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await pane($)
 
-  expect((await ui.find({ type: 'Text', text: /^최근$/ }))).toBeTruthy()
-  expect((await ui.find({ type: 'Text', text: /순찰 8건/ }))?.text).toBe('12:13  순찰 8건: 1번이 선택 창을 띄움')
-  // One queue in the desk's order; the tag says what to do: 답 (in its pane), 고름 (desk places), 직접.
-  expect((await ui.find({ type: 'Text', text: /5차 판을/ }))?.text).toBe('▶  1 답   1번 5차 판을 배포할지  a b c')
-  expect((await ui.find({ type: 'Text', text: /답글 두 줄/ }))?.text).toBe('   2 고름 답글 두 줄을 정정할지  a b c')
-  expect((await ui.find({ type: 'Text', text: /남은 선택 6가지/ }))?.text).toBe('   3 답   5번 남은 선택 6가지에 답하기')
-  expect((await ui.find({ type: 'Text', text: /데스크 문서 1/ }))?.text).toBe(' 끝남 1   데스크 문서 1 · 닫은 세션 21')
+  // The timeline, 예약, 끝남 and the rest of TODO fold into one count line; no timeline sentence is drawn.
+  expect((await ui.find({ type: 'Text', text: /^최근 / }))?.text).toBe('최근 12:52 · 예약 1 · 끝남 21 · 나빠짐 1 · 판정 밀림 2 · 그 밖 TODO 1')
+  expect(await ui.find({ type: 'Text', text: /순찰 8건/ })).toBeFalsy()
+  // One row per decision in the desk's order: whose it is, the question's first clause, the option letters.
+  expect((await ui.find({ key: 'dec-pick-0' } as any))?.text).toMatch(/^▶ 1번 +5차 판을 배포할지 +a b c$/)
+  expect((await ui.find({ key: 'dec-pick-1' } as any))?.text).toMatch(/^ {2}데스크 답글 두 줄을 정정할지 +a b c$/)
+  expect((await ui.find({ key: 'dec-pick-2' } as any))?.text).toMatch(/^ {2}5번 +남은 선택 6가지에 답하기 *$/)
+  // One row per running session: its number, its name, the next check.
+  expect((await ui.find({ key: 'run-go-0' } as any))?.text).toMatch(/^● 21 desk-view-merge-build +$/)
   // Bars: name, today, change, top cells; the bottom row starts with the max.
   // Only metrics that got worse or carry a replacement line get bars; the rest share one line.
   expect(await ui.find({ type: 'Text', text: /^결정 대기 +16/ })).toBeFalsy()
@@ -187,25 +189,18 @@ test('the Desk pane: recent, one ordered queue with verb tags, and 7-day bars wi
   expect((await ui.find({ type: 'Text', text: /^평가/ }))?.text).toBe('평가  명부 14 · 판정 밀림 2 · 7일 안 판정 1')
   expect((await ui.find({ type: 'Text', text: /판정 줄 없음/ }))?.text).toBe('  판정일 지남, 판정 줄 없음: 12-01 desk, helper-agent')
 
-  // TODO lists only sessions not already shown above; number keys still reach each session once.
-  expect((await ui.find({ type: 'Text', text: /^그 밖 TODO/ }))?.text).toBe('그 밖 TODO 1  전체 1/2 · 위 칸에 나온 1')
   // Number keys fire only while the pane holds the focus (a click or ctrl+x tab), never from the
-  // prompt, so the pane says how to press them; /go N works from the prompt.
-  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1·2 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
-  expect(await ui.find({ key: 'todo-go-1' } as any)).toBeFalsy()
+  // prompt, so the pane says how to press them; /go N works from the prompt (also for the folded TODO).
+  expect((await ui.find({ type: 'Text', text: /^키: 클릭/ }))?.text).toBe('키: 클릭이나 ctrl+x tab 으로 이 칸을 고른 뒤 1 (Esc 로 프롬프트) · 프롬프트에서는 /go N')
+  expect(await ui.find({ key: 'todo-go-2' } as any)).toBeFalsy()
   expect((await ui.findAll({ type: 'Button' } as any)).filter((x: any) => x.props.hotkey === '5')).toHaveLength(0)
   expect((await ui.find({ key: 'dec-go-0' } as any))?.props.hotkey).toBe('1')
-  expect((await ui.find({ key: 'todo-go-2' } as any))?.props.hotkey).toBe('2')
-  // 예약 sits with the running work, above the finished list.
-  const order = [...new Set((await ui.findAll({ type: 'Text', text: /^(예약 \d| 끝남 \d)/ })).map(x => x.text.split(' ').filter(Boolean)[0]))]
-  expect(order).toEqual(['예약', '끝남'])
-  await ui.press({ key: 'todo-go-2' } as any)
   await ui.press({ key: 'run-go-0' } as any)
   // A queue row with a session has its own `→ N번` button to that pane; one without has none.
   // TODO 5 is missing from the snapshot: do not offer a dead numeric fallback.
   expect(await ui.find({ key: 'dec-go-2' } as any)).toBeFalsy()
   expect(await ui.find({ key: 'dec-go-1' } as any)).toBeFalsy()
-  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '2'], ['go', '21']])
+  expect(calls.filter(c => c.includes('go')).map(c => c.slice(-2))).toEqual([['go', '21']])
   // A queue row puts that decision on the band.
   await ui.press({ key: 'dec-pick-2' } as any)
   await ui.unmount()
@@ -222,10 +217,12 @@ test('a decision the user already answered in its pane is drawn as answered, not
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const p = await pane($)
-  expect((await p.find({ type: 'Text', text: /5차 판/ }))?.text).toBe('  ✓ 1번 5차 판을 배포할지 · 답함, 확인 대기 (14:31 입력)')
-  expect((await p.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 2   답함 1 · 줄을 누르면 띠에 올림')
-  // 지표 기록이 없으면 나빠짐은 '기록 없음'이다(지어내지 않는다).
-  expect((await p.find({ type: 'Text', text: /^  기록 없음$/ }))).toBeTruthy()
+  // An answered decision leaves the rows and is counted in the 내 차례 head.
+  expect(await p.find({ key: 'dec-pick-0' } as any)).toBeFalsy()
+  expect(await p.find({ type: 'Text', text: /5차 판/ })).toBeFalsy()
+  expect((await p.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 2   답함 1 · 보관 0')
+  // 지표 기록이 없으면 나빠짐은 '-'다(지어내지 않는다).
+  expect((await p.find({ type: 'Text', text: /^최근 / }))?.text).toContain('나빠짐 -')
   await p.unmount()
 
   const b = await band($, 140)
@@ -291,9 +288,9 @@ test('recorded decisions use panel IDs, need no TODO number, and ownerless rows 
   harness(on, calls, { exitCode: 0, stdout: RECORD_DOC(), stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const p = await pane($)
-  expect((await p.find({ key: 'dec-go-a1' } as any))?.text).toBe('→ pane')
+  expect((await p.find({ key: 'dec-go-a1' } as any))?.text).toBe('→pane')
   expect(await p.find({ key: 'dec-go-a2' } as any)).toBeFalsy()
-  expect((await p.find({ type: 'Text', text: /^보관/ }))?.text).toBe('보관 3건')
+  expect((await p.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 2   보관 3')
   await p.press({ key: 'dec-go-a1' } as any)
   await p.unmount()
   const b = await band($, 100)
@@ -350,13 +347,14 @@ test('typed rows preserve punctuation, stable keys and exact choice text', async
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', `${question} → b. ${options[1]}`])
   await b.unmount()
   const p = await pane($)
-  expect((await p.find({ key: 'dec-pick-a1' } as any))?.text).toContain(question)
+  // The pane row shows the question's first clause; the band above shows it whole.
+  expect((await p.find({ key: 'dec-pick-a1' } as any))?.text).toContain('Choose — A / B · detail')
   await p.unmount()
   state.decisions.reverse()
   expect(queue(parseDesk(parts.slice(0, 5).join('\u001e') + '\u001e' + JSON.stringify(state))).map(r => r.key)).toEqual(['a2', 'a1'])
 })
 
-test('input dims every raised question in the pane without losing its record', async ($, on) => {
+test('answered questions fold into the 답함 count in the pane; their records stay', async ($, on) => {
   const parts = RECORD_DOC().split('\u001e')
   const state = JSON.parse(parts[5] ?? '{}')
   state.decisions = state.decisions.map((r: any) => ({ ...r, panel: 'pane-stable', answered_at: '12-02 14:32' }))
@@ -366,9 +364,7 @@ test('input dims every raised question in the pane without losing its record', a
   harness(on, [], { exitCode: 0, stdout: raw, stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await pane($)
-  const row = await ui.find({ type: 'Text', text: /같은 제목.*답함, 확인 대기/ })
-  expect(row?.props.dimColor).toBe(true)
-  expect((await ui.find({ type: 'Text', text: /세션 없는 질문.*답함, 확인 대기/ }))?.props.dimColor).toBe(true)
+  expect((await ui.find({ type: 'Text', text: /^ 내 차례/ }))?.text).toBe(' 내 차례 0   답함 2 · 보관 3')
   expect(await ui.find({ key: 'dec-pick-a1' } as any)).toBeFalsy()
   await ui.unmount()
 })
@@ -400,7 +396,7 @@ test('pane summaries draw once on Desk and band while answers keep the represent
   on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const p = await pane($)
-  expect((await p.find({ key: 'dec-pick-a10' } as any))?.text).toContain('Proposal 0? · 외 36건')
+  expect((await p.find({ key: 'dec-pick-a10' } as any))?.text).toContain('Proposal 0 · 외 36건')
   expect(await p.find({ key: 'dec-pick-a11' } as any)).toBeFalsy()
   expect((await p.find({ key: 'dec-pick-a2' } as any))?.text).toContain('세션 없는 질문')
   await p.press({ key: 'dec-go-a10' } as any)
@@ -446,7 +442,7 @@ test('a shelf-card record offers g in the band and an arrow in the pane; both ru
   await b.press({ key: 'band-open' } as any)
   await b.unmount()
   const p = await pane($)
-  expect((await p.find({ key: 'dec-open-c2' } as any))?.text).toBe('→ 카드 열기')
+  expect((await p.find({ key: 'dec-open-c2' } as any))?.text).toBe('→카드')
   expect(await p.find({ key: 'dec-open-a1' } as any)).toBeFalsy()
   await p.press({ key: 'dec-open-c2' } as any)
   await p.unmount()

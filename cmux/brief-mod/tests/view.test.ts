@@ -12,7 +12,7 @@ import { parseReplies, recIndex, replyParts, sessionOf, stripMd } from '../hooks
 const FULL = DOC(undefined, [{ i: 2, n: 5, answered: true, input_at: '12-02 14:32' }])
   .replace('## 선반\n없음', '## 선반\n- 선반에서: 아이디어 — 열린 질문 A or B? · 다시 열기 `brief shelf open 2`')
 
-const SECTIONS = ['☀ 지금', '최근', ' 내 차례', ' 돌아감', '예약', '선반', ' 끝남', ' 나빠짐', '평가', '그 밖 TODO']
+const SECTIONS = ['☀ 지금', '최근', ' 내 차례', ' 진행 중', ' 돌아감', '예약', '선반', ' 끝남', ' 나빠짐', '평가', '그 밖 TODO']
 
 test('view check: stable pane arrow, no-session row without arrow, and backlog count', async ($, on) => {
   harness(on, [], { exitCode: 0, stdout: RECORD_DOC(), stderr: '' })
@@ -21,9 +21,9 @@ test('view check: stable pane arrow, no-session row without arrow, and backlog c
   const tree = (await ui.drawn()) as any
   const rendered = show('Desk pane, recorded decisions', tree, 'pane')
   console.log(rendered)
-  expect(rendered).toContain('같은 제목  a b → pane')
-  expect(rendered).toContain('세션 없는 질문  a b')
-  expect(rendered).toContain('보관 3건')
+  expect(rendered).toMatch(/같은 제목 +a b →pane/)
+  expect(rendered).toMatch(/세션 없는 질문 +a b/)
+  expect(rendered).toContain('보관 3')
   expect(await ui.find({ key: 'dec-go-a2' } as any)).toBeFalsy()
   expect(keyFindings(tree, 'pane')).toEqual([])
   await ui.unmount()
@@ -189,4 +189,33 @@ test('answer-debt line: hidden when nothing is owed and receiving works; shown w
   expect(parseReplies('')).toBeNull()
   const one = parseReplies(JSON.stringify({ ...OWED, owed: 1, overdue: [], receive: null }))
   expect(replyParts(one).map(p => p.text)).toEqual(['답 빚 1건', '가장 오래 5시간(근무 시간) peer'])
+})
+
+// The goal of the three-block pane: each decision and each running session takes one row at the
+// pane's width, long questions included; the whole question is the band's.
+test('view check: every decision row and running row of the Desk pane paints to one line', async ($, on) => {
+  const long = 'prod kubectl 가드 수정 두 건이 아직 main 에 없습니다: 스크립트 안의 prod 쓰기 차단(1ac8775)과 우회 차단(812dd82). 터미널에서 직접 실행해 주세요'
+  const parts = RECORD_DOC().split('\u001e')
+  const state = JSON.parse(parts[5] ?? '{}')
+  state.decisions.push({ ...state.decisions[1], id: 'a9', question: long, options: ['실행함', '나중에'] })
+  state.decisions.push({ ...state.decisions[0], id: 'a8', question: 'x'.repeat(90), n: 3 })
+  parts[5] = JSON.stringify(state)
+  harness(on, [], { exitCode: 0, stdout: parts.join('\u001e'), stderr: '' })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  for (const cols of [40, 56, 80]) {
+    const ui = await $.ui.mount({ plugin: 'brief-nav', component: 'Pane', surface: 'terminal', requestId: 'desk',
+      props: { id: 'desk', title: 'Desk', placement: 'dock', bodyColumns: cols } } as any)
+    const tree = (await ui.drawn()) as any
+    const rowsOf = (key: RegExp) => {
+      const find = (n: any): any[] => (typeof n === 'string' ? [] : [...(n.type === 'Box' && key.test(String(n.props?.key ?? '')) ? [n] : []), ...(n.children ?? []).flatMap(find)])
+      return find(tree)
+    }
+    const decs = rowsOf(/^dec-/)
+    const runs = rowsOf(/^run-/)
+    expect(decs).toHaveLength(4)
+    expect(runs).toHaveLength(2)
+    for (const r of [...decs, ...runs]) expect(paint(r, cols)).toHaveLength(1)
+    expect(lines(tree).join('\n')).toContain('데스크 prod kubectl 가드')
+    await ui.unmount()
+  }
 })
