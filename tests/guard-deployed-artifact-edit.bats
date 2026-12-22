@@ -66,3 +66,15 @@ run_hook() {
   run run_hook Write "$HOME/.codex/Config.toml"        # the file need not exist yet
   [[ "$output" == *'"decision": "block"'* ]] || false
 }
+
+# The matcher decides which tools reach the hook: a tool only the body names is never checked.
+@test "the @hook matcher names the tools the body checks, and each is blocked" {
+  matcher="$(sed -n 's/^# @hook matcher: *//p' "$HOOK")"
+  body="$(sed -n 's/^  \(Edit[A-Za-z|]*\)) ;;$/\1/p' "$HOOK")"
+  [ -n "$body" ]
+  [ "${matcher//,/|}" = "$body" ]
+  for tool in ${matcher//,/ }; do
+    run run_hook "$tool" "$HOME/.claude/hooks/l1.sh"
+    [[ "$output" == *'"decision": "block"'* ]] || false
+  done
+}

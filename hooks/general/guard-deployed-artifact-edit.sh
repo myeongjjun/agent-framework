@@ -1,10 +1,10 @@
 #!/bin/bash
 # guard-deployed-artifact-edit.sh
 # @hook event: PreToolUse
-# @hook matcher: Edit,Write
+# @hook matcher: Edit,Write,MultiEdit
 # @hook timeout: 3
 #
-# Block (decision: block) an Edit or Write that targets a
+# Block (decision: block) an Edit, Write or MultiEdit that targets a
 # deployed artifact path instead of its source.
 #
 # Deployed artifact paths:
@@ -36,7 +36,7 @@ input=$(cat)
 tool_name=$(echo "$input" | jq -r '.tool_name // empty')
 file_path=$(echo "$input" | jq -r '.tool_input.file_path // empty')
 
-# Only inspect Edit/Write
+# Only the tools of the @hook matcher above
 case "$tool_name" in
   Edit|Write|MultiEdit) ;;
   *) exit 0 ;;
