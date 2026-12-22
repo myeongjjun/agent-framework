@@ -53,6 +53,13 @@ expanded="${file_path/#\~/$HOME}"
 #   Runtime (allow):  state.json, activity.jsonl, locks/, agent/pid, agent/RUNNING, etc.
 #   Communication (allow): inbox/, outbox/, mailbox/, tasks/, done/
 is_deployed=0
+# On a file system that ignores case (the macOS default), ~/.claude/SKILLS
+# opens skills/: compare without case there, in every match below.
+ci=0
+if [[ "${HOME}/.claude" -ef "${HOME}/.CLAUDE" || "${HOME}/.codex" -ef "${HOME}/.CODEX" ]]; then
+  ci=1
+  shopt -s nocasematch
+fi
 case "$expanded" in
   ${HOME}/.orchestrator/scripts/*)        is_deployed=1 ;;
   ${HOME}/.claude/skills/*)               is_deployed=1 ;;
@@ -70,7 +77,7 @@ esac
 L1_HINT="L1 (agent-framework): edit the source in agent-framework/ and redeploy with scripts/install.sh."
 owned=0
 if [[ -f "${HOME}/.claude/.framework-owned" ]] &&
-   awk -v p="$expanded" '{sub(/^[^ ]+  /,""); if ($0==p) f=1} END{exit !f}' "${HOME}/.claude/.framework-owned"; then
+   awk -v p="$expanded" -v ci="$ci" '{sub(/^[^ ]+  /,""); if ($0==p || (ci && tolower($0)==tolower(p))) f=1} END{exit !f}' "${HOME}/.claude/.framework-owned"; then
   owned=1
 fi
 

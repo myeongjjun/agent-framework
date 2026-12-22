@@ -37,7 +37,10 @@ esac
 
 [[ -z "$file_path" ]] && exit 0
 
-# Match agent-context/ anywhere in the path (absolute or repo-relative)
+# Match agent-context/ anywhere in the path (absolute or repo-relative), in
+# any case: on a file system that ignores case, Agent-Context/ is the same
+# folder. Elsewhere the cost is one warning too many.
+shopt -s nocasematch
 case "$file_path" in
   */agent-context/*|agent-context/*)
     ;;

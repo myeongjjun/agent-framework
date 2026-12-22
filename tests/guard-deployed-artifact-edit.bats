@@ -48,3 +48,21 @@ run_hook() {
   run run_hook Read "$HOME/.claude/hooks/l1.sh"
   [ "$status" -eq 0 ]; [ -z "$output" ]
 }
+
+# macOS opens ~/.claude/SKILLS as skills/, so another spelling must not pass.
+@test "another case of a deployed path is blocked where the file system ignores case, with the same owner" {
+  if [[ ! "$HOME/.claude" -ef "$HOME/.CLAUDE" ]]; then
+    run run_hook Edit "$HOME/.claude/HOOKS/l1.sh"      # a different folder here
+    [ -z "$output" ]
+    return
+  fi
+  run run_hook Edit "$HOME/.claude/HOOKS/L1.sh"
+  [[ "$output" == *'"decision": "block"'* ]] || false
+  [[ "$output" == *"agent-framework/"*"scripts/install.sh"* ]] || false
+  run run_hook Write "$HOME/.Claude/skills/new/SKILL.md"
+  [[ "$output" == *'"decision": "block"'* ]] || false
+  run run_hook Edit "$HOME/.claude/Skills/foo/SKILL.md"
+  [[ "$output" == *"$(cd -P "$SRC" && pwd)/skills/foo/SKILL.md"* ]] || false
+  run run_hook Write "$HOME/.codex/Config.toml"        # the file need not exist yet
+  [[ "$output" == *'"decision": "block"'* ]] || false
+}
