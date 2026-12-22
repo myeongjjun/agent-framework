@@ -5,7 +5,7 @@
 # CPU, so one serial `bats tests/` waits on each start in turn. The pytest
 # files run meanwhile in one `uv run --with pytest` process.
 #
-#   tests/run.sh [file.bats|test_x.py ...]   JOBS=N (default: CPU count), SHARD=N tests per shard (default 3)
+#   tests/run.sh [file.bats|test_x.py ...]   JOBS=N (default: CPU count, at most 6), SHARD=N tests per shard (default 3)
 #   tests/run.sh --changed [BASE]    only the test files that name what changed since BASE
 #   tests/run.sh --changed --list    print that selection and stop
 #
@@ -20,11 +20,25 @@
 # whole suite. A changed file no test names is listed and selects nothing:
 # run the full suite before a push, as CI does.
 #
+# On macOS the run holds off idle sleep, and it is held while the Mac is in
+# DarkWake (up for background work with the fan off: a full run there ends in a
+# Thermal Emergency Sleep). A held run starts no new shard, says so in one line
+# on stderr and goes on by itself at the next full wake. Shards that already
+# run, and pytest once started, finish. A caller that stops a held run gets a
+# line that says no test failed.
+#
 # Exits 1 when a test fails or when the shards did not run every @test once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+# At most 6 by default. Endpoint security software spends CPU time, and so heat,
+# on process starts; of the values measured, 6 was the highest that lowered its
+# load. More jobs save a little wall time.
+jobs="${JOBS:-}"
+if [[ -z "${jobs}" ]]; then
+  jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+  ((jobs <= 6)) || jobs=6
+fi
 shard="${SHARD:-3}"
 if [[ "${1:-}" == --changed ]]; then
   shift
@@ -87,9 +101,56 @@ for f in "$@"; do
 done
 (($#)) || { files=(tests/*.bats); pyfiles=(tests/test_*.py); }
 work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
+watcher=
+# shellcheck disable=SC2329  # run by the trap
+cleanup() {
+  [[ ! -e "${work}/held" ]] || echo "tests/run.sh: stopped while held for DarkWake; no test failed, run it again when the Mac is awake" >&2
+  [[ -z "${watcher}" ]] || kill "${watcher}" 2>/dev/null || true
+  rm -rf "${work}"
+}
+trap cleanup EXIT
+
+# True only when pmset says so: elsewhere (Linux, CI) a run is never held.
+dark() {
+  local s
+  s="$(pmset -g systemstate 2>/dev/null)" || return 1
+  [[ "${s}" == *"Capabilities are:"* && "${s}" != *Graphics* ]]
+}
+# Return at once in a full wake; in DarkWake wait for the next one. Shards wait
+# while ${work}/held exists, so they need no pmset call of their own.
+nap() { sleep "${HOLD_POLL:-3}" > /dev/null 2>&1; }
+wait_awake() {
+  dark || return 0
+  local t=${SECONDS}
+  : > "${work}/held"
+  echo "tests/run.sh: held, not hung: the Mac is in DarkWake (fan off, risk of overheating); goes on at the next full wake" >&2
+  while dark && kill -0 $$ 2>/dev/null; do nap; done
+  kill -0 $$ 2>/dev/null || return 0  # the run was killed: watch_wake cleans up
+  echo "$((SECONDS - t))" >> "${work}/held-seconds"
+  rm -f "${work}/held"
+  echo "tests/run.sh: awake again after $((SECONDS - t))s, goes on" >&2
+}
+# Beside the run: no idle sleep while it works, no power assertion while it is held.
+watch_wake() {
+  local caf=
+  trap '[[ -z "${caf}" ]] || kill "${caf}" 2>/dev/null; exit 0' TERM
+  while kill -0 $$ 2>/dev/null; do
+    if [[ -n "${caf}" ]] && dark; then kill "${caf}" 2>/dev/null || true; caf=; fi
+    wait_awake
+    if [[ -z "${caf}" ]] && command -v caffeinate > /dev/null; then
+      caffeinate -i -w $$ > /dev/null 2>&1 & caf=$!
+    fi
+    nap
+  done
+  rm -rf "${work}"  # the run was killed: waiting shards then stop
+}
 
 start=$SECONDS
+if command -v pmset > /dev/null; then
+  wait_awake
+  watch_wake 3>&- &
+  watcher=$!
+fi
 py=skip pypid=
 if ((${#pyfiles[@]})); then
   if [[ -n "${CI:-}" ]]; then
@@ -139,6 +200,8 @@ PY
 
 # shellcheck disable=SC2016  # expanded by the inner bash
 printf '%s\0' "${work}"/*.args | xargs -0 -n 1 -P "${jobs}" bash -c '
+  while [[ -e "${1%/*}/held" ]]; do sleep 1; done
+  [[ -e "$1" ]] || exit 255  # the run was stopped: xargs starts no more
   { IFS= read -r file; IFS= read -r re; } < "$1"
   bats --timing --filter "${re}" "${file}" > "${1%.args}.tap" 2>&1 || true' _
 
@@ -157,7 +220,9 @@ echo "slowest:"
 sed -nE 's/^(not )?ok [0-9]+ (.*) in ([0-9]+)ms$/\3 \2/p' "${work}/all" | sort -rn | awk 'NR <= 8 { print "  " $0 }'
 pyrc=0
 pytest_done || pyrc=$?
-echo "${pass} passed, ${fail} failed, $((pass + fail))/${expected} run, $((SECONDS - start))s with ${jobs} jobs"
+held=""
+[[ ! -s "${work}/held-seconds" ]] || held=", $(awk '{ n += $1 } END { print n }' "${work}/held-seconds")s of it held for DarkWake"
+echo "${pass} passed, ${fail} failed, $((pass + fail))/${expected} run, $((SECONDS - start))s with ${jobs} jobs${held}"
 if ((fail || pass + fail != expected)); then
   ((pass + fail == expected)) || grep -h -B1 -A3 -E '^(ERROR|#)' "${work}"/*.tap | awk 'NR <= 40'
   exit 1

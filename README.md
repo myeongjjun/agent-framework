@@ -259,7 +259,7 @@ After import, document edits cannot resurrect cleared records. Preserve generate
 links independently of TODO numbering. Backlog is separate from the idea shelf (`brief shelf`).
 
 ```bash
-tests/run.sh                         # Bats suite in parallel + tests/test_*.py via uv-provided pytest (requires bats, uv)
+tests/run.sh                         # Bats suite in parallel + tests/test_*.py via uv-provided pytest (requires bats, uv); JOBS=N sets the parallel runs (default: CPU count, at most 6); waits while a Mac is in DarkWake
 tests/run.sh tests/test_brief_lead.py  # one file; .bats and .py files can be mixed
 tests/run.sh --changed               # only the test files that name what changed since origin/main (--list to print)
 python3 -I bin/req-lint --md agents/*.md skills/*/SKILL.md agent-context/constraints/*.md
