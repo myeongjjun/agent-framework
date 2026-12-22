@@ -50,6 +50,11 @@ if [[ -d "$parent" ]]; then
   expanded="${real_parent}/$(basename "$expanded")"
 fi
 
+# On a file system that ignores case (the macOS default), ~/.claude/Settings.json
+# opens settings.json: compare without case there.
+if [[ "${HOME}/.claude" -ef "${HOME}/.CLAUDE" || "${HOME}/.codex" -ef "${HOME}/.CODEX" ]]; then
+  shopt -s nocasematch
+fi
 blocked=0
 case "$expanded" in
   ${HOME}/.claude/settings.json)        blocked=1; reason="user-level Claude Code settings" ;;
