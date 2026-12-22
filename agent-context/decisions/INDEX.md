@@ -21,6 +21,7 @@
 | [011](2026-11-25-new-root-changes-nothing.md) | 2026-11-25 | A new-root task changes nothing; applied work never goes to the shelf |
 | [012](2026-12-07-desk-handover-quiet-patrol.md) | 2026-12-07 | The desk hands over during the day, and patrol does not wake it for its own changes (amends 003) |
 | [013](2026-12-14-agent-scout-without-committee.md) | 2026-12-14 | agent-scout proposes with one seat; the agent committee is removed (amends 009) |
+| [014](2026-12-14-staged-standards-transition.md) | 2026-12-14 | Move toward independent policies, knowledge, specifications and adapters in stages |
 
 ### Proposed
 
