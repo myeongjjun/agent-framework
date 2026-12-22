@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { band, DOC, harness, pane, RECORD_DOC } from './desk-doc'
-import { keyFindings, lines, paint, recordVisible, show } from './view'
+import { cellsOf, keyFindings, lines, paint, recordVisible, show } from './view'
 import { parseReplies, recIndex, replyParts, sessionOf, stripMd } from '../hooks/register'
 
 // Run before showing a brief-mod change: `claude plugin test cmux/brief-mod` prints the band and
@@ -199,6 +199,7 @@ test('view check: every decision row and running row of the Desk pane paints to 
   const state = JSON.parse(parts[5] ?? '{}')
   state.decisions.push({ ...state.decisions[1], id: 'a9', question: long, options: ['실행함', '나중에'] })
   state.decisions.push({ ...state.decisions[0], id: 'a8', question: 'x'.repeat(90), n: 3 })
+  state.decisions.push({ ...state.decisions[1], id: 'a7', card: '261222-kibana-proxy', question: 'kibana-proxy-prod: 런북 커밋을 합칠까?', options: ['합친다', '둔다'] })
   parts[5] = JSON.stringify(state)
   harness(on, [], { exitCode: 0, stdout: parts.join('\u001e'), stderr: '' })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
@@ -212,9 +213,13 @@ test('view check: every decision row and running row of the Desk pane paints to 
     }
     const decs = rowsOf(/^dec-/)
     const runs = rowsOf(/^run-/)
-    expect(decs).toHaveLength(4)
+    expect(decs).toHaveLength(5)
     expect(runs).toHaveLength(2)
     for (const r of [...decs, ...runs]) expect(paint(r, cols)).toHaveLength(1)
+    // The shelf-card arrow is drawn whole with a cell to spare (the desk cut `→카드` to `→카` at 40).
+    const card = paint(decs.find((r: any) => r.props.key === 'dec-a7'), cols)[0] ?? ''
+    expect(card).toMatch(/→카드$/)
+    expect(cellsOf(card)).toBeLessThan(cols)
     expect(lines(tree).join('\n')).toContain('데스크 prod kubectl 가드')
     await ui.unmount()
   }

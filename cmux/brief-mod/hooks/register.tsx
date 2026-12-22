@@ -727,8 +727,10 @@ export const register: Register = on => {
       const lead = `${k === at ? '▶' : ' '} ${pad(whoOf(d), whoW)} `
       const tail = letters ? ` ${letters}` : ''
       const hk = d.panel && open.findIndex(o => o.panel === d.panel) === k ? keyOf(d.n, 'dec') : undefined
-      // A plain Button with a hotkey draws `k: ` before its label.
-      const room = cols - cells(lead) - cells(tail) - (arrow ? cells(arrow) + 1 + (hk ? hk.length + 2 : 0) : 0)
+      // A plain Button with a hotkey draws `k: ` before its label. A Korean arrow (`→카드`) keeps one
+      // spare cell: on the desk at 40 columns the engine gave it one cell less and cut it to `→카` (12-22).
+      const spare = arrow && cells(arrow) > arrow.length ? 1 : 0
+      const room = cols - cells(lead) - cells(tail) - spare - (arrow ? cells(arrow) + 1 + (hk ? hk.length + 2 : 0) : 0)
       const label = fitCells(topicOf(d.head) + ((d.count ?? 1) > 1 ? ` · 외 ${(d.count ?? 1) - 1}건` : ''), room)
       return (
         <Box key={`dec-${d.key}`} flexDirection="row" columnGap={1}>
