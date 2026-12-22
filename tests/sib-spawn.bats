@@ -216,12 +216,12 @@ task_state() {  # $1 slug, $2 workspace ref, $3 task
 @test "task: a default spawn from a session joins the caller's workspace and takes its task" {
   mkdir -p "$BATS_TEST_TMPDIR/other-repo"
   export CMUX_WORKSPACE_ID="workspace:5"
-  task_state caller-task workspace:5 a2ahub-502
+  task_state caller-task workspace:5 demo-topic
   run "$SIB" spawn follow-up --workdir "$BATS_TEST_TMPDIR/other-repo"
   [ "$status" -eq 0 ]
   ! grep -q "cmux new-workspace" "$CMUX_STUB_LOG" || false
   grep -qx "workspace=workspace:5" "$STATE/follow-up.env"
-  grep -qx "task=a2ahub-502" "$STATE/follow-up.env"
+  grep -qx "task=demo-topic" "$STATE/follow-up.env"
 }
 
 @test "task: the caller's workspace id matches a state recorded by ref" {
