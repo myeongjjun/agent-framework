@@ -95,6 +95,17 @@ add_post() {
   [[ "$output" == *"새 것 없음"* ]] || false
 }
 
+# A release came out 10 minutes after a morning run, dated (UTC) the day before that run's local day. The
+# next run looked back only to the day of the last run, so no run ever listed it.
+@test "a release published just after a run, dated the day before it, is inside the next run's window" {
+  ran_daily 2037-12-06
+  run "$OW" brief daily
+  since="$(sed -n 's/.*done daily .*--since \([0-9-]*\).*/\1/p' <<<"$output")"
+  [[ -n "$since" && ! "$since" > "2037-12-05" ]] || false
+  run "$OW" brief daily --since 2037-12-08            # an explicit date is taken as it is
+  [[ "$output" == *"since 2037-12-08"* ]] || false
+}
+
 @test "this tool writes the observe ring only" {
   run "$OW" add daily --ring trial --source vendor-blog --published 2037-12-08 --title T --url "$POST"
   [ "$status" -ne 0 ]
@@ -212,7 +223,7 @@ add_post() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"https://vendor.example/blog/"* ]] || false
   [[ "$output" == *"https://vendor.example/tool/releases"* ]] || false
-  [[ "$output" == *"2037-12-07"* ]] || false
+  [[ "$output" == *"since 2037-12-04"* ]] || false          # 3 days before the last run
   [[ "$output" == *"50000"* ]] || false
   [[ "$output" == *"outside-material budget"* ]] || false   # the run asks what is left; no hard stop
   [[ "$output" == *"outside-material add daily"* ]] || false

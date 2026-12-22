@@ -18,7 +18,8 @@ and the line the desk shows each morning. It fetches nothing itself.
   outside-material budget --cap N                 tokens this Claude session used, and what is left of N
   outside-material morning                        the one line the desk shows this morning
 
-Daily: every new post since the last run from the fixed first-party sources (outside-sources.md).
+Daily: every new post from the fixed first-party sources (outside-sources.md), from 3 days before the last
+run on, so that a run also lists what an earlier run missed.
 Weekly: a topic search over the local scope (outside-scope.md), at most 10 items.
 Both write to observations.md, ring "observe" only. Moving items between rings is not this tool's job.
 Stalled: no daily run for 3 days, or no weekly run for 3 weeks.
@@ -49,6 +50,9 @@ CAP = {"daily": int(os.environ.get("OUTSIDE_MATERIAL_DAILY_CAP") or 150_000),   
        "weekly": int(os.environ.get("OUTSIDE_MATERIAL_WEEKLY_CAP") or 800_000)}  # run and flagged, never enforced
 WEEKLY_MAX = 10                            # weekly items per run
 FIRST_LOOKBACK = 7                         # a first run looks back this many days
+# A daily run looks back this many days before the last run, too. A post can come out after that run and still
+# carry that day's date or the one before (the feed is in UTC), or its source was down. `add` skips known links.
+OVERLAP = 3
 
 
 def today():
@@ -132,7 +136,9 @@ def cmd_due(args):
 def since_of(kind, args):
     if opt(args, "--since"):
         return dt.date.fromisoformat(opt(args, "--since"))
-    return last(kind) or today() - dt.timedelta(days=FIRST_LOOKBACK)
+    if last(kind):
+        return last(kind) - dt.timedelta(days=OVERLAP if kind == "daily" else 0)
+    return today() - dt.timedelta(days=FIRST_LOOKBACK)
 
 
 def cmd_brief(args):
