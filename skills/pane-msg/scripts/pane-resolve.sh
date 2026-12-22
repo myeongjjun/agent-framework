@@ -70,7 +70,7 @@ pane_state() { # $1=surface $2=workspace
      || "${area}" == *"Would you like to run the following command?"* \
      || "${area}" == *"Allow once"* || "${area}" == *"Allow always"* \
      || "${area}" == *"[y/N]"* || "${area}" == *"[Y/n]"* \
-     || "${area}" == *"Enter to confirm"* || "${area}" == *"trust this folder"* ]] \
+     || "${area}" == *[Ee]"nter to confirm"* || "${area}" == *"trust this folder"* ]] \
      || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${area}"; then
     echo approval; return
   fi

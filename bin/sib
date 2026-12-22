@@ -950,7 +950,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     fi
   }
   # A start screen that blocks the pane until a human answers it. Prints its
-  # name. Claude: the folder-trust dialog. Codex: the folder-trust screen, the
+  # name. Claude: the folder-trust dialog, also for an --add-dir folder. Codex: the folder-trust screen, the
   # update screen and the hooks-review screen. Each is an option list drawn with the input box's
   # own marker, and any key picks an option: Enter on the update screen runs
   # `brew upgrade` and ends the pane; on the hooks screen it may trust hooks.
@@ -959,6 +959,9 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     if [[ "${agent}" == "claude" ]]; then
       # Case-insensitive; start_screen runs in $(...), so the shopt stays there.
       shopt -s nocasematch
+      # The --add-dir dialog has its own text and puts its marker at an option.
+      [[ "${scr}" == *'Adding a new directory'* || "${scr}" == *'No, start without it'* ]] \
+        && { echo "added-folder trust dialog (an --add-dir folder Claude does not trust yet)"; return 0; }
       [[ "${scr}" == *'trust this folder'* || "${scr}" == *'do you trust the files'* ]] \
         && { echo trust; return 0; }
     else
@@ -996,7 +999,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     exit 6
   fi
   if [[ -n "${blocked_by}" ]]; then
-    echo "✗ sib '${slug}' (${agent}) → ${ws} ${surface} — waiting at Codex's ${blocked_by}" >&2
+    echo "✗ sib '${slug}' (${agent}) → ${ws} ${surface} — waiting at $([[ ${agent} == codex ]] && echo Codex || echo Claude)'s ${blocked_by}" >&2
     echo "  no key was sent to it; answer it in the pane (user decision) — the pane stays open" >&2
     [[ -n "${prompt}" ]] && echo "  prompt not sent; after answering: sib send ${slug} \"...\"" >&2
     exit 6

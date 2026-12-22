@@ -972,6 +972,27 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   ! grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG"
 }
 
+# Claude Code 2.1.356, as drawn: no "trust this folder", and a marker line that can pass for the input box.
+@test "a pane stuck at the trust dialog of an --add-dir folder is reported and gets no key" {
+  trust_setup
+  export CMUX_STUB_SCREEN="────────────────────────────────
+Adding a new directory:
+
+/x/added
+
+This session hasn't worked here before. Is this a directory you created or one you trust?
+
+❯ No, start without it
+  Yes, add it
+
+enter to confirm · esc to exit"
+  run "$SIB" spawn tr-added --workdir "$HOME/other" -- "do the thing"
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"Claude's added-folder trust dialog"* ]] || false
+  ! grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG" || false
+  [ "$(grep -c "send-key" "$CMUX_STUB_LOG")" -eq 1 ]      # the launch command's own Enter
+}
+
 # --- state with spaces / help ------------------------------------------------
 
 @test "a workdir with spaces survives sib list and kill" {

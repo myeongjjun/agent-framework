@@ -166,7 +166,7 @@ if [[ "${area}" == *"Press enter to confirm"* \
    || "${area}" == *"Would you like to run the following command?"* \
    || "${area}" == *"Allow once"* || "${area}" == *"Allow always"* \
    || "${area}" == *"[y/N]"* || "${area}" == *"[Y/n]"* \
-     || "${area}" == *"Enter to confirm"* || "${area}" == *"trust this folder"* ]] \
+     || "${area}" == *[Ee]"nter to confirm"* || "${area}" == *"trust this folder"* ]] \
    || grep -qE '^[[:space:]]*[›❯] 1\. Yes' <<<"${area}"; then
   echo "REFUSED: approval prompt on ${surface} — resolve it before messaging." >&2
   exit 3

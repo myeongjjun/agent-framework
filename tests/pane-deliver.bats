@@ -273,6 +273,18 @@ $RULE
   [[ "$output" == *DRY-RUN* ]]
 }
 
+@test "the trust dialog of an added folder is refused (lower-case 'enter to confirm')" {
+  export CMUX_STUB_SCREEN="Adding a new directory:
+
+❯ No, start without it
+  Yes, add it
+
+enter to confirm · esc to exit"
+  deliver
+  [ "$status" -eq 3 ]
+  ! grep -qE "cmux send" "$CMUX_STUB_LOG" || false
+}
+
 @test "a real folder-trust dialog is still refused (exit 3)" {
   export CMUX_STUB_SCREEN="$RULE
  Accessing workspace:
