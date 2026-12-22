@@ -727,6 +727,16 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   ! grep -q "effort" "$CMUX_STUB_LOG" || false
   run "$SIB" spawn e-bad --effort 'x;rm' --workdir "$WORKDIR" --no-report
   [ "$status" -ne 0 ]
+  # a typo, or a level only the other agent has
+  run "$SIB" spawn e-typo --effort hihg --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"low medium high xhigh max"* ]] || false
+  run "$SIB" spawn e-ultra --effort ultra --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  run "$SIB" spawn e-typo-cx --codex --effort hihg --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  run "$SIB" spawn e-ultra-cx --codex --effort ultra --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
 }
 
 # The pane shows the brief's head and its tail, the folders line.

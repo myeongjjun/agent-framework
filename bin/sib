@@ -574,9 +574,13 @@ spawn)
   [[ -z "${kind}" || "${kind}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "--kind must be lowercase-kebab: ${kind}"
   [[ -z "${model}" || "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
   # Same for effort: claude --effort <l> / codex -c model_reasoning_effort=<l>.
-  # The agent's CLI rejects a level it does not know.
+  # Checked here: claude only warns about a level it does not know and runs at
+  # its default. Codex takes any word and leaves it to the model, so its list
+  # is every level it names; a model may support fewer.
   if [[ -n "${effort}" ]]; then
-    [[ "${effort}" =~ ^[a-z]+$ ]] || die "--effort must be a plain level name: ${effort}"
+    efforts="low medium high xhigh max"
+    [[ "${agent}" == "codex" ]] && efforts="none minimal ${efforts} ultra persistent"
+    [[ "${effort}" =~ ^[a-z]+$ && " ${efforts} " == *" ${effort} "* ]] || die "--effort for ${agent} must be one of: ${efforts} (got: ${effort})"
     if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -c model_reasoning_effort=${effort}"; else agent_cmd+=" --effort ${effort}"; fi
   fi
   [[ -n "${agent_def}" ]] && agent_cmd+=" --agent ${agent_def}"
