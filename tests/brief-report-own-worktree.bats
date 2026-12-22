@@ -133,3 +133,27 @@ remote_setup() {
   run python3 "$BRIEF" report "done-report: ready | did: x"
   [ "$status" -ne 0 ]
 }
+
+# A session stacked on another sib branch (`sib spawn --base sib/<other>`): its work goes to the default
+# branch, and the recorded base may never hold it.
+stacked_setup() {
+  git -C "$REPO" branch -q sib/other main
+  sed -i.bak 's#^base=.*#base=sib/other#' "$XDG_DATA_HOME/sib/state/x.env"
+}
+
+@test "own worktree stacked on another sib branch: work on the default branch reports ready" {
+  stacked_setup
+  git -C "$REPO" merge -q --squash sib/x; git -C "$REPO" commit -q -m "squash x"
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qF "[agent] [message] [$DESK]" "$STUB/calls"
+}
+
+@test "own worktree stacked on another sib branch: work on neither branch is refused and names the default branch" {
+  stacked_setup
+  cd "$WT"
+  run python3 "$BRIEF" report "done-report: ready | did: x"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"--target main --yes"* ]] || false
+}
