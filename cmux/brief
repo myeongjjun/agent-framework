@@ -138,8 +138,9 @@
   brief shelf [--all|--json|--summary]
                             open·parked 카드 목록(번호, 날짜, 제목, 열린 질문 수, 보존 기한이 7일 안이면 남은 날).
                             번호는 올린 순이라 --all(adopted·dropped 포함)에서도 같다. --summary 는 데스크 아침 보고 줄.
-  brief shelf open <번호|이름> 대화 기록이 있으면 새 워크스페이스에서 이어서 열고, 없으면 카드의 새로 시작용 브리프로
-                            `sib spawn` 한다. parked 카드는 open 으로 돌린다.
+  brief shelf open <번호|이름> 카드의 세션이 이미 열려 있으면 그 pane 으로 가고, 대화 기록이 있으면 새 워크스페이스에서
+                            이어서 열고, 없으면 카드의 새로 시작용 브리프로 `sib spawn` 한다. 연 pane 으로 화면을 옮긴다.
+                            parked 카드는 open 으로 돌린다.
   brief shelf set <번호|이름> open|parked|adopted|dropped
   brief shelf pick [낱말...] 데스크가 한가할 때 제안할 카드 하나(하루 1번, 같은 카드 7일에 1번. 보존 기한이 가까운 것 →
                             낱말이 겹치는 것 → 오래된 것). 답 없는 제안이 3번이면 parked 로 내린다. 없으면 exit 1.
@@ -6377,7 +6378,9 @@ def shelf_find(ref):
     if ref.isdigit():
         c = next((c for c in cards if c["n"] == int(ref)), None)
     else:
-        hits = [c for c in cards if ref.lower() in (c["name"] + " " + c["title"]).lower()]
+        # A whole card name wins over substring hits: the band opens a card by name, and "x" is inside "x-2"
+        hits = [c for c in cards if c["name"] == ref] or \
+            [c for c in cards if ref.lower() in (c["name"] + " " + c["title"]).lower()]
         c = hits[0] if len(hits) == 1 else None
         if len(hits) > 1:
             sys.exit("brief: 여러 카드가 맞습니다: " + ", ".join(f"{h['n']}. {h['title']}" for h in hits))
@@ -6602,13 +6605,36 @@ def shelf_pick(words, now=None):
     return c, ""
 
 
+def shelf_live(c, ss=None):
+    """The open session of card c: its conversation id (resume keeps it), its old pane, or the `shelf-<slug>` pane
+    that `shelf_open` spawned from the restart brief. None if none is open."""
+    m, slug = c["meta"], "shelf-" + c["name"][7:][:24]
+    ss = sessions() if ss is None else ss
+    return next((s for s in ss if (m.get("session") and s.get("session") == m["session"])
+                 or (m.get("panel") and s["panel"].lower() == m["panel"].lower())), None) or \
+        next((s for s in ss if (s.get("title") or "").split(" ")[0] == slug), None)
+
+
+def shelf_focus_ws(ws):
+    """Bring the workspace a reopen just made to the front (sib spawns with --focus false)."""
+    cmux("select-workspace", "--workspace", ws)
+    subprocess.run(["open", "-b", "com.cmuxterm.app"], capture_output=True)
+
+
 def shelf_open(c):
-    """카드를 다시 연다: 대화 기록이 있으면 새 워크스페이스에서 resume, 없으면 새로 시작용 브리프로 `sib spawn`."""
+    """카드를 다시 연다: 이미 열린 세션이 있으면 그 pane 으로 가고, 대화 기록이 있으면 새 워크스페이스에서 resume,
+    없으면 새로 시작용 브리프로 `sib spawn`. 어느 쪽이든 그 pane 으로 화면을 옮긴다."""
     m = c["meta"]
     cwd = os.path.expanduser(m.get("cwd") or "~")
     if not os.path.isdir(cwd):
         cwd = HOME
-    if m.get("session") and transcript(m):
+    live = shelf_live(c)
+    if live:
+        err = go_panel(live["panel"])
+        if err:
+            sys.exit(f"brief: 이미 열린 세션({live['title']})으로 못 갔습니다: {err}")
+        how = f"이미 열려 있어 그 pane 으로 감 ({live['title']})"
+    elif m.get("session") and transcript(m):
         r = cmux("new-workspace", "--name", "🌱 " + c["title"][:30], "--cwd", cwd)
         ws = re.search(r"workspace:\S+", r.stdout or "")
         if r.returncode or not ws:
@@ -6628,6 +6654,7 @@ def shelf_open(c):
         r2 = cmux("send-key", "--surface", surf.group(0), "--workspace", ws.group(0), "enter")
         if r.returncode or r2.returncode:
             sys.exit("brief: 다시 열기 명령을 못 넣었습니다: " + (r.stderr + r2.stderr).strip())
+        shelf_focus_ws(ws.group(0))
         how = f"대화를 이어서 엶 ({ws.group(0)})"
     else:
         sib = os.environ.get("BRIEF_SIB") or next((p for p in (  # BRIEF_SIB: 시험용 재정의
@@ -6639,6 +6666,9 @@ def shelf_open(c):
                            capture_output=True, text=True)
         if r.returncode:
             sys.exit("brief: sib spawn 실패: " + (r.stderr or r.stdout).strip())
+        ws = re.search(r"workspace:\S+", r.stdout or "")
+        if ws:
+            shelf_focus_ws(ws.group(0))
         how = "대화 기록이 없어 새로 시작용 브리프로 새 세션을 띄움"
     if c["state"] == "parked":
         shelf_set(c, "open")

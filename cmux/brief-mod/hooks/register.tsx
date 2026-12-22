@@ -61,6 +61,8 @@ type QueueRow = Decision & {
   key: string; panel: string; answered: string; verb: string; legacy: boolean; count?: number
   // Whose question it is, said in the band so a question like "이 판정을 …" has its subject.
   session: string; rec: string
+  // The shelf card a session-less record came from: its pane opens again with `brief shelf open`.
+  card: string
 }
 
 // The asking session: `N번 <TODO title>`, the pane's title, the shelf card, or none.
@@ -79,7 +81,7 @@ export function queue(view: DeskView): QueueRow[] {
   if (view.asks !== null) return view.asks.map(r => ({
     key: r.id, panel: r.panel, head: stripMd(r.question), n: r.n, options: r.options.map(stripMd), late: '',
     answered: r.answered_at, verb: r.panel ? '답' : '고름', legacy: false, count: r.count,
-    session: sessionOf(r, view.todo), rec: stripMd(r.recommendation),
+    session: sessionOf(r, view.todo), rec: stripMd(r.recommendation), card: r.panel ? '' : r.card ?? '',
   }))
   const today = new Date().toLocaleDateString('sv-SE')
   return view.decisions.flatMap((text, i) => {
@@ -88,7 +90,7 @@ export function queue(view: DeskView): QueueRow[] {
     if (!panel && (!due || due > today)) return []
     const d = parseDecision(text)
     return [{ ...d, key: String(i), panel, answered: view.answered[i] ?? '',
-      verb: panel ? '답' : verbOf(text), legacy: true, session: sessionOf({ n: d.n, panel }, view.todo), rec: '' }]
+      verb: panel ? '답' : verbOf(text), legacy: true, session: sessionOf({ n: d.n, panel }, view.todo), rec: '', card: '' }]
   })
 }
 
@@ -107,8 +109,9 @@ export function parseAsks(value: unknown): AskRow[] | null {
 
 // 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
 // 그래서 띠는 누르는 법을 함께 보인다. pane 이동은 프롬프트에서 /go N 으로도 된다.
-export function keysHint(dec: Decision, open: number, panel = ''): string {
-  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(panel ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
+// g 는 세션 pane 으로 가고, 선반 카드의 결정이면 그 카드의 세션을 다시 열고(이미 열려 있으면 그대로) 그리로 간다.
+export function keysHint(dec: Decision, open: number, panel = '', card = ''): string {
+  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(panel || card ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
   if (keys.length === 0) return ''
   return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${panel && dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
 }
@@ -405,11 +408,11 @@ export const decisionHead = (text: string, full = false): string => {
 }
 
 // brief 를 실행하고 한 줄 결과를 알림으로 보여 준다(패널·띠에서 눌렀을 때).
-async function press($: EngineInterface, argv: string[]): Promise<void> {
+async function press($: EngineInterface, argv: string[], timeoutMs = 10000): Promise<void> {
   try {
     const ran = await $.process.run(
       ['/bin/sh', '-c', 'exec "$HOME/.local/bin/brief" "$@"', 'brief', ...argv],
-      { timeoutMs: 10000 },
+      { timeoutMs },
     )
     const out = (ran.stdout || ran.stderr).trim().split('\n')[0]
     if (out) $.ui.toast(out)
@@ -418,6 +421,11 @@ async function press($: EngineInterface, argv: string[]): Promise<void> {
   }
   void refresh($)
 }
+
+// 선반 카드의 세션을 다시 연다: 이미 열려 있으면 그 pane 으로, 아니면 resume 이나 새로 시작용 브리프로 띄우고 그리로.
+// 새 세션은 sib 가 부팅을 기다려서 오래 걸릴 수 있다. 카드에 옮겨 둔 결정은 새 세션 몫이 되어 목록에서 빠진다.
+export const SHELF_OPEN_MS = 60000
+const openCard = ($: EngineInterface, card: string) => press($, ['shelf', 'open', card], SHELF_OPEN_MS)
 
 // 띠의 a/b 키: 고른 답을 프롬프트에 넣는다(보내지는 않는다). Enter 를 누르면 데스크가 받아 그 세션에 전한다.
 async function answer($: EngineInterface, d: Decision, letter: string, option: string): Promise<void> {
@@ -482,6 +490,7 @@ export const register: Register = on => {
     const cur = open[at]
     const dec = cur ?? null
     const panel = cur?.panel ?? ''
+    const card = cur?.card ?? ''
     const worse = worsening(view.board)
     // Desk 패널이 옆에 보이면 네 갈래 숫자는 패널 제목에 있다. 패널이 자리를 못 잡았을 때만 띠가 대신 보인다(R3).
     let panelUp = false
@@ -549,13 +558,14 @@ export const register: Register = on => {
             {dec.options.length === 0 && dec.late ? <Text dimColor wrap="wrap">{`미루면: ${dec.late}`}</Text> : null}
           </Box>
         )}
-        {dec && (panel || open.length > 1) && (
+        {dec && (panel || card || open.length > 1) && (
           <Box flexDirection="row" columnGap={2}>
             {panel && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', panel])}>pane 으로</Button>}
+            {card && <Button key="band-open" plain dimColor hotkey="g" onPress={() => void openCard($, card)}>pane 으로 (카드 다시 엶)</Button>}
             {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
           </Box>
         )}
-        {dec && keysHint(dec, open.length, panel) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length, panel)}</Text>}
+        {dec && keysHint(dec, open.length, panel, card) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length, panel, card)}</Text>}
       </Box>
     )
   })
@@ -699,7 +709,7 @@ export const register: Register = on => {
           {open.map((d, k) => {
             const { panel, verb } = d
             const tail = d.options.length ? d.options.slice(0, 7).map((_, j) => 'abcdefg'[j]).join(' ') : ''
-            // 줄을 누르면 띠에 올리고, 세션이 딸린 줄은 끝의 `→ N번` 이 그 pane 으로 간다(R7: 누른 대로).
+            // 줄을 누르면 띠에 올리고, 세션이 딸린 줄은 끝의 `→ N번` 이 그 pane 으로, 선반 카드 줄은 `→ 카드 열기` 가 그 세션을 다시 열고 그리로 간다(R7: 누른 대로).
             return (
               <Box key={`dec-${d.key}`} flexDirection="row" columnGap={1}>
                 <Box flexShrink={1}>
@@ -714,6 +724,7 @@ export const register: Register = on => {
                   </Button>
                 </Box>
                 {panel && <Button key={`dec-go-${d.key}`} plain dimColor hotkey={open.findIndex(o => o.panel === panel) === k ? keyOf(d.n, 'dec') : undefined} onPress={go(panel)}>{d.n > 0 ? `→ ${d.n}번` : '→ pane'}</Button>}
+                {d.card && <Button key={`dec-open-${d.key}`} plain dimColor onPress={() => void openCard($, d.card)}>→ 카드 열기</Button>}
               </Box>
             )
           })}

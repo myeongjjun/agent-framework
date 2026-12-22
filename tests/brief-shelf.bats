@@ -35,8 +35,11 @@ case "$1 $2" in
   *) : ;;
 esac
 EOF
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB/sib-args"\n' > "$BRIEF_SIB"
-  chmod +x "$BRIEF_CMUX" "$BRIEF_SIB"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB/sib-args"\necho "✓ sib x (claude) → workspace:7 surface:3"\n' > "$BRIEF_SIB"
+  # `open -b <app>` brings cmux to the front after a move; the stub only records it.
+  printf '#!/usr/bin/env bash\necho "open $*" >> "$STUB/calls"\n' > "$HOME/bin/open"
+  export PATH="$HOME/bin:$PATH"
+  chmod +x "$BRIEF_CMUX" "$BRIEF_SIB" "$HOME/bin/open"
   # The session's transcript: its first user request, then a meta line that is not a request.
   cat > "$HOME/.claude/projects/p/sid-a.jsonl" <<'EOF'
 {"type":"user","isMeta":true,"timestamp":"2025-11-19T01:00:00Z","message":{"content":"<command-name>/clear</command-name>"}}
@@ -113,8 +116,12 @@ Read the proposal first." "$@"
   [ "$status" -ne 0 ]
 }
 
+# The shelving session has closed: no pane of the card is open.
+no_sessions() { echo '{"items":[]}' > "$STUB/current.json"; }
+
 @test "shelf open: a card whose transcript exists resumes it in a new workspace; parked goes back to open" {
   shelve --state parked
+  no_sessions
   run python3 "$BRIEF" shelf open 1
   [ "$status" -eq 0 ]
   [[ "$output" == "다시 엶: Idea shelf for design talks — 대화를 이어서 엶 (workspace:9)"* ]] || false
@@ -127,6 +134,7 @@ Read the proposal first." "$@"
 
 @test "shelf open: without a transcript the restart brief starts a new session through sib" {
   shelve
+  no_sessions
   rm "$HOME/.claude/projects/p/sid-a.jsonl"
   run python3 "$BRIEF" shelf open design
   [ "$status" -eq 0 ]
@@ -136,6 +144,57 @@ Read the proposal first." "$@"
   grep -qx -- "--root" "$STUB/sib-args"
   grep -q "Build the idea shelf." "$STUB/sib-args"
   grep -q "$SHELF/" "$STUB/sib-args"
+}
+
+@test "shelf open: the resumed workspace and the spawned one come to the front" {
+  shelve
+  no_sessions
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 0 ]
+  grep -q "cmux select-workspace --workspace workspace:9" "$STUB/calls"
+  grep -q "open -b com.cmuxterm.app" "$STUB/calls"
+  rm "$HOME/.claude/projects/p/sid-a.jsonl" "$STUB/calls"
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 0 ]
+  grep -q "cmux select-workspace --workspace workspace:7" "$STUB/calls"
+}
+
+@test "shelf open: a card whose session is already open goes to that pane; no second session" {
+  shelve --state parked
+  card="$(basename "$(ls "$SHELF"/*.md)" .md)"
+  run python3 "$BRIEF" shelf open "$card"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"이미 열려 있어 그 pane 으로 감 (Idea talk)"* ]] || false
+  grep -q "cmux focus-panel --panel $A --workspace W1" "$STUB/calls"
+  if grep -q "new-workspace" "$STUB/calls"; then false; fi
+  [ ! -e "$STUB/sib-args" ]
+  grep -q '^- 상태: open' "$SHELF"/*.md
+}
+
+@test "shelf open: a pane spawned from the restart brief counts as the card's open session" {
+  shelve
+  card="$(basename "$(ls "$SHELF"/*.md)" .md)"
+  python3 - "$SHELF" <<'PY'
+import glob, sys
+p = glob.glob(sys.argv[1] + '/*.md')[0]
+open(p, 'w').write(open(p).read().replace('"session": "sid-a"', '"session": ""').replace('"panel": "AAAA-PANEL"', '"panel": ""'))
+PY
+  printf '{"items":[{"label":"shelf-%s 브리프 작업","cwd":"%s","agents":[{"kind":"claude","state":"idle","session_id":"sid-new","last_activity_at":"2037-11-19T02:10:00Z"}],"projections":[{"panel_id":"BBBB-PANEL","workspace_id":"W2"}]}]}' \
+    "${card:7:24}" "$HOME/work" > "$STUB/current.json"
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 0 ]
+  grep -q "cmux focus-panel --panel BBBB-PANEL --workspace W2" "$STUB/calls"
+  [ ! -e "$STUB/sib-args" ]
+}
+
+@test "shelf open: a whole card name picks that card even when another card's name contains it" {
+  mkdir -p "$SHELF"
+  printf '# One\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  One.\n' > "$SHELF/231114-talk.md"
+  printf '# Two\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  Two.\n' > "$SHELF/231114-talk-2.md"
+  no_sessions
+  run python3 "$BRIEF" shelf open 231114-talk
+  [ "$status" -eq 0 ]
+  [[ "$output" == "다시 엶: One —"* ]] || false
 }
 
 @test "shelf open: Codex resume keeps the new terminal environment instead of the old shell snapshot" {
@@ -149,6 +208,7 @@ folder = os.path.expanduser('~/.codex/sessions/2030/01/01')
 os.makedirs(folder)
 open(folder + '/rollout-sid-a.jsonl', 'w').write('{}\n')
 PY
+  no_sessions
   run python3 "$BRIEF" shelf open 1
   [ "$status" -eq 0 ]
   grep -q 'exec codex -c features.shell_snapshot=false resume sid-a' "$STUB/calls"

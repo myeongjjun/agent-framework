@@ -415,3 +415,42 @@ test('pane summaries draw once on Desk and band while answers keep the represent
   expect(await b.find({ type: 'Text', text: /세션 없는 질문/ })).toBeTruthy()
   await b.unmount()
 })
+
+// A record moved to a shelf card has no pane; g opens the card's session again (or goes to it if open).
+const CARD_DOC = () => DOC() + '\n\u001e\n' + JSON.stringify({
+  managed: true, backlog: 0,
+  decisions: [
+    { id: 'c1', panel: '', card: '261222-kibana-proxy', question: '합칠지', options: ['합친다', 'sib 브랜치에만 둔다'], recommendation: '', due: '', n: 0, answered_at: '' },
+    { id: 'c2', panel: '', card: '261221-other-card', question: '남길지', options: ['A', 'B'], recommendation: '', due: '', n: 0, answered_at: '' },
+    { id: 'a1', panel: 'pane-stable', question: '같은 제목', options: ['A', 'B'], recommendation: 'A', due: '', n: 0, answered_at: '' },
+  ],
+})
+
+test('a shelf-card record offers g in the band and an arrow in the pane; both run brief shelf open <card>', async ($, on) => {
+  const calls: string[][] = []
+  harness(on, calls, { exitCode: 0, stdout: CARD_DOC(), stderr: '' })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const b = await band($, 120)
+  const shown = (await b.find({ key: 'band-open' } as any))
+  expect(shown?.text).toBe('pane 으로 (카드 다시 엶)')
+  expect(await b.find({ key: 'band-go' } as any)).toBeFalsy()
+  expect((await b.find({ type: 'Text', text: /^키:/ }))?.text).toContain('a·b·g·n')
+  // Every shelf-card row of the band offers the jump; the pane row keeps its plain go.
+  const offered: string[] = []
+  for (const _ of [0, 1, 2]) {
+    offered.push((await b.find({ key: 'band-open' } as any)) ? 'open' : (await b.find({ key: 'band-go' } as any)) ? 'go' : 'none')
+    await b.press({ key: 'band-next' } as any)
+  }
+  expect(offered).toEqual(['open', 'open', 'go'])
+  await b.press({ key: 'band-open' } as any)
+  await b.unmount()
+  const p = await pane($)
+  expect((await p.find({ key: 'dec-open-c2' } as any))?.text).toBe('→ 카드 열기')
+  expect(await p.find({ key: 'dec-open-a1' } as any)).toBeFalsy()
+  await p.press({ key: 'dec-open-c2' } as any)
+  await p.unmount()
+  expect(calls.filter(c => c.includes('shelf')).map(c => c.slice(-3))).toEqual([
+    ['shelf', 'open', '261222-kibana-proxy'], ['shelf', 'open', '261221-other-card'],
+  ])
+})
