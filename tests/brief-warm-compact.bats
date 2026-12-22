@@ -175,7 +175,7 @@ PY
 
 @test "auto-park: a recorded question parks a clean session after a report; with no report since the input it stays open" {
   git init -q "$HOME/repo" && echo x > "$HOME/repo/f"
-  sed -i '' "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
+  sed -i.bak "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
   answer 50 90000 ephemeral_1h_input_tokens "Which one?"
   CMUX_PANEL_ID=$A python3 "$BRIEF" ask "Wiki or more tests?" --option wiki --option tests --recommendation wiki >/dev/null
   run python3 "$BRIEF" warm-compact --dry-run
@@ -206,7 +206,7 @@ PY
 desk_session() {  # session A is the desk; morning-brief.sh is stubbed to record the handover call
   export BRIEF_DESK_PANEL=$A BRIEF_MORNING="$HOME/bin/morning-brief"
   printf '#!/usr/bin/env bash\necho "morning $*" >> "$STUB/calls"\n' > "$BRIEF_MORNING"; chmod +x "$BRIEF_MORNING"
-  touch -t "$(date -v-60M +%Y%m%d%H%M)" "$T"
+  touch -t "$(date -v-60M +%Y%m%d%H%M 2>/dev/null || date -d "-60 min" +%Y%m%d%H%M)" "$T"  # BSD, then GNU (CI)
 }
 
 @test "warm-compact: an idle large desk is handed over on this clock, once, never compacted" {
@@ -400,7 +400,7 @@ PY
 
 @test "auto-park: files the session edited stay uncommitted in another repo than its cwd; the pane stays open" {
   git init -q "$HOME/repo" && git init -q "$HOME/other" && echo x > "$HOME/other/f.txt"
-  sed -i '' "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
+  sed -i.bak "s#\"cwd\":\"$HOME\"#\"cwd\":\"$HOME/repo\"#" "$STUB/current.json"
   printf '{"type":"assistant","timestamp":"%s","message":{"content":[{"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"%s"}}]}}\n' \
     "$(ago 52)" "$HOME/other/f.txt" >> "$T"
   answer 50 90000; report ready

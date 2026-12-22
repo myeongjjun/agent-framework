@@ -11,6 +11,9 @@ setup() {
   export AGENT_SCOUT_CODEX_DIR="$T/codex" AGENT_SCOUT_BRIEFS="$T/briefs" AGENT_SCOUT_DESK="$T/desk"
   export AGENT_SCOUT_AREAS="$T/areas.md" AGENT_SCOUT_LOCAL="$T/local.md" AGENT_SCOUT_TODAY="2037-11-23"
   export AGENT_SCOUT_CMD="$T/fake-scout" CALLS="$T/calls" AGENT_SCOUT_ASKED="$T/asked.json"
+  # A fresh, low 5-hour figure: the tests never read this machine's own usage file (absent on CI).
+  unset AGENT_SCOUT_STOP_PCT; export AGENT_SCOUT_USAGE_FILE="$T/token-usage.jsonl"
+  printf '{"t": %s, "label": "Session", "used": 10}\n' "$(date +%s)" >"$AGENT_SCOUT_USAGE_FILE"
   export AGENT_SCOUT_POLL_SCALE=0   # stub panes answer during the spawn: pane polls need no real wait
   mkdir -p "$T/agents" "$T/skills" "$T/claude/p1" "$T/codex" "$T/briefs" "$T/desk"
   cat >"$AGENT_SCOUT_CONFIG" <<'EOF'

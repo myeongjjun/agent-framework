@@ -15,6 +15,7 @@ limits() {  # $1 five_hour used %: 2 of 5 hours gone; seven_day: 1 of 7 days gon
   python3 -c 'import json,sys,time; n=int(time.time()); print(json.dumps({"at": n, "rate_limits": {"five_hour": {"used_percentage": float(sys.argv[1]), "resets_at": n+3*3600}, "seven_day": {"used_percentage": 8, "resets_at": n+6*86400}}}))' "$1" > "$LIMITS"
 }
 msg() { printf '{"type":"assistant","timestamp":"%s","message":{"id":"%s","usage":{"input_tokens":%s}}}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >> "$HOME/.claude/projects/-x/s.jsonl"; }
+mtime() { python3 -c 'import os,sys; print(int(os.path.getmtime(sys.argv[1])))' "$1"; }  # stat's flags differ on BSD and GNU
 usage() { grep '^const USAGE = ' "$PANEL" | sed -E 's/^const USAGE = (.*);$/\1/' | python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
 
 @test "render writes fresh limits and today's tokens into the panel" {
@@ -89,7 +90,7 @@ SH
   [ -e "$HOME/.cache/cmux/codex-server-limits.json.tried" ]
   for _ in $(seq 50); do [ "$(usage '[m["used"] for m in d["meters"] if m["label"].startswith("Codex")]')" = "[47]" ] && break; sleep 0.1; done
   [ "$(usage '[m["used"] for m in d["meters"] if m["label"].startswith("Codex")]')" = "[47]" ]   # the background read redrew the panel
-  touch -t 202001010000 "$HOME/.cache/cmux/codex-server-limits.json"; t=$(stat -f %m "$HOME/.cache/cmux/codex-server-limits.json")
+  touch -t 202001010000 "$HOME/.cache/cmux/codex-server-limits.json"; t=$(mtime "$HOME/.cache/cmux/codex-server-limits.json")
   run python3 "$BRIEF" render; [ "$status" -eq 0 ]; sleep 0.5
-  [ "$(stat -f %m "$HOME/.cache/cmux/codex-server-limits.json")" = "$t" ]   # no second read within five minutes
+  [ "$(mtime "$HOME/.cache/cmux/codex-server-limits.json")" = "$t" ]   # no second read within five minutes
 }
