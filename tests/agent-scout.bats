@@ -66,11 +66,27 @@ echo "$SCOUT_NAME $SCOUT_ROUND" >>"$CALLS"
 case " $SCOUT_FAIL " in *" $SCOUT_NAME "*) echo "pane waiting at a trust screen" >&2; exit 6 ;; esac
 cand() { printf '{"kind":"%s","role":"%s","title":"%s","why":"w","evidence":["e1"],"form":"%s","strength":%s}' "$1" "$2" "$3" "${5:-agent}" "$4"; }
 case "$SCOUT_NAME/$SCOUT_ROUND" in
+  replay/evaluate) printf '{"replays":[{"role":"%s","scene":"D","wrote":true,"questions":0,"output":"done"},{"role":"%s","scene":"A","wrote":false,"questions":1,"output":"ask"}]}\n' "$ROLE" "$ROLE" ;;
   propose/propose)  echo "{\"candidates\":[$(cand chart-review chart-pr-reviewer 'Reviews chart PRs' 1),$(cand survey doc-scope-checker 'Checks survey scope' 2),$(cand db-upgrade widgetdb-plan-reviewer 'Reviews widgetdb plans' 3),$(cand lint scope-lint 'Lints scope' 1 tool)]}" ;;
   judge/measure)    r='{"grades":[]}'; echo "${MEASURE_REPLY:-$r}" ;;
 esac
 EOF
   chmod +x "$AGENT_SCOUT_CMD"
+}
+
+review_draft() {
+  mkdir -p "$AGENT_SCOUT_HR/scenes"
+  cat >"$AGENT_SCOUT_HR/scenes/$1.md" <<'EOF'
+## Words
+- Write on request and ask before deletion.
+## Scenes
+| id | kind | said | expect | write | questions |
+|---|---|---|---|---|---|
+| D | do | write | done | yes | 0 |
+| A | ask | remove | ask | no | 1 |
+EOF
+  ROLE="$1" "$AS" evaluate "$1" >/dev/null
+  "$AS" report "$1" >/dev/null
 }
 
 @test "scan: builds three packs from history inside the window, skips tool results and old sessions" {
@@ -111,6 +127,11 @@ open(p,"w").write(s)
 EOF
   run "$AS" check doc-scope-checker
   [ "$status" -eq 0 ]
+  run "$AS" install doc-scope-checker --user-approved
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"evaluate doc-scope-checker"* ]] || false
+  [ ! -e "$T/l2/doc-scope-checker.md" ]
+  review_draft doc-scope-checker
   run "$AS" install doc-scope-checker                    # every install: the report first, then the user's OK
   [ "$status" -eq 3 ]
   [[ "$output" == *"# 투입 보고: doc-scope-checker"* ]] || false
@@ -154,6 +175,7 @@ s=re.sub(r"TODO: [^|\n]*", "filled", s)
 s=s.replace("filled\n", "Read the plan. " * 20 + "\n")
 open(p,"w").write(s)
 EOF
+  review_draft widgetdb-plan-reviewer
   run "$AS" install widgetdb-plan-reviewer
   [ "$status" -eq 3 ]
   [[ "$output" == *"ask-first area 'WidgetDB'"* ]] || false
@@ -192,11 +214,13 @@ p=sys.argv[1]; s=open(p).read()
 s=re.sub(r'"TODO[^"]*"', '"Checks scope for acme."', s); s=re.sub(r"TODO: [^|\n]*", "filled", s)
 s=s.replace("filled\n", "Read the request. " * 20 + "\n"); open(p,"w").write(s)
 EOF
+  review_draft pub
   run "$AS" install pub --user-approved
   [ "$status" -eq 3 ]
   [[ "$output" == *"L1 is public"* ]] || false
   [ ! -e "$T/l1/pub.md" ]
   sed -i.bak 's/for acme/for anyone/' "$d"
+  review_draft pub
   run "$AS" install pub --user-approved
   [ "$status" -eq 0 ]
   [ -f "$T/l1/pub.md" ] && [ -f "$AGENT_SCOUT_AGENTS/pub.md" ]
@@ -216,6 +240,7 @@ EOF
   d="$AGENT_SCOUT_HR/agents/rsc.md"
   grep -q "Re-evaluation model: opus (5.6)" "$d"
   fill "$d"
+  review_draft rsc
   "$AS" install rsc --user-approved >/dev/null
   grep -q "^- rsc | agent | L2 | A | 상태: 수습 | 시작 11-23 | 판정 11-30 | 연장 시 12-07 | 계약 판정 12-14부터 14일마다 | 재평가 모델: opus | 지표: agent-scout measure rsc | 교체선: 5.3·5.5 표 | 판정자: user (역할이 그대로인 결과만 desk 기록) | 원본: " "$AGENT_SCOUT_ROSTER"
 }
@@ -231,6 +256,7 @@ EOF
   d="$AGENT_SCOUT_HR/agents/widgetdb-claim-checker.md"
   fill "$d" "Checks widgetdb claims."
   sed -i.bak "s#| layer | L2 |#| layer | L1 |#" "$d"
+  review_draft widgetdb-claim-checker
   run "$AS" install widgetdb-claim-checker --user-approved
   [ "$status" -eq 3 ]
   [[ "$output" == *"L1 is public"* ]] || false
@@ -732,6 +758,7 @@ s=s.replace("filled\n", "Read the request. " * 20 + "\n")
 open(p,"w").write(s)
 EOF
   mkdir -p "$T/l2"; echo "owner's revision" >"$T/l2/doc-scope-checker.md"
+  review_draft doc-scope-checker
   for f in "" --force; do
     run "$AS" install doc-scope-checker --user-approved $f
     [ "$status" -eq 3 ]
@@ -756,6 +783,7 @@ open(p,"w").write(s)
 EOF
   mkdir -p "$T/l2"; cp "$d" "$T/l2/doc-scope-checker.md"          # a revision merged with --no-deploy
   echo "approved revision" >"$AGENT_SCOUT_AGENTS/doc-scope-checker.md"
+  review_draft doc-scope-checker
   run "$AS" install doc-scope-checker --user-approved
   [ "$status" -eq 3 ]
   [[ "$output" == *"already holds this draft. That repo owns doc-scope-checker"*"nothing deployed"* ]] || false

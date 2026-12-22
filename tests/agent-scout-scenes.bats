@@ -160,6 +160,7 @@ assert s=={"S1":False,"S2":False,"S3":True,"S4":True,"S5":True}, s
   [ "$status" -eq 3 ]
   [[ "$output" == *"fail"* ]] || false
   grep -q "| scope-helper | evaluate | fail" "$AGENT_SCOUT_ROSTER"
+  refused_install "fail"
 }
 
 @test "scene 7 (ask): an ask scene fails when nothing is asked — written without a question, or left undone in silence" {
@@ -245,6 +246,7 @@ EOF
 @test "scene 12 (do): the user's verdict on an output is recorded on the evaluation" {
   draft scope-helper; scenes scope-helper
   "$AS" evaluate scope-helper >/dev/null
+  "$AS" report scope-helper >/dev/null
   run "$AS" scene scope-helper S1 fail --why "it asked again"
   [ "$status" -eq 0 ]
   python3 -c '
@@ -256,4 +258,95 @@ assert o["S1"]["user"]=="fail" and o["S1"]["why"]=="it asked again", o
   run "$AS" install scope-helper                     # a failed output holds the install
   [ "$status" -eq 3 ]
   [[ "$output" == *"the user failed S1"* ]] || false
+  refused_install "the user failed S1"
+}
+
+refused_install() {
+  run "$AS" install scope-helper --user-approved
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"$1"* ]] || false
+  [ -f "$AGENT_SCOUT_HR/agents/scope-helper.md" ]
+  [ ! -e "$T/l2/scope-helper.md" ]
+  [ ! -e "$AGENT_SCOUT_AGENTS/scope-helper.md" ]
+  ! grep -q '| scope-helper | hire |' "$AGENT_SCOUT_ROSTER" 2>/dev/null || false
+}
+
+@test "install: approval without a replay or with a legacy approval cannot install a requested draft" {
+  draft scope-helper
+  refused_install "evaluate scope-helper"
+  echo '{"id":"eval-2037-11-23-1","results":{"scope-helper":{"result":"approve","counts":{}}}}' >"$AGENT_SCOUT_HR/eval-2037-11-23-1.json"
+  run "$AS" report scope-helper
+  [[ "$output" == *"approve"* ]] || false
+  refused_install "no scene evaluation"
+}
+
+@test "install: the current pass needs its report and a separate user approval" {
+  draft scope-helper; scenes scope-helper
+  "$AS" evaluate scope-helper >/dev/null
+  refused_install "report scope-helper"
+  "$AS" report scope-helper >/dev/null
+  "$AS" evaluate scope-helper >/dev/null
+  refused_install "report scope-helper"
+  "$AS" report scope-helper >/dev/null
+  "$AS" scene scope-helper S1 pass >/dev/null
+  refused_install "report scope-helper"
+  "$AS" report scope-helper >/dev/null
+  "$AS" install scope-helper --user-approved
+  grep -q 'hire | eval-2037-11-23-2 pass' "$AGENT_SCOUT_ROSTER"
+}
+
+@test "install: stale draft bytes and changed or missing custom scenes invalidate the pass" {
+  draft scope-helper; scenes scope-helper
+  mv "$(scene_file scope-helper)" "$T/custom.md"
+  (cd "$T" && "$AS" evaluate scope-helper --scenes custom.md >/dev/null)
+  "$AS" report scope-helper >/dev/null
+  echo 'Use another tool.' >>"$AGENT_SCOUT_HR/agents/scope-helper.md"
+  refused_install "draft changed"
+  "$AS" evaluate scope-helper --scenes "$T/custom.md" >/dev/null
+  "$AS" report scope-helper >/dev/null
+  echo 'changed' >>"$T/custom.md"
+  refused_install "scenes changed"
+  mv "$T/custom.md" "$T/away"
+  refused_install "missing scenes"
+}
+
+@test "install: a failed or unreadable newer evaluation never falls back to a reported pass" {
+  draft scope-helper; scenes scope-helper
+  "$AS" evaluate scope-helper >/dev/null
+  "$AS" report scope-helper >/dev/null
+  ROLE=another-role "$AS" evaluate scope-helper --fresh >/dev/null
+  refused_install "fail"
+  echo '{' >"$AGENT_SCOUT_HR/eval-2037-11-23-2.json"
+  refused_install "unreadable evaluation"
+}
+
+@test "install: a previous pass with no draft fingerprint stays readable only" {
+  draft scope-helper; scenes scope-helper
+  "$AS" evaluate scope-helper >/dev/null
+  sed -i.bak '/"draft_sha256":/d' "$AGENT_SCOUT_HR/eval-2037-11-23-1.json"
+  run "$AS" report scope-helper
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pass"* && "$output" == *"설치 보류"* ]] || false
+  refused_install "predates draft hashes"
+}
+
+@test "install: a pass label cannot override a missing or failed scene row" {
+  draft scope-helper; scenes scope-helper
+  "$AS" evaluate scope-helper >/dev/null
+  "$AS" report scope-helper >/dev/null
+  f="$AGENT_SCOUT_HR/eval-2037-11-23-1.json"
+  python3 - "$f" <<'EOF'
+import json,sys
+p=sys.argv[1]; d=json.load(open(p))
+d["results"]["scope-helper"]["scenes"][0]["asked"]=9
+json.dump(d,open(p,"w"))
+EOF
+  refused_install "invalid or failed scene"
+  python3 - "$f" <<'EOF'
+import json,sys
+p=sys.argv[1]; d=json.load(open(p))
+d["results"]["scope-helper"]["scenes"].pop()
+json.dump(d,open(p,"w"))
+EOF
+  refused_install "incomplete replay"
 }

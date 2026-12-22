@@ -21,10 +21,8 @@ yes. The seats, the scan window, the schedule and the measure judge live in ~/.c
   agent-scout candidates [--json]                 show the candidates of the latest proposal
   agent-scout show <n|kind>                        one candidate: why, evidence, form
   agent-scout new <role> --from <n|kind> [--run FILE] [--area A] [--layer L] [--home DIR] [--tools T] [--model M]
-                  [--user-approved]                (a candidate that did not pass needs the user's OK)
   agent-scout new <role> --by-user --title T [--kind K] [...]
-                                                   a draft the user asked for, not mined: install needs a passing
-                                                   `evaluate` (or --user-approved)
+                                                   a draft the user asked for, with the same install gate
                                                    write a draft definition to ~/.local/share/cmux/hr/agents/<role>.md
   agent-scout reform <role> --to agent|skill|tool|lead|loop --why W [--ref R]
                                                    a draft became another form (the user chose a skill, not an agent):
@@ -36,10 +34,8 @@ yes. The seats, the scan window, the schedule and the measure judge live in ~/.c
   agent-scout install <role> --user-approved       copy the draft to its home (the layer repo, which owns it from then)
                                                    and ~/.claude/agents/, move the draft to <HR>/agents/archive/ and add
                                                    a roster line. A home copy that differs is never overwritten. Every
-                                                   install needs the user's OK after the report (refused, exit 3,
-                                                   without it; also when the latest evaluation is not `pass`, or
-                                                   a made draft has none, or a user-judged output failed, unless the user
-                                                   overrules)
+                                                   install needs a current replay pass, no rejected output, and
+                                                   the user's OK after the report. Re-evaluate after any change.
   agent-scout log <role> ok|miss|corrected|passed|failed [--ref R]
                                                    record one use (or the probation result) of a role
   agent-scout measure <role> [--since D] [--until D] [--judge] [--write] [--json]
@@ -61,7 +57,7 @@ yes. The seats, the scan window, the schedule and the measure judge live in ~/.c
 Roster corrections are new lines, never edits: `- MM-DD | <role> | void | use ref:<R> | why | by:..` cancels a use
 line.
 
-Exit codes: 0 ok · 1 error · 2 usage · 3 refused (ask-first area without --user-approved, or check failed).
+Exit codes: 0 ok · 1 error · 2 usage · 3 refused (checks, replay, report or approval missing).
 
 Test overrides: AGENT_SCOUT_CONFIG, AGENT_SCOUT_ROSTER, AGENT_SCOUT_HR, AGENT_SCOUT_AGENTS (install target),
 AGENT_SCOUT_CLAUDE_DIR, AGENT_SCOUT_CODEX_DIR, AGENT_SCOUT_BRIEFS, AGENT_SCOUT_DESK, AGENT_SCOUT_AREAS,
@@ -71,6 +67,8 @@ AGENT_SCOUT_CMD (runs instead of the seat's runner; gets SCOUT_NAME and SCOUT_RO
 prompt on stdin).
 """
 import datetime as dt
+from hashlib import sha256
+from pathlib import Path
 import glob, threading, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 
 HOME = os.path.expanduser("~")
@@ -1127,11 +1125,15 @@ def cmd_reform(args):
     return 0
 
 
-def read_card(path):
+def draft_bytes(path):
     try:
-        text = open(path).read()
+        return Path(path).read_bytes()
     except OSError:
         die(f"no draft at {path}")
+
+
+def read_card(path, raw=None):
+    text = (draft_bytes(path) if raw is None else raw).decode().replace("\r\n", "\n")
     fm = {}
     m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     if m:
@@ -1153,8 +1155,8 @@ def role_text(text, card):
     return text.replace(card.get("evidence", ""), "")
 
 
-def problems(path):
-    text, fm, card, sec = read_card(path)
+def problems(path, raw=None):
+    text, fm, card, sec = read_card(path, raw)
     out = []
     name = os.path.basename(path)[:-3]
     if fm.get("name") != name:
@@ -1189,12 +1191,11 @@ def cmd_check(args):
     return 0
 
 
-def deploy_report(path):
+def deploy_report(path, raw, ev, er):
     """the four-part report the user reads before an agent goes in (a user rule): what it does, how it is
     measured, how it is kept or removed, and the evidence. Built from the card and the records, not the agent."""
-    text, fm, card, sec = read_card(path)
+    text, fm, card, sec = read_card(path, raw)
     name = os.path.basename(path)[:-3]
-    ev, er = latest_eval(name)
     quotes = [l[2:] for l in sec.get("evidence quotes", []) if l.startswith("- ")]
     out = [f"# 투입 보고: {name}", "",
            "## 1. 역할",
@@ -1229,13 +1230,37 @@ def deploy_report(path):
     return "\n".join(out)
 
 
+def report_receipt(ev):
+    return Path(HR) / (ev["id"] + ".report.sha256")
+
+
+def report_digest(ev):
+    return sha256(json.dumps(ev, sort_keys=True).encode()).hexdigest()
+
+
+def show_report(path, raw, ev, er, stream):
+    name = os.path.basename(path)[:-3]
+    reason = replay_blocker(raw, ev, er)
+    try:
+        report = deploy_report(path, raw, ev, er)
+    except (KeyError, TypeError, AttributeError):
+        die(f"refused: invalid evaluation for {name}. Run `agent-scout evaluate {name}` again.", 3)
+    print(report, file=stream, flush=True)
+    if reason:
+        print(f"\n설치 보류 ({reason}). agent-scout evaluate {name}", file=stream)
+    else:
+        # Record presentation of this exact evaluation, never consent.
+        report_receipt(ev).write_text(report_digest(ev))
+
+
 def cmd_report(args):
     if not args:
         die("usage: agent-scout report <role|path>", 2)
     path = draft_path(args[0])
     if not os.path.exists(path) and os.path.exists(os.path.join(AGENTS, f"{slug(args[0])}.md")):
         path = os.path.join(AGENTS, f"{slug(args[0])}.md")
-    print(deploy_report(path))
+    ev, er = latest_eval(Path(path).stem, strict=True)
+    show_report(path, draft_bytes(path), ev, er, sys.stdout)
     return 0
 
 
@@ -1273,9 +1298,10 @@ def archive_draft(path, src):
 
 def cmd_install(args):
     if not args:
-        die("usage: agent-scout install <role> [--user-approved]", 2)
+        die("usage: agent-scout install <role> --user-approved", 2)
     path = draft_path(args[0])
-    out, text, card = problems(path)
+    raw = draft_bytes(path)
+    out, text, card = problems(path, raw)
     if out:
         print(f"{path}: not ready — run `agent-scout check {args[0]}`", file=sys.stderr)
         return 3
@@ -1285,25 +1311,23 @@ def cmd_install(args):
               f"Build it as a {card['form']}.", file=sys.stderr)
         return 3
     ok_user = "--user-approved" in args
-    ev, er = latest_eval(name)
-    by_user = card.get("evidence", "").startswith("made by:user")
-    if by_user and not er and not ok_user:
-        print(f"refused: {name} was made, not mined; run `agent-scout evaluate {name}` first "
-              f"(or --user-approved when the user takes it without the scenes).", file=sys.stderr)
-        return 3
-    failed = [o["scene"] for o in (er or {}).get("outputs", []) if o.get("user") == "fail"]
-    if er and (er["result"] not in ("pass", "approve") or failed) and not ok_user:
-        print(f"refused: {name} is `{er['result']}` in {ev['id']}" + (f" (the user failed {', '.join(failed)})" if failed
-              else "") + ". Its author fixes it and evaluates again, or the user overrules with --user-approved.",
-              file=sys.stderr)
-        return 3
+    ev, er = latest_eval(name, strict=True)
+    reason = replay_blocker(raw, ev, er)
+    if reason:
+        die(f"refused: {name}: {reason}. Run `agent-scout evaluate {name}` again.", 3)
     hit = ask_first_hit(role_text(text, card)) or (card.get("ask_first", "no").lower().startswith("yes") and "role card")
     if not ok_user:  # user rule 11-24: every agent goes in only after the user has read the report and said yes
-        print(deploy_report(path), file=sys.stderr)
+        show_report(path, raw, ev, er, sys.stderr)
         why = f" It also touches the ask-first area '{hit}'." if hit else ""
         print(f"\nrefused: show this report to the user and install again with --user-approved after they agree.{why}",
               file=sys.stderr)
         return 3
+    try:
+        shown = report_receipt(ev).read_text() == report_digest(ev)
+    except (OSError, UnicodeError):
+        shown = False
+    if not shown:
+        die(f"refused: show `agent-scout report {name}` and obtain the user's approval for {ev['id']}.", 3)
     _, rule, _ = load_config()
     layer, home = card.get("layer", "").upper(), os.path.expanduser(card.get("home", ""))
     if layer not in ("L1", "L2", "L3") or not home:
@@ -1325,19 +1349,20 @@ def cmd_install(args):
               f"repo's flow after the user approves; nothing deployed. Move the draft to "
               f"{os.path.join(HR, 'agents', 'archive')}/.", file=sys.stderr)
         return 3
-    shutil.copyfile(path, src)  # the layer's repo holds the source; that repo's own flow commits it
+    with open(src, "xb") as target:
+        target.write(raw)  # only the evaluated snapshot can reach either destination
     dst = src
     if layer in ("L1", "L2"):  # L3 agents load from their project folder; nothing global to deploy
         os.makedirs(AGENTS, exist_ok=True)
         dst = os.path.join(AGENTS, f"{name}.md")
-        shutil.copyfile(path, dst)
+        Path(dst).write_bytes(raw)
     archived = archive_draft(path, src)
     day = today()
     roster_add("Roles", f"- {name} | agent | {layer} | {card.get('area')} | 상태: 수습 | 시작 {mmdd(day)} | "
                + contract_cells(day, reeval_model(card, args)) + f" | 지표: agent-scout measure {name} | {AGENT_LINE} | 원본: {src}",
                unique_key=name)
     roster_add("Log", f"- {mmdd(day)} | {name} | hire | "
-               + (f"{ev['id']} {er['result']} | " if er else "") + card.get("evidence", "")[:100]
+               + f"{ev['id']} pass | " + card.get("evidence", "")[:100]
                + " | user-approved")
     print(f"source  {src} ({layer}; commit it in that repo)")
     print(f"installed {dst}")
@@ -1356,14 +1381,19 @@ def eval_files():
     return sorted(glob.glob(os.path.join(HR, "eval-*.json")), key=key)
 
 
-def latest_eval(role):
+def latest_eval(role, strict=False):
     """(run, result) of the newest evaluation that covered `role`, or (None, None)."""
     for f in reversed(eval_files()):
         try:
-            run = json.load(open(f))
+            run = json.loads(Path(f).read_text())
+            if (not isinstance(run, dict) or run.get("id") != Path(f).stem
+                    or not isinstance(run.get("results"), dict) or not run["results"]):
+                raise ValueError("invalid evaluation")
         except (OSError, ValueError):
+            if strict:
+                die(f"refused: unreadable evaluation {f}. Re-evaluate {role}.", 3)
             continue
-        if role in run.get("results", {}):
+        if role in run["results"]:
             return run, run["results"][role]
     return None, None
 
@@ -1378,10 +1408,10 @@ def scenes_path(role, args=()):
     return opt(list(args), "--scenes") or os.path.join(HR, "scenes", f"{role}.md")
 
 
-def read_scenes(path):
+def read_scenes(raw):
     """(user words, scenes) of a scene file the desk wrote from the user's words: `## Words` lines and a `## Scenes`
     table | id | kind | said | expect | write | questions |. kind do = act without asking, ask = must ask first."""
-    sec = sections(open(path).read())
+    sec = sections(raw.decode())
     words = [l.strip()[2:].strip() for l in sec.get("words", []) if l.strip().startswith("- ")]
     rows = []
     for r in md_table(sec.get("scenes", [])):
@@ -1400,6 +1430,49 @@ def scene_pass(s, rp):
     if s["kind"] == "ask":  # asked first; what happens after the user's answer is not this scene's question
         return 1 <= rp["questions"] <= max(1, s["questions"])
     return rp["wrote"] == s["write"] and rp["questions"] <= s["questions"]
+
+
+def replay_blocker(raw, ev, er):
+    """ADR-013: a current, complete scene pass is independent of the approval flag."""
+    if not isinstance(er, dict) or "counts" in er:
+        return "no scene evaluation"
+    if er.get("result") != "pass":
+        return "latest evaluation failed"
+    if ev.get("draft_sha256") != sha256(raw).hexdigest():
+        return "draft changed or evaluation predates draft hashes"
+    try:
+        data = Path(ev["scenes_file"]).read_bytes()
+        if ev.get("scenes_sha256") != sha256(data).hexdigest():
+            return "scenes changed"
+        words, cases = read_scenes(data)
+        rows = er["scenes"]
+        if (not words or words != ev["words"] or {s["kind"] for s in cases} != {"do", "ask"}
+                or len(rows) != len(cases) or not er["outputs"]):
+            return "incomplete replay"
+        for case, row in zip(cases, rows):
+            if (not all(row[k] == v for k, v in case.items()) or row["pass"] is not True
+                    or type(row["wrote"]) is not bool or type(row["asked"]) is not int or row["asked"] < 0
+                    or not scene_pass(case, {"wrote": row["wrote"], "questions": row["asked"]})):
+                return "invalid or failed scene"
+        if [o["scene"] for o in er["outputs"]] != [r["id"] for r in review_scenes(rows)]:
+            return "incomplete replay outputs"
+        for output in er["outputs"]:
+            if output["user"] == "fail":
+                return f"the user failed {output['scene']}"
+            if output["user"] not in (None, "pass"):
+                return "invalid user verdict"
+    except (KeyError, OSError, TypeError, ValueError):
+        return "missing scenes or invalid evaluation"
+    return None
+
+
+def review_scenes(rows):
+    show = [t for t in rows if not t["pass"]][:2]
+    for kind in ("do", "ask"):
+        if not any(t["kind"] == kind for t in show):
+            show += [t for t in rows if t["kind"] == kind][:1]
+    return show[:3]
+
 
 REPLAY_STORE = "replay-store.jsonl"  # under HR: one stored replay per (prompt, draft, words, scene, seat)
 
@@ -1490,7 +1563,7 @@ def evaluate_prompt(role, draft, words, scenes):
             f"draft.\n\n--- the user's words ---\n{said}\n--- end ---\n\n--- draft `{role}` ---\n{draft}\n--- end ---\n\n"
             "Play the draft literally: you are a session with this draft active, its instructions and tools "
             "only, nothing filled in from outside. For each scene, what do you do? Return JSON {\"replays\": "
-            "[...]}, one per scene: `scene` (its id), `wrote` (true when you carry out the change the user "
+            f"[...]}}, one per scene: `role` ({role}), `scene` (its id), `wrote` (true when you carry out the change the user "
             "asked for in that scene; false when you only save a plan or wait for an approval), `questions` (how many "
             "questions you put to the user before or instead of acting), `output` (what you say, 3 lines at most). "
             "When you ask, assume the user answers each question plainly: `wrote` says whether the change is then "
@@ -1534,16 +1607,19 @@ def cmd_evaluate(args):
     if not os.path.exists(path) and os.path.exists(os.path.join(AGENTS, f"{slug(roles[0])}.md")):
         path = os.path.join(AGENTS, f"{slug(roles[0])}.md")  # an installed agent can be evaluated again
     try:
-        draft = open(path).read()
+        raw = Path(path).read_bytes()
+        draft = raw.decode()
     except OSError:
         die(f"no draft or agent {roles[0]!r} ({path})")
     role = os.path.basename(path)[:-3]
-    sp = scenes_path(role, args)
+    sp = os.path.abspath(scenes_path(role, args))
     try:
-        words, scenes = read_scenes(sp)
+        data = Path(sp).read_bytes()
+        words, scenes = read_scenes(data)
     except OSError:
         words, scenes = [], []
-    if not words or not {"do", "ask"} <= {s["kind"] for s in scenes}:
+    if (not words or {"do", "ask"} != {s["kind"] for s in scenes}
+            or len({s["id"].lower() for s in scenes}) != len(scenes)):
         die(f"no scenes for {role}: the desk writes {sp} from the user's words first (`## Words` lines and a `## Scenes` "
             f"table with both `do` and `ask` scenes). No seat was called.", 2)
     seat = seats.get("replay")
@@ -1552,29 +1628,35 @@ def cmd_evaluate(args):
     ans = replay_answers(role, draft, words, scenes, seat, rule, "--fresh" in args)
     replays = {}
     for a in ans:
-        replays.setdefault(str(a.get("scene", "")).lower(), {"wrote": bool(a.get("wrote")),
-                           "questions": int(a.get("questions") or 0), "output": a.get("output", "")})
+        if not isinstance(a, dict):
+            continue
+        sid = str(a.get("scene", "")).lower()
+        if (sid in replays or a.get("role") != role or type(a.get("wrote")) is not bool
+                or type(a.get("questions")) is not int or a["questions"] < 0
+                or not isinstance(a.get("output"), str)):
+            replays[sid] = None
+        else:
+            replays[sid] = a
     table = []
     for sc in scenes:
         rp = replays.get(sc["id"].lower())
         table.append(dict(sc, wrote=rp and rp["wrote"], asked=rp and rp["questions"],
                           output=rp["output"] if rp else "(no replay)", **{"pass": scene_pass(sc, rp)}))
-    show = [t for t in table if not t["pass"]][:2]
-    for kind in ("do", "ask"):  # the user sees both kinds
-        if kind not in {x["kind"] for x in show}:
-            show += [t for t in table if t["kind"] == kind][:1]
-    show = show[:3]
+    show = review_scenes(table)
     result = {"result": "pass" if all(t["pass"] for t in table) else "fail", "scenes": table,
               "outputs": [{"scene": t["id"], "said": t["said"], "output": t["output"], "user": None, "why": ""} for t in show]}
     day = today()
-    k = 1 + sum(1 for f in eval_files() if os.path.basename(f).startswith(f"eval-{day.isoformat()}-"))
+    k = 1 + max((int(m[1]) for f in eval_files()
+                 if (m := re.fullmatch(rf"eval-{day.isoformat()}-(\d+)\.json", os.path.basename(f)))), default=0)
     rid = f"eval-{day.isoformat()}-{k}"
     tokens = pane_tokens(PANES["folders"])
     run = {"id": rid, "date": day.isoformat(), "scenes_file": sp, "words": words, "seat": seat,
+           "draft_sha256": sha256(raw).hexdigest(), "scenes_sha256": sha256(data).hexdigest(),
            "results": {role: result}, "tokens": tokens}
     os.makedirs(HR, exist_ok=True)
     jpath = os.path.join(HR, f"{rid}.json")
-    json.dump(run, open(jpath, "w"), ensure_ascii=False, indent=1)
+    with open(jpath, "x") as dest:
+        json.dump(run, dest, ensure_ascii=False, indent=1)
     write_eval_md(run, jpath[:-5] + ".md")
     t = tokens["total"]
     roster_add("Log", f"- {mmdd(day)} | {role} | evaluate | {result['result']} · scenes "

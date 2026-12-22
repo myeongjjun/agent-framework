@@ -72,7 +72,10 @@ Then fill every `TODO`:
 
 Run `agent-scout check <role>` until it says `ready`. Then show `agent-scout report <role>` to the
 user: role, metrics, keep/remove rule, evidence, scene table. Ask before every install, even after
-`pass`. Install refuses without `--user-approved` (exit 3).
+`pass`. The latest replay needs to pass for the exact draft and scene files, with no user-rejected output.
+After either file changes, run `evaluate` again. After a new evaluation or user verdict, show the new report.
+Earlier records without file hashes remain readable. They cannot authorize installation.
+Install refuses without `--user-approved` (exit 3). This flag records consent only.
 You MUST pass `--user-approved` only for a role the user said yes to after reading its report.
 
 ## 6. After install
