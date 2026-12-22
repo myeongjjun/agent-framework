@@ -59,6 +59,7 @@ override what an upper layer installs.
 | `~/.local/bin/cmux-automations-merge` | merge a layer's cmux automation rules into `~/.cmuxterm/automations.json` by rule id |
 | `~/.local/bin/l1-leak-check` | find this machine's own words in L1 before they go public |
 | `~/.local/bin/launchd-job` | register a per-user launchd job under a name macOS can show |
+| `~/.local/bin/seed-diff` | name the sections and slots where a local desk profile no longer has the shape of its seed; `install.sh` prints its lines, nothing rewrites the profile |
 | `~/.local/bin/shared-tree-check` | pre-commit check: refuse a commit that sweeps in another session's uncommitted edits |
 | `~/.claude/hooks/guard-acp-direct-edit.sh` | warn on and log agent edits to `agent-context/` |
 | `~/.claude/hooks/guard-cherry-pick.sh` | warn on ad-hoc `git cherry-pick` (recovery and `CHERRY_PICK_OK=1` pass); steer to `agent-promote.sh` |
@@ -71,7 +72,7 @@ override what an upper layer installs.
 | `~/.claude/AGENTS.md.framework-base` | the base every persona's AGENTS.md starts from |
 | `~/.claude/rules/cmux-session-report.md`, marked block in `~/.codex/AGENTS.md` | completion-report rule for every cmux session, however it was started (`cmux/session-report.md`) |
 | `~/.claude/rules/<name>.md`, one marked block each in `~/.codex/AGENTS.md` | global rules from `rules/*.md`, e.g. LaunchAgents run a named executable (`launchd-named-programs.md`) |
-| `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
+| `~/.local/bin/launchd-name-lint`, `~/.config/cmux/morning-brief.d/launchd-names.sh` | the one LaunchAgent name check (used by `launchd-job install`, `verify.sh` and `guard-launchd-name.sh`): flag LaunchAgents shown under a generic name (`sh`, `uv`, `python3`) in Login Items, and a job marked `# tcc:` (needs a privacy permission) that does not run from a named app bundle; the morning check notes new ones to the desk. Local ignore list: `~/.config/launchd-name-lint/ignore` |
 | `~/.config/cmux/morning-brief.d/desk-usage.sh` | morning check: records each finished day's `brief desk-usage` in `~/.local/share/cmux/desk-usage/days.jsonl` and hands the desk one line about yesterday (cost against the earlier median, 3-day trend, largest part, flags) |
 | `~/.local/bin/outside-material`, `~/.config/cmux/morning-brief.d/outside-material.sh` | outside reading on a schedule: a daily list of every new first-party post (sources seeded from `cmux/seeds/outside-sources.md`) and a weekly topic search over the local scope (`outside-scope.md`), both into the "observe" ring of `~/.local/share/cmux/outside-material/observations.md`. The tool says what is due or stalled and prints the one-shot session brief (`cmux/outside-material-{daily,weekly}.md`); the morning check hands the desk one line. It fetches nothing itself |
 | `~/.claude/agents/{orch,scout-pstack,scout-replay}.md` | agent definitions (copied): the desk and the two agent-scout seats (propose, replay) |

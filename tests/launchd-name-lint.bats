@@ -151,3 +151,46 @@ EOF
   [ "$status" -eq 0 ]
   [ ! -s "$HOME/.local/share/cmux/launchd-names/notified" ]
 }
+
+@test "architecture-launchd-job-named.R8 a '# tcc:' script outside an app bundle is a finding; inside one it passes" {
+  mkdir -p "$HOME/bin" "$HOME/Applications/Mic Relay.app/Contents/MacOS"
+  printf '#!/bin/sh\n# tcc: microphone\nexec /opt/homebrew/bin/uv run relay.py\n' > "$HOME/bin/mic-relay"
+  job com.example.mic-relay "$HOME/bin/mic-relay"
+  run "$LINT"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'com.example.mic-relay needs "microphone" and its permission dialog shows "uv"'* ]] || false
+  run "$LINT" --json
+  [ "$(jq -r '.findings[0].kind' <<< "$output")" = tcc ]
+  [ "$(jq -r '.findings[0].tcc' <<< "$output")" = microphone ]
+
+  # The plist points at the app's launcher; the marked script is its child, not the job's executable.
+  printf '#!/bin/sh\n# tcc: microphone\nexec "$HOME/bin/mic-relay"\n' > "$HOME/Applications/Mic Relay.app/Contents/MacOS/mic-relay"
+  job com.example.mic-relay "$HOME/Applications/Mic Relay.app/Contents/MacOS/mic-relay"
+  run "$LINT"
+  [ "$status" -eq 0 ]
+}
+
+@test "--notes names the runner a permission dialog would show, without failing" {
+  mkdir -p "$HOME/bin"
+  printf '#!/bin/sh\n# exec python3 is only a comment here\nexec /opt/homebrew/bin/uv run serve "$@"\n' > "$HOME/bin/report-receiver"
+  printf '#!/usr/bin/env -S python3 -I\nprint(1)\n' > "$HOME/bin/status-server"
+  printf '#!/bin/sh\nexec env FOO=1 ./.venv/bin/python -m api\n' > "$HOME/bin/board"
+  printf '#!/bin/sh\nexec open https://example.invalid\n' > "$HOME/bin/board-open"
+  printf '#!/bin/sh\nexec "$HOME/bin/real-tool" "$@"\n' > "$HOME/bin/named-tool"
+  for n in report-receiver status-server board board-open named-tool; do job "com.example.$n" "$HOME/bin/$n"; done
+  run "$LINT" --notes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'com.example.report-receiver: a permission dialog would show "uv"'* ]] || false
+  [[ "$output" == *'com.example.status-server: a permission dialog would show "python3"'* ]] || false
+  [[ "$output" == *'com.example.board: a permission dialog would show "python"'* ]] || false
+  [[ "$output" != *"com.example.board-open"* ]] || false
+  [[ "$output" != *"com.example.named-tool"* ]] || false
+  [[ "$output" == *"launchd-name-lint: ok"* ]] || false
+
+  run "$LINT"
+  [ "$output" = "launchd-name-lint: ok" ]
+  run "$LINT" --json --notes
+  [ "$(jq -r '.notes | length' <<< "$output")" = 3 ]
+  run "$LINT" --json
+  [ "$(jq -r 'has("notes")' <<< "$output")" = false ]
+}

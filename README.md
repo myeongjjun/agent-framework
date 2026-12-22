@@ -49,6 +49,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `bin/agent-promote.sh` | Squash-merge a sib worker branch (`sib/<slug>`) into the base branch with a risk scan. Backs `/collab` merges; `--no-deploy` skips the target repo's post-merge hooks, so deployment waits for approval. |
 | `bin/agent-scout` | Weekly proposal, scene evaluation, trials, installation and role measurements. |
 | `bin/launchd-job` | Register per-user macOS launchd jobs under their own executable names; check for jobs still named after interpreters. |
+| `bin/seed-diff` | Compare the local desk profiles with their seeds by section and slot, one line per difference; `install.sh` runs it and never rewrites a profile. |
 | `bin/shared-tree-check` | Pre-commit check for staged files edited by another Claude or Codex session. |
 | `bin/l1-leak-check` | Check commits or tracked files for environment-specific words derived from the local profile. |
 | `hooks/HOOKS.md` | Hook manifest: event, matcher and timeout of each hook below. |

@@ -57,6 +57,10 @@
 #                         (`claude --agent <name>`, e.g. the desk: orch).
 #                         Codex has no agent definitions: put the role in the brief.
 #     --plugin-dir <dir>  claude only: load that plugin dir (the desk's /go /ping ...).
+#     --remote-control <name>  claude only: start with Remote Control on, under
+#                         that session name (`claude --remote-control <name>`), so
+#                         a phone or browser finds the session by the same name
+#                         each time it is started again.
 #     --name <title>      with --new-workspace: the workspace title (default
 #                         the task name, else `sib-<slug>`; the desk uses its "☀ Desk" title).
 #     --task <name>       the task this session belongs to: joins the workspace
@@ -486,7 +490,9 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 
 # Last line of defence: no failure path may end sib without a reason on
 # stderr. Expected failures call die (with a message); this catches the rest.
-trap 'echo "sib: ${cmd:-?}: unexpected failure (exit $?) at line ${LINENO}: ${BASH_COMMAND}" >&2' ERR
+# No line number: bash 3.2 (macOS) gives ${LINENO} of the enclosing `case`,
+# not of the failing command.
+trap 'echo "sib: ${cmd:-?}: unexpected failure (exit $?): ${BASH_COMMAND}" >&2' ERR
 
 case "${cmd}" in
 spawn)
@@ -506,6 +512,7 @@ spawn)
     --agent)            shift; agent_def="${1:?--agent needs an agent name}" ;;
     --plugin-dir)       shift; plugin_dir="${1:?--plugin-dir needs a path}" ;;
     --name)             shift; ws_name="${1:?--name needs a workspace title}" ;;
+    --remote-control)   shift; remote_name="${1:?--remote-control needs a session name}" ;;
     --task)             shift; task="${1:?--task needs a task name}" ;;
     --read)             shift; reads+=("${1:?--read needs a path}") ;;
     --yolo)             yolo=1 ;;
@@ -540,8 +547,10 @@ spawn)
   if [[ "${agent}" == "codex" ]]; then
     [[ -n "${agent_def}" ]] && die "--agent is claude-only: codex has no agent definitions (put the role in the brief)"
     [[ -n "${plugin_dir}" ]] && die "--plugin-dir is claude-only"
+    [[ -n "${remote_name:-}" ]] && die "--remote-control is claude-only"
   fi
   [[ -z "${agent_def}" || "${agent_def}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--agent must be a plain agent name: ${agent_def}"
+  [[ "${remote_name:-}" != *[[:cntrl:]]* ]] || die "--remote-control name must be one line"
   if [[ "${agent}" == "codex" ]]; then
     # --approve-for-me (approvals_reviewer=auto_review): Codex's sandbox blocks
     # network, so every kubectl/gh/database read escalates; without this each
@@ -574,6 +583,7 @@ spawn)
     [[ -d "${plugin_dir}" ]] || die "--plugin-dir does not exist: ${plugin_dir}"
     agent_cmd+=" --plugin-dir $(printf %q "${plugin_dir}")"
   fi
+  [[ -n "${remote_name:-}" ]] && agent_cmd+=" --remote-control $(printf %q "${remote_name:-}")"
 
   if [[ -f "${STATE_DIR}/state/${slug}.env" ]]; then
     [[ "$(prune_if_dead "${STATE_DIR}/state/${slug}.env")" == pruned ]] \
@@ -1002,8 +1012,9 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
       :
     else
       rc=$?
-      why="$(grep -E '^(UNCONFIRMED|REFUSED|pane-deliver):' <<<"${out}" | tail -1)"
-      why="${why:-$(tail -1 <<<"${out}")}"
+      # No tagged line must not end sib here (pipefail): show the last line.
+      why="$(grep -E '^(UNCONFIRMED|REFUSED|pane-deliver):' <<<"${out}" | tail -1 || true)"
+      why="${why:-$(tail -1 <<<"${out}")}"; why="${why:-no output}"
       delivery="${why#UNCONFIRMED: }"
       (( rc == 5 )) || delivery="not sent (pane-deliver exit ${rc}): ${why}"
     fi

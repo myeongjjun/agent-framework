@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""seed-diff — say where a local desk profile no longer has the shape of its seed.
+
+install.sh copies cmux/seeds/*.md into ~/.local/share/cmux/orch/ once and
+never touches the copy again: its values belong to the user. When a seed
+changes later, the copy keeps the old shape. This check compares the shape
+only and prints one line per difference. It never writes a file.
+
+Shape:
+  section  a heading from level 2 down
+  slot     a list item `- name: value`, or an item that holds such items
+  field    a `- name: value` item inside another item (one line per item)
+  row      a table row, by its first cell
+  column   a table column, by its header cell
+Values, prose and comments are not compared, and neither is text in
+parentheses in a name. A heading such as `## <area name>` is a template:
+each local section in its place is compared with it.
+
+Two differences are reported:
+  missing  the seed has it, the local copy does not
+  dropped  the local copy has it, and an earlier commit of the seed had it
+           too, but the seed no longer does (rows are left out: a retired
+           row may stay as a record)
+What only the local copy ever had is the user's own, and is not reported.
+
+Usage: seed-diff [--seeds DIR] [--local DIR]
+
+Exit codes:
+  0  same shape
+  1  one or more differences
+  2  usage error, or a file that cannot be read
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+COMMENT = re.compile(r"<!--.*?-->", re.S)
+HEADING = re.compile(r"(#{2,6})\s+(.+?)\s*$")
+ITEM = re.compile(r"(\s*)- (.+?)\s*$")
+TEMPLATE = re.compile(r"<[^<>]+>")
+
+
+class Node:
+    def __init__(self, label=""):
+        self.label = label      # how a message names it
+        self.children = {}      # (kind, name) -> Node
+
+    def add(self, kind, name, label):
+        return self.children.setdefault((kind, name), Node(label))
+
+
+def plain(text):
+    """A name without its parenthesised notes."""
+    return re.sub(r"\s+", " ", re.sub(r"\s*\([^()]*\)", "", text)).strip()
+
+
+def slot_name(text):
+    m = re.match(r"([^:|]{1,80}):(?:\s|$)", plain(text))
+    return m.group(1).strip() if m else None
+
+
+def parse(text):
+    root = Node()
+    sections = [(1, root)]      # open headings, outermost first
+    item = None                 # (indent, text, node or None): the last top-level list item
+    in_table = False
+    for line in COMMENT.sub("", text).splitlines():
+        here = sections[-1][1]
+        m = HEADING.match(line)
+        if m:
+            level = len(m.group(1))
+            while sections[-1][0] >= level:
+                sections.pop()
+            name = plain(m.group(2))
+            node = sections[-1][1].add("section", name, f"{m.group(1)} {name}")
+            sections.append((level, node))
+            item, in_table = None, False
+            continue
+        if line.startswith("|"):
+            cells = [plain(c) for c in line.strip().strip("|").split("|")]
+            if not in_table:
+                for c in filter(None, cells):
+                    here.add("column", c, c)
+            elif cells[0] and not re.fullmatch(r":?-+:?", cells[0]):
+                here.add("row", cells[0], cells[0])
+            in_table = True
+            continue
+        in_table = False
+        m = ITEM.match(line)
+        if not m:
+            continue
+        indent, body = len(m.group(1)), m.group(2)
+        name = slot_name(body)
+        if item and indent > item[0]:
+            if name:
+                parent = item[2] or here.add("slot", plain(item[1]), plain(item[1]))
+                item = (item[0], item[1], parent)
+                parent.add("field", name, name)
+            continue
+        item = (indent, body, here.add("slot", name, name) if name else None)
+    return root
+
+
+def merge(into, other):
+    for key, node in other.children.items():
+        merge(into.children.setdefault(key, Node(node.label)), node)
+
+
+def earlier_seeds(path):
+    """The shape of every committed version of the seed, merged into one tree."""
+    git = ["git", "-C", os.path.dirname(path)]
+    tree = Node()
+
+    def run(*args):
+        try:
+            p = subprocess.run(git + list(args), capture_output=True)
+        except OSError:
+            return ""
+        return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else ""
+
+    name = os.path.basename(path)
+    for commit in run("log", "--format=%H", "--", name).split():
+        merge(tree, parse(run("show", f"{commit}:./{name}")))
+    return tree
+
+
+def compare(seed, old, local, where=()):
+    """Yield one message per difference below this node."""
+    at = f" in `{' > '.join(where)}`" if where else ""
+    fields = {"missing": [], "dropped": []}
+
+    def say(state, kind, node):
+        if kind == "field":
+            fields[state].append(f"`{node.label}`")
+            return None
+        return f"{state} {kind} `{node.label}`{at}"
+
+    for key, node in seed.children.items():
+        kind, name = key
+        before = old.children.get(key, Node())
+        if TEMPLATE.search(name):
+            for k, filled in local.children.items():
+                if k[0] == kind and (k == key or k not in seed.children):
+                    yield from compare(node, before, filled, where + (filled.label,))
+        elif key in local.children:
+            yield from compare(node, before, local.children[key], where + (node.label,))
+        else:
+            msg = say("missing", kind, node)
+            if msg:
+                yield msg
+    for key, node in old.children.items():
+        if key[0] != "row" and key not in seed.children and key in local.children \
+                and not TEMPLATE.search(key[1]):
+            msg = say("dropped", key[0], node)
+            if msg:
+                yield msg
+    for state, names in fields.items():
+        if names:
+            yield f"{state} field {', '.join(names)}{at}"
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="seed-diff", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--seeds", default=os.path.join(ROOT, "cmux", "seeds"))
+    ap.add_argument("--local", default=os.path.expanduser("~/.local/share/cmux/orch"))
+    args = ap.parse_args()
+    found = failed = False
+    try:
+        names = sorted(n for n in os.listdir(args.seeds) if n.endswith(".md"))
+    except OSError as e:
+        print(f"seed-diff: {e}", file=sys.stderr)
+        return 2
+    for name in names:
+        seed, local = os.path.join(args.seeds, name), os.path.join(args.local, name)
+        if not os.path.exists(local):
+            print(f"{name}: no local copy (install.sh makes it)")
+            found = True
+            continue
+        try:
+            trees = parse(read(seed)), earlier_seeds(os.path.realpath(seed)), parse(read(local))
+        except (OSError, UnicodeDecodeError) as e:
+            print(f"seed-diff: {name}: {e}", file=sys.stderr)
+            failed = True
+            continue
+        for msg in compare(*trees):
+            print(f"{name}: {msg}")
+            found = True
+    return 2 if failed else int(found)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

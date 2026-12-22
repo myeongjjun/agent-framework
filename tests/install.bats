@@ -297,6 +297,18 @@ PY
   [ "$status" -eq 0 ]
 }
 
+@test "a seed that changed after the first install is reported by the next one, and the local copy is kept" {
+  run "$INSTALL"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"seed-diff:"* ]] || false
+  cp "$HOME/.local/share/cmux/orch/orch-local.md" "$BATS_TEST_TMPDIR/before"
+  printf '\n## New section\n' >> "$FW/cmux/seeds/orch-local.md"
+  run "$INSTALL"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'seed-diff: orch-local.md: missing section `## New section`'* ]] || false
+  cmp "$HOME/.local/share/cmux/orch/orch-local.md" "$BATS_TEST_TMPDIR/before"
+}
+
 @test "unattended panes: install lists the agent-scout and office-art roots in sib's allowlist once" {
   "$INSTALL" >/dev/null
   grep -qx '~/.local/share/cmux/hr/panes/\*' "$HOME/.config/sib/trusted-dirs"

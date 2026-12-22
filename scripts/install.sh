@@ -293,7 +293,8 @@ done
 #     cmux/brief         → ~/.local/bin/brief (copy of the COMMITTED file, see
 #                          deploy_committed: a half-saved edit never runs live)
 #     cmux/seeds/*       → ~/.local/share/cmux/orch/ (copied once; local-only
-#                          git, no remote — orch edits them with user data)
+#                          git, no remote — orch edits them with user data;
+#                          bin/seed-diff names a copy whose seed has changed)
 #     cmux/automations.json → merged by rule id into ~/.cmuxterm/automations.json
 #     Personas extend the morning start via ~/.config/cmux/morning-brief.d/*.sh.
 # ---------------------------------------------------------------------------
@@ -554,6 +555,16 @@ if (( DRY_RUN == 0 )); then
   ok "checksum snapshot → ${sum_file}"
 else
   printf '  [dry-run] would write checksum snapshot to %s\n' "${sum_file}"
+fi
+
+# ---------------------------------------------------------------------------
+# 7) Seeded desk profiles keep their values and are never rewritten, so a
+#    seed that changed since is only reported: one line per difference.
+# ---------------------------------------------------------------------------
+if [[ -d "${CMUX_SRC}/seeds" ]]; then
+  while IFS= read -r line; do
+    [[ -n "${line}" ]] && warn "seed-diff: ${line}"
+  done < <("${FRAMEWORK_ROOT}/bin/seed-diff" 2>&1 || true)
 fi
 
 echo ""

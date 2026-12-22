@@ -1418,6 +1418,21 @@ dock='{"ref":"pane:7","selected_surface_ref":"surface:77","surface_count":1,"doc
   [ ! -f "$BATS_TEST_TMPDIR/claude.log" ]
 }
 
+@test "--remote-control starts claude with Remote Control under that name; codex refuses it" {
+  run "$SIB" spawn rc --agent orch --remote-control "my desk" --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -qF "exec claude --agent orch --remote-control my\\ desk" "$CMUX_STUB_LOG"
+  run "$SIB" spawn rc-codex --codex --remote-control desk --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"claude-only"* ]]
+}
+
+@test "without --remote-control a spawn starts no Remote Control" {
+  run "$SIB" spawn plain --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  ! grep -q -- "--remote-control" "$CMUX_STUB_LOG"
+}
+
 @test "--name titles a new workspace and needs --new-workspace" {
   CMUX_STUB_WS="workspace:42" run "$SIB" spawn named --name "☀ Desk 11-25" --new-workspace --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
@@ -1695,4 +1710,60 @@ shared_tree_setup() {
   [ "$status" -eq 0 ] || { echo "$output"; false; }
   [ -d "$TOP/.sib/worktrees/second" ]
   [ -f "$STATE/second.env" ]
+}
+
+# --- a failed first prompt names its cause --------------------------------------
+# 12-16 and 12-17: "unexpected failure (exit 1) at line 338: why=..." and an idle
+# pane without its brief. The deliverer's error had no tag, grep found no line,
+# and pipefail ended sib before it showed the error.
+
+# The launch line goes through; every later send fails with $1 (may be empty).
+fail_prompt_send() {
+  mv "$STUBDIR/cmux" "$STUBDIR/cmux-base"
+  printf '%s' "$1" > "$STUBDIR/send-error"
+  cat > "$STUBDIR/cmux" <<'SH'
+#!/usr/bin/env bash
+here="$(dirname "$0")"
+if [[ "$1" == send && "${!#}" != *"exec claude"* ]]; then cat "$here/send-error" >&2; exit 1; fi
+exec "$here/cmux-base" "$@"
+SH
+  chmod +x "$STUBDIR/cmux"
+}
+
+@test "a prompt that cmux does not take is reported with cmux's own error" {
+  fail_prompt_send "Error: Socket closed before reply"
+  run "$SIB" spawn dropped --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1)"*"Socket closed before reply"* ]] || false
+  [[ "$output" == *"retry: sib send dropped"* ]] || false
+  [[ "$output" != *"unexpected failure"* ]] || false
+}
+
+@test "an untagged or empty deliverer error does not end sib without a reason" {
+  copy="$BATS_TEST_TMPDIR/copy"; mkdir -p "$copy/bin" "$copy/skills/pane-msg/scripts"
+  cp "$SIB" "$copy/bin/sib"
+  d="$copy/skills/pane-msg/scripts/pane-deliver.sh"
+  printf '#!/bin/sh\necho "some raw error" >&2\nexit 1\n' > "$d"; chmod +x "$d"
+  run "$copy/bin/sib" spawn untagged --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1): some raw error"* ]] || false
+  printf '#!/bin/sh\nexit 1\n' > "$d"
+  run "$copy/bin/sib" spawn silent --workdir "$WORKDIR" --no-report --role do -- "task"
+  [ "$status" -eq 5 ]
+  [[ "$output" == *"prompt not sent (pane-deliver exit 1): no output"* ]] || false
+}
+
+# --- an unexpected failure names the failing command ---------------------------
+# bash 3.2 gives the line of the enclosing `case` as LINENO, so a line number
+# in the message sends the reader to the wrong place.
+
+@test "an unexpected failure prints the failing command and no line number" {
+  repo="$BATS_TEST_TMPDIR/repo"
+  git init -q "$repo"
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  cd "$repo"
+  run "$SIB" spawn bad-base --worktree --base no-such-ref --no-report --role do -- "task"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"sib: spawn: unexpected failure (exit "*"): git worktree add -b "* ]] || false
+  [[ "$output" != *"at line"* ]] || false
 }

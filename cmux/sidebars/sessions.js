@@ -19,6 +19,8 @@ const TEAMS = []; // @teams
 const RECAPS = {}; // @recaps
 // 인계 짝: panel id 소문자 → { key, side, owner }. owner 는 지금 일을 맡은 쪽이다. `brief render` 가 채운다.
 const HANDOFFS = {}; // @handoffs
+// 이 기기의 사용량(오늘 토큰, Claude·Codex 한도). 요약 카드에 📊 워크스페이스가 없을 때 쓴다. `brief render` 가 채운다.
+const USAGE = null; // @usage
 // collab: sib 가 띄운 세션 중 Claude 와 Codex 가 함께 묶인 그룹. `brief render` 가 채운다.
 const teamOf = {};
 TEAMS.forEach((g, gi) => g.members.forEach((m, mi) => { teamOf[m.panel.toLowerCase()] = { gi, mi, name: g.name, agent: m.agent, last: g.last }; }));
@@ -228,11 +230,13 @@ function headerText(list) {
 
 // 요약 카드: 제목이 SUMMARY_PREFIX 로 시작하는 워크스페이스가 있으면, 그 워크스페이스 설명
 // (`cmux workspace-action --action set-description`)을 머리줄 아래 카드로 보여 주고, 누르면 그리로 간다.
-// 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다. 없으면 카드는 비어 있다.
+// 설명을 주기적으로 고쳐 쓰는 프로그램을 그 워크스페이스에서 돌리면 상황판이 된다.
+// 그런 워크스페이스나 설명이 없으면 `brief render` 가 채운 이 기기의 사용량(USAGE)을 같은 카드로 보여 준다.
 // 설명이 아래 줄 모양이면 그림으로 그린다(사람이 읽는 글 그대로이고, 줄마다 따로 읽는다).
 //   오늘 $44 · 78.4M · 갱신 11:23                              → 오늘 합계(갱신이 5분 넘게 멈추면 그렇다고 쓴다)
 //   <한도> 32% · 창 29% 지남 · 소진 14:31 (리셋 28분 전) · 리셋 15:00 → 계기판(채움 = 사용률, 눈금 = 창에서 지난 비율)
-//     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강
+//     소진이 리셋보다 먼저면 주황, 하루 넘게 먼저("…일 전")면 빨강. 사용률이 USED_RED% 이상이면 속도와 상관없이 빨강이고,
+//     소진 시각이 없으면 옆 글이 리셋 시각("12-22 리셋")이 된다
 //   <이름> 한도 도달                                          → 사용률 없이 한도에 닿았다는 것만 아는 곳: 빨간 한 줄(막대 없음)
 //   시간별 $ (0~23시): 0 0 … 29.7 15.7 …                     → 오늘 시간별 막대 24칸(지금 시각 칸은 파랑)
 //   pane별 오늘 $: 5724e91d 1.3 · …                          → 오늘 많이 쓴 세션 TOP_N 줄(누르면 그 pane 으로)
@@ -242,6 +246,17 @@ const summaryWs = computed(() => (data.workspaces() ?? []).find((w) => String(w.
 const SEV = { red: "#FF453A", orange: "#FF9F0A", none: "#0A84FF" };
 const STALE_MIN = 5;
 const TOP_N = 3;
+// 사용률이 이만큼이면 소진 예상과 상관없이 빨강이다: 속도 경고는 증가가 멈추면 꺼지지만, 남은 양이 적다는 사실은 그대로다.
+// 색은 올리기만 한다(속도 경고가 이미 빨강·주황이면 그대로 둔다).
+const USED_RED = 90;
+// 옆 글도 바꾼다: 거의 다 써서 사용을 줄이면 "1시간 증가 없음"이 되는데, 그때 쓸모 있는 말은 언제 다시 쓸 수 있는지(리셋)다.
+// 남은 양은 사용률 숫자가 이미 말한다. 글을 다른 줄 길이로 두어 막대가 눌리지 않게 리셋은 날짜 또는 시각 하나만 쓴다.
+// 소진 시각이 나와 있으면 그것이 더 쓸모 있으므로 둔다.
+function withUsedFloor(m) {
+  if (m.used < USED_RED) return m;
+  const eta = /소진|리셋/.test(m.eta) || !m.reset ? m.eta : m.reset.split(" ")[0] + " 리셋";
+  return { ...m, sev: "red", eta };
+}
 
 function parseCard(desc) {
   const c = { today: null, meters: [], out: [], hours: null, panes: [], rest: [] };
@@ -254,7 +269,7 @@ function parseCard(desc) {
       const at = eta.match(/^소진 (\S+)/);
       c.meters.push({
         label: m[1], used: Math.min(100, +m[2]), pace: Math.min(100, +m[3]),
-        eta: at ? at[1] + " 소진" : eta,
+        eta: at ? at[1] + " 소진" : eta, reset: m[5],
         sev: /리셋 [\d.]+일 전/.test(eta) ? "red" : /리셋 .+ 전/.test(eta) ? "orange" : "none",
       });
     } else if ((m = line.match(/^(\S+) 한도 도달$/))) {
@@ -273,7 +288,29 @@ function parseCard(desc) {
   }
   return c;
 }
-const card = computed(() => parseCard(summaryWs()?.description ?? ""));
+const LOCAL_STALE = 10 * 60;
+const fmtTok = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : Math.round(n / 1e3) + "K");
+function localCard(u, epoch) {
+  const c = { today: null, meters: [], out: [], hours: null, panes: [], rest: [] };
+  if (!u) return c;
+  if (u.today) {
+    const age = u.at ? epoch - u.at : 0;
+    c.today = { text: "오늘 Claude " + fmtTok(u.today.claude) + " · Codex " + fmtTok(u.today.codex),
+      old: age > LOCAL_STALE ? "한도 " + fmtAgo(age) + " 전 값 · " : "" };
+  }
+  for (const m of u.meters) {
+    if (m.resets_at && m.resets_at <= epoch) c.rest.push(m.label + " 리셋됨 · 새 값 대기"); // 지난 창의 사용률은 보이지 않는다
+    else c.meters.push(m);
+  }
+  c.rest.push(...u.notes);
+  return c;
+}
+const card = computed(() => {
+  const desc = summaryWs()?.description;
+  const c = desc ? parseCard(desc) : localCard(USAGE, data.clock()?.epoch ?? 0);
+  c.meters = c.meters.map(withUsedFloor);
+  return c;
+});
 const fmtCost = (v) => "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(1));
 
 // 오늘 많이 쓴 세션: pane id 앞 8자로 지금 열린 탭을 찾아 이름과 이동할 곳을 붙인다. 못 찾은 pane 은 뺀다.
@@ -302,7 +339,7 @@ function meterRow(e) {
     })
     .frame(() => ({ maxWidth: "infinity", height: e().pace > 0 && i === Math.min(METER_CELLS - 1, Math.floor((e().pace / 100) * METER_CELLS)) ? 9 : 5 }));
   return HStack({ spacing: 6 }, [
-    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 46 }),
+    HStack({ spacing: 0 }, [Text(() => e().label).font(10).color("secondary").lineLimit(1), Spacer()]).frame({ width: 64 }),
     HStack({ spacing: 0 }, Array.from({ length: METER_CELLS }, (_, i) => cell(i))).frame({ maxWidth: "infinity", height: 9 }),
     Text(() => e().used + "%").font(10).monospaced().color(() => (e().sev === "none" ? "secondary" : SEV[e().sev]))
       .frame({ width: 30, alignment: "trailing" }),
@@ -335,13 +372,14 @@ function hourBars() {
 function todayLine() {
   const stale = () => {
     const r = card().today, clk = data.clock();
-    if (!r || !clk) return false;
+    if (!r || !clk || r.text) return false;
     return ((clk.hour * 60 + clk.minute - r.updMin + 1440) % 1440) > STALE_MIN;
   };
   return HStack({ spacing: 6 }, [
     Spacer(),
-    Text(() => (stale() ? "갱신 " + card().today.upd + " 멈춤 · " : "") + "오늘 $" + (card().today?.cost ?? ""))
-      .font(10).monospaced().lineLimit(1).color(() => (stale() ? SEV.orange : "secondary")),
+    Text(() => (card().today?.text ? card().today.old + card().today.text
+      : (stale() ? "갱신 " + card().today.upd + " 멈춤 · " : "") + "오늘 $" + (card().today?.cost ?? "")))
+      .font(10).monospaced().lineLimit(1).color(() => (stale() || card().today?.old ? SEV.orange : "secondary")),
   ]).opacity(() => (card().today ? 1 : 0)).frame(() => ({ maxWidth: "infinity", height: card().today ? 16 : 0 }));
 }
 

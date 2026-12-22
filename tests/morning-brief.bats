@@ -45,6 +45,27 @@ STUB
   ! grep -q "cmux new-workspace" "$LOG"
 }
 
+@test "BRIEF_DESK_REMOTE in local.env starts the desk with Remote Control under that name" {
+  printf 'BRIEF_DESK_REMOTE="my desk"\n' >"$HOME/.config/cmux/local.env"
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  grep -qx "sib-arg --remote-control" "$LOG" && grep -qx "sib-arg my desk" "$LOG"
+}
+
+@test "a handover desk gets the same Remote Control name" {
+  printf 'BRIEF_DESK_REMOTE=desk\n' >"$HOME/.config/cmux/local.env"
+  cp "$REPO_ROOT/cmux/handover-brief.md" "$BATS_TEST_TMPDIR/handover-brief.md"
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --handover
+  [ "$status" -eq 0 ]
+  grep -qx "sib-arg --remote-control" "$LOG" && grep -qx "sib-arg desk" "$LOG"
+}
+
+@test "without BRIEF_DESK_REMOTE the desk starts no Remote Control" {
+  run bash "$BATS_TEST_TMPDIR/mb.sh" --force
+  [ "$status" -eq 0 ]
+  ! grep -qx "sib-arg --remote-control" "$LOG"
+}
+
 @test "the desk starts once a day: a second run the same day starts nothing" {
   run bash "$BATS_TEST_TMPDIR/mb.sh"
   [ "$status" -eq 0 ]

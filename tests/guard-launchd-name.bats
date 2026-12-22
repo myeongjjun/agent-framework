@@ -99,3 +99,14 @@ run_hook() {  # run_hook <command> [tool_name]
   PATH="/usr/bin:/bin" run run_hook 'launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.example.web.plist'
   [ "$status" -eq 0 ]
 }
+
+@test "architecture-launchd-job-named.R8 loading a '# tcc:' script job outside an app bundle is blocked with the app fix" {
+  printf '#!/bin/sh\n# tcc: camera\nexec /opt/homebrew/bin/uv run cam.py\n' > "$HOME/.local/bin/cam-relay"
+  job "$LA/com.example.cam.plist" com.example.cam "$HOME/.local/bin/cam-relay"
+  run run_hook 'launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.example.cam.plist'
+  [ "$status" -eq 2 ]
+  [[ "$output" == *'needs "camera"'* ]] || false
+  [[ "$output" == *'permission dialog shows "uv"'* ]] || false
+  [[ "$output" == *"must not exec"* ]] || false
+  [[ "$output" != *"so Login Items shows it as"* ]] || false
+}

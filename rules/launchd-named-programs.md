@@ -29,12 +29,41 @@ exec /opt/homebrew/bin/python3 /path/to/notes-archive.py "$@"
 ```
 
 A script that has its own shebang line and a meaningful file name needs
-no wrapper. Then `ProgramArguments[0]` is the script itself.
+no wrapper for Login Items. Then `ProgramArguments[0]` is the script itself.
+Permission dialogs are different: see the next section.
+
+## Jobs that need a privacy permission
+
+A privacy permission dialog (microphone, camera, screen recording, files)
+names the process that launchd started, and the grant goes to that
+process's code. A wrapper that `exec`s a runner turns into that runner: the
+dialog shows "uv", and every job that the runner starts shares the grant.
+A script with its own shebang shows its interpreter, such as "python3".
+
+- When a job needs a privacy permission, the plist MUST point at an executable inside a named app bundle.
+- The app's launcher MUST start the real command as a child process and wait for it.
+- The launcher MUST NOT `exec` the real command.
+- The launcher MUST pass SIGTERM to the child, so that launchd can stop the job.
+- The app's Info.plist MUST hold a usage description for each permission the job uses.
+- When a wrapper or script needs a privacy permission, it MUST hold a `# tcc: <permission>` line.
+
+The app is small: `Contents/Info.plist` (`CFBundleIdentifier`,
+`CFBundleName`, `CFBundleExecutable`, `LSUIElement`, and a usage description
+such as `NSMicrophoneUsageDescription`), and `Contents/MacOS/<job-name>`, a
+compiled launcher that calls `posix_spawn` and `waitpid`. Sign it ad hoc with
+`codesign --sign - --identifier <bundle id>`. The dialog then shows the app's
+name, and the grant covers only that app. A rebuild changes the signature, so
+macOS can ask again: rebuild the launcher only when it changes. The script it
+starts can change freely.
 
 ## Check
 
 - When you write or change a plist, you MUST run `launchd-name-lint <plist>` on it.
 - When `launchd-name-lint` reports a finding, you MUST fix it before `launchctl bootstrap`.
+
+`launchd-name-lint` also reports a job whose executable has a `# tcc:` line
+and is not inside an app bundle. `launchd-name-lint --notes` lists, without
+failing, each job whose permission dialog would show a runner.
 
 The `guard-launchd-name.sh` hook runs the same check before a shell command
 runs `launchctl bootstrap` or `launchctl load`, and blocks a flagged plist.
