@@ -5,6 +5,7 @@
 //   /done <번호|이름>  완료 검토 시작: 세션이 보고 → 데스크가 대조 → 완료·기록·닫기 (/done 2 now 검토 없이 바로, /done 2 undo 되돌림)
 //   /today             TODO 목록
 //   /desk              Desk 패널 열기
+//   /timeline          오늘의 일 시간표 앱 열기
 // 그리고 데스크 문서(Desk/YYMMDD.md)의 위 블록을 프롬프트 위 띠와 Desk 패널에 그린다.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
@@ -389,6 +390,7 @@ const COMMANDS = [
   { name: 'ping', description: '이동 없이 그 cmux pane 을 깜빡이기', argumentHint: '<번호|이름>' },
   { name: 'done', description: '완료 검토 시작: 세션이 보고하고 데스크가 대조한 뒤 완료·기록·닫기 (now 검토 없이 바로, undo 되돌림)', argumentHint: '<번호|이름> [keep|now|undo]' },
   { name: 'today', description: 'TODO 목록 보기' },
+  { name: 'timeline', description: '오늘의 일 시간표를 앱 창으로 열기' },
 ] as const
 const DESK_COMMAND = { name: 'desk', description: 'Desk 패널 열기 (지금 상태·결정 필요·진행 중·TODO)', immediate: true } as const
 
@@ -396,6 +398,7 @@ const DESK_COMMAND = { name: 'desk', description: 'Desk 패널 열기 (지금 �
 export function toArgv(command: string, args: string | undefined): string[] | string {
   const text = (args ?? '').trim()
   if (command === 'today') return ['show']
+  if (command === 'timeline') return ['timeline', '--by-user']
   if (!text) return `/${command} 뒤에 번호를 붙여 주세요. 예: /${command} 2`
   if (command === 'done') {
     const words = text.split(/\s+/)

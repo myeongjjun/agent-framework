@@ -27,6 +27,7 @@
                             앱은 ~/Applications/Brief Timeline.app 에 스스로 만든다(swiftc). Dock 아이콘에 먼저 볼 것의 수가 붙고,
                             떠 있는 동안 ⌥⌘O 로 어디서나 켜고 끈다(글쇠: local.env 의 BRIEF_TIMELINE_KEY, 영문 한 글자).
                             swiftc 가 없거나 --web 이면 브라우저로 연다.
+                            cmux 안에서는 Sessions 패널의 '타임라인' 단추(앱을 만든 뒤 생김)나 데스크의 /timeline 으로 연다.
                             --stop 은 서버를 끄고, --usage 는 날마다 연 횟수와 pane 으로 간 횟수를 낸다.
                             포트는 local.env 의 BRIEF_TIMELINE_PORT(기본 18765).
   brief decided "<정한 것>" [--said "<사용자의 말>"] [--kind K] [--area A] [--asked]
@@ -1041,6 +1042,8 @@ def render():
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(OUT), prefix=".sessions.js.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w") as f:
+            url = "brief-timeline://open" if TIMELINE_APP and os.path.isdir(TIMELINE_APP) else ""
+            src = src.replace('const TIMELINE_URL = "";', f"const TIMELINE_URL = {json.dumps(url)};")
             f.write(src.replace(MARK, js).replace(TEAMS_MARK, tjs).replace(RECAPS_MARK, rjs).replace(USAGE_MARK, ujs))
         os.chmod(tmp, 0o644)
         os.replace(tmp, OUT)
@@ -7477,11 +7480,14 @@ def timeline_code():
     return h.hexdigest()[:16]
 
 
+TIMELINE_APP = os.environ.get("BRIEF_TIMELINE_APP", os.path.join(HOME, "Applications/Brief Timeline.app"))
+
+
 def timeline_app():
     """시간표 앱의 경로. 없거나 소스가 바뀌었으면 만든다. 만들 수 없으면 None(브라우저로 연다)."""
     import plistlib
     import shutil
-    app = os.environ.get("BRIEF_TIMELINE_APP", os.path.join(HOME, "Applications/Brief Timeline.app"))
+    app = TIMELINE_APP
     src, swiftc = os.path.join(SRC_DIR, "timeline-app/main.swift"), shutil.which("swiftc")
     if not app or not swiftc or not os.path.exists(src):
         return None
@@ -7493,7 +7499,8 @@ def timeline_app():
     info = plistlib.dumps({
         "CFBundleIdentifier": "local.brief.timeline", "CFBundleName": "Brief Timeline", "CFBundleDisplayName": "오늘의 일",
         "CFBundleExecutable": "brief-timeline", "CFBundlePackageType": "APPL", "NSHighResolutionCapable": True,
-        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}, "SourceHash": hashlib.sha256(source).hexdigest(),
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
+        "CFBundleURLTypes": [{"CFBundleURLName": "local.brief.timeline", "CFBundleURLSchemes": ["brief-timeline"]}], "SourceHash": hashlib.sha256(source).hexdigest(),
         "HotKeyCode": letters.get(local_env("BRIEF_TIMELINE_KEY", "o").lower(), 31),
         "BriefCommand": [sys.executable, installed_brief()],
         "BriefEnvironment": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}})
@@ -7687,6 +7694,7 @@ def timeline_cmd(argv):
     p = argparse.ArgumentParser(prog="brief timeline")
     p.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--ensure", action="store_true", help=argparse.SUPPRESS)  # 앱이 부른다: 서버만 띄우고 주소를 낸다
+    p.add_argument("--by-user", action="store_true", help=argparse.SUPPRESS)  # /timeline: 사용자가 연 것으로 센다
     p.add_argument("--web", action="store_true")
     p.add_argument("--stop", action="store_true")
     p.add_argument("--usage", action="store_true")
@@ -7729,7 +7737,7 @@ def timeline_cmd(argv):
     if a.ensure:
         print(st["url"], st["code"])
         return
-    if os.environ.get("CLAUDECODE"):
+    if os.environ.get("CLAUDECODE") and not a.by_user:
         with contextlib.suppress(OSError):
             opener.open(st["url"] + "seen", data=b'{"what": "open", "by": "agent"}', timeout=3).close()
     app = None if a.web else timeline_app()

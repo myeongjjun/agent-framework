@@ -22,11 +22,13 @@ test('/done 3 undo maps to --undo, /today to show, and a bare /go explains itsel
 
   await $.command.run({ command: 'done', args: '3 undo' })
   await $.command.run({ command: 'today' })
+  await $.command.run({ command: 'timeline' })
   const bare = await $.command.run({ command: 'go' })
 
   expect(calls[0].slice(-3)).toEqual(['done', '3', '--undo'])
   expect(calls[1].slice(-1)).toEqual(['show'])
-  expect(calls.length).toBe(2)
+  expect(calls[2].slice(-2)).toEqual(['timeline', '--by-user'])
+  expect(calls.length).toBe(3)
   expect(bare.text).toMatch(/번호/)
 })
 

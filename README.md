@@ -127,7 +127,8 @@ first, with the rule that put it there), what is working, and what finished. Eac
 button that goes to its cmux pane, and the page refreshes by itself. On macOS with `swiftc` it opens
 as a small app that the command builds in `~/Applications/`: the Dock icon carries the must-see
 count, and ⌥⌘O shows and hides the window while the app runs (`BRIEF_TIMELINE_KEY` in `local.env`
-picks another letter). `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
+picks another letter). Inside cmux, the 타임라인 button of the Sessions panel or `/timeline` in
+the desk opens it. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
 ends the server. When the app starts the server, cmux must accept commands from outside its panes
 (`socketControlMode`: `automation`).
 
@@ -143,7 +144,7 @@ The [session report rule](cmux/session-report.md) (installed as `~/.claude/rules
 and a marked block in `~/.codex/AGENTS.md`) defines completion reporting
 and who closes a finished pane.
 
-- **Views.** `brief-mod` provides `/go`, `/ping`, `/done`, `/today` and `/desk`.
+- **Views.** `brief-mod` provides `/go`, `/ping`, `/done`, `/today`, `/desk` and `/timeline`.
   Its prompt band shows the next decision; the Desk pane shows the ordered
   queue, running work, reservations, shelf, remaining TODOs, seven-day metric
   bars and evaluation state. Letter and number shortcuts need focus in the

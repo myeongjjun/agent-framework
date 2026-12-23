@@ -397,7 +397,7 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - `brief board` — fleet metrics; `--trend [days]` history; `--set key=value [--day YYYY-MM-DD]` records
   a number you counted. `brief view` — open the desk document in a viewer when the user asks.
 
-The user also runs `/go`, `/ping`, `/done`, `/today`, `/desk` directly. They run without a model turn
+The user also runs `/go`, `/ping`, `/done`, `/today`, `/desk`, `/timeline` directly. They run without a model turn
 and leave one line in the conversation; do not react to that line.
 
 ## Morning brief (first message of the session)

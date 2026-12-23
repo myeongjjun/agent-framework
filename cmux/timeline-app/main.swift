@@ -31,6 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     }
 
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { show(); return true }
+    func application(_ app: NSApplication, open urls: [URL]) { show() }  // brief-timeline://open, from the cmux Sessions panel
     func windowShouldClose(_ sender: NSWindow) -> Bool { window.orderOut(nil); return false }
 
     func show() {

@@ -225,6 +225,15 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 1"* ]] || false
 }
 
+@test "timeline: the Sessions panel has the button only when the app is there" {
+  out="$HOME/.config/cmux/sidebars/sessions.js"
+  python3 "$BRIEF" render
+  grep -qx 'const TIMELINE_URL = "";.*' "$out"
+  mkdir -p "$HOME/Applications/Brief Timeline.app"
+  python3 "$BRIEF" render
+  grep -q '^const TIMELINE_URL = "brief-timeline://open";' "$out"
+}
+
 @test "tree: helper agents — a second agent in a pane, a background codex exec traced to its session, and one outside cmux" {
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, types, json, sys

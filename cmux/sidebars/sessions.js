@@ -20,6 +20,7 @@ const RECAPS = {}; // @recaps
 // 인계 짝: panel id 소문자 → { key, side, owner }. owner 는 지금 일을 맡은 쪽이다. `brief render` 가 채운다.
 const HANDOFFS = {}; // @handoffs
 // 이 기기의 사용량(오늘 토큰, Claude·Codex 한도). 요약 카드에 📊 워크스페이스가 없을 때 쓴다. `brief render` 가 채운다.
+const TIMELINE_URL = "";  // brief 가 앱이 있을 때 채운다
 const USAGE = null; // @usage
 // collab: sib 가 띄운 세션 중 Claude 와 Codex 가 함께 묶인 그룹. `brief render` 가 채운다.
 const teamOf = {};
@@ -428,6 +429,7 @@ sidebar(() =>
   VStack({ spacing: 4 }, [
     HStack({ spacing: 6 }, [
       Text("Sessions").font(14).weight("semibold"),
+      ...(TIMELINE_URL ? [Text("타임라인").font(11).color("accent").fixedSize().cursor("pointer").onTap(() => openURL(TIMELINE_URL))] : []),
       Spacer(),
       Text(() => headerText(entries())).font(10).monospaced().color("tertiary").lineLimit(1).truncation("head"),
     ]).paddingHorizontal(10),
