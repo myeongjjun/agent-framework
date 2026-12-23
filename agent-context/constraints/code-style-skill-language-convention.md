@@ -9,7 +9,7 @@
 ## Description
 
 - **R1** A skill MUST use English in its workflow and logic sections.
-- **R2** A skill MUST use Korean only for output format examples and trigger phrases.
+- **R2** A skill MUST use Korean only for output format examples, trigger phrases and verbatim evidence quotes.
 
 ## Scope
 
