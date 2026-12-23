@@ -46,6 +46,8 @@ setup() {
   export SIB_MODEL_PICKER_FILE="$BATS_TEST_TMPDIR/model-picker"
   # No agent definitions and no model-access cache from the machine.
   export SIB_AGENT_DIR="$BATS_TEST_TMPDIR/agents" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
+  # No Codex config or model cache from the machine.
+  export CODEX_HOME="$BATS_TEST_TMPDIR/codex-home"
 }
 
 # An agent definition that pins model $2, and a `claude -p` stub that logs
@@ -739,6 +741,67 @@ BOOT_SCREEN=$'❯ \n───────────────────�
   [ "$status" -eq 0 ]
 }
 
+# A Codex home whose cache lists two models; config.toml picks the smaller one.
+codex_cache() {
+  mkdir -p "$CODEX_HOME"
+  printf 'model = "gpt-small"\n[projects."/x"]\nmodel = "gpt-big"\n' > "$CODEX_HOME/config.toml"
+  cat > "$CODEX_HOME/models_cache.json" <<'JSON'
+{"models":[
+ {"slug":"gpt-small","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}]},
+ {"slug":"gpt-big","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"persistent"}]}]}
+JSON
+}
+
+@test "codex --effort: a level the model lacks is refused before a pane opens, a supported one passes" {
+  codex_cache
+  run "$SIB" spawn l-bad --codex --model gpt-small --effort persistent --workdir "$WORKDIR" --no-report
+  echo "exit code: $status"; echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"gpt-small must be one of: low high (got: persistent)"* ]] || false
+  ! grep -qE "new-split|new-workspace|exec codex" "$CMUX_STUB_LOG" || false
+  [ ! -e "$STATE/l-bad.env" ]
+  run "$SIB" spawn l-ok --codex --model gpt-big --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  grep -q "model_reasoning_effort=persistent -m gpt-big" "$CMUX_STUB_LOG"
+}
+
+@test "codex --effort without --model is checked against the config's model, or the picker's" {
+  codex_cache
+  run "$SIB" spawn c-bad --codex --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"gpt-small must be one of: low high"* ]] || false
+  run "$SIB" spawn c-ok --codex --effort high --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  install_picker
+  PICK_OUT='gpt-big\n' run "$SIB" spawn p-ok --codex --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  : > "$CMUX_STUB_LOG"
+  PICK_OUT='gpt-small\n' run "$SIB" spawn p-bad --codex --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  ! grep -qE "new-split|new-workspace|exec codex" "$CMUX_STUB_LOG" || false
+}
+
+@test "codex --effort keeps the fixed list when the model's levels are not known" {
+  codex_cache
+  # a model the cache lacks
+  run "$SIB" spawn f-new --codex --model gpt-new --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  # a profile in the config may pick another model
+  printf 'profile = "p"\nmodel = "gpt-small"\n' > "$CODEX_HOME/config.toml"
+  run "$SIB" spawn f-prof --codex --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  # an unreadable cache, then none
+  echo '{' > "$CODEX_HOME/models_cache.json"
+  run "$SIB" spawn f-broken --codex --model gpt-small --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  rm "$CODEX_HOME/models_cache.json"
+  run "$SIB" spawn f-none --codex --model gpt-small --effort persistent --workdir "$WORKDIR" --no-report
+  [ "$status" -eq 0 ]
+  run "$SIB" spawn f-typo --codex --model gpt-small --effort hihg --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"none minimal low"* ]] || false
+}
+
 # The pane shows the brief's head and its tail, the folders line.
 READ_ECHO='read the brief file and do the task … Put them in your done-report as one line `folders: writes <dir>; reads <dir> ...`.'
 # A sandboxed HOME (the real ~/.claude.json is never read): ~/trusted is a
@@ -746,7 +809,7 @@ READ_ECHO='read the brief file and do the task … Put them in your done-report 
 read_setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export XDG_CONFIG_HOME="$HOME/.config"
-  unset CLAUDE_CONFIG_DIR SIB_TRUST_FILE
+  unset CLAUDE_CONFIG_DIR CODEX_HOME SIB_TRUST_FILE
   mkdir -p "$HOME/trusted/ref one" "$HOME/trusted/ref2" "$HOME/trusted-not" "$HOME/listed/a" "$HOME/new" "$XDG_CONFIG_HOME/sib"
   HOME_P="$(cd "$HOME" && pwd -P)"
   jq -n --arg d "$HOME_P/trusted" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$HOME/.claude.json"
@@ -857,7 +920,7 @@ ${READ_ECHO}" CMUX_STUB_SCREEN_AFTER_ENTERS=2 CMUX_STUB_SCREEN3="• Working (1s
 trust_setup() {
   export HOME="$BATS_TEST_TMPDIR/home"
   export XDG_CONFIG_HOME="$HOME/.config"
-  unset CLAUDE_CONFIG_DIR SIB_TRUST_FILE
+  unset CLAUDE_CONFIG_DIR CODEX_HOME SIB_TRUST_FILE
   mkdir -p "$HOME/work/proj/deep" "$HOME/other" "$XDG_CONFIG_HOME/sib"
   echo '{"projects":{}}' > "$HOME/.claude.json"
   printf '# comment\n~/work/*\n' > "$XDG_CONFIG_HOME/sib/trusted-dirs"

@@ -53,6 +53,9 @@
 #     --effort <level>    reasoning effort, same flag for both agents
 #                         (claude --effort <level> / codex -c model_reasoning_effort=<level>).
 #                         Without it the agent's own config decides.
+#                         Codex: a level the model does not list in Codex's
+#                         models_cache.json is refused; a model that is not in
+#                         the cache (or no cache) is checked by a fixed list.
 #     --agent <name>      claude only: run with that agent definition
 #                         (`claude --agent <name>`, e.g. the desk: orch).
 #                         Codex has no agent definitions: put the role in the brief.
@@ -423,6 +426,30 @@ default_branch() {
   elif [[ -n "${b}" ]] && git -C "$1" show-ref --verify --quiet "refs/remotes/origin/${b}"; then echo "origin/${b}"
   else echo HEAD; fi
 }
+# The levels Codex's own model cache lists for model $1 (empty: the model in
+# config.toml), as "<model>: <level> ...". Nothing when that is not known: no
+# cache, no jq, a model the cache lacks, or a config whose profile may pick it.
+codex_model_efforts() {
+  local m="$1" home="${CODEX_HOME:-$HOME/.codex}" top
+  [[ -f "${home}/models_cache.json" ]] && command -v jq >/dev/null 2>&1 || return 0
+  if [[ -z "${m}" && -f "${home}/config.toml" ]]; then
+    top="$(sed '/^[[:space:]]*\[/,$d' "${home}/config.toml")"
+    grep -q '^[[:space:]]*profile[[:space:]]*=' <<<"${top}" && return 0
+    m="$(sed -n "s/^[[:space:]]*model[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" <<<"${top}")"
+  fi
+  [[ -n "${m}" ]] || return 0
+  jq -r --arg m "${m}" 'first(.models[] | select(.slug == $m))
+    | [.supported_reasoning_levels[].effort] | select(length > 0)
+    | "\($m): \(join(" "))"' "${home}/models_cache.json" 2>/dev/null || true
+}
+# Refuse effort $1 when Codex model $2 (empty: the config's) does not take it.
+# The first turn would fail on it, after the pane looked started.
+check_codex_effort() {
+  local known levels="none minimal low medium high xhigh max ultra persistent" who="codex"
+  known="$(codex_model_efforts "$2")"
+  if [[ -n "${known}" ]]; then who="codex model ${known%%: *}"; levels="${known#*: }"; fi
+  [[ " ${levels} " == *" $1 "* ]] || die "--effort for ${who} must be one of: ${levels} (got: $1)"
+}
 # Model picker seam (see the header). Prints a model name or nothing; never fails.
 SIB_MODEL_PICKER_FILE="${SIB_MODEL_PICKER_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sib/model-picker}"
 pick_model() {
@@ -575,13 +602,18 @@ spawn)
   [[ -z "${model}" || "${model}" =~ ^[A-Za-z0-9._:-]+$ ]] || die "--model must be a plain model name: ${model}"
   # Same for effort: claude --effort <l> / codex -c model_reasoning_effort=<l>.
   # Checked here: claude only warns about a level it does not know and runs at
-  # its default. Codex takes any word and leaves it to the model, so its list
-  # is every level it names; a model may support fewer.
+  # its default. Codex takes any word and leaves it to the model.
   if [[ -n "${effort}" ]]; then
-    efforts="low medium high xhigh max"
-    [[ "${agent}" == "codex" ]] && efforts="none minimal ${efforts} ultra persistent"
-    [[ "${effort}" =~ ^[a-z]+$ && " ${efforts} " == *" ${effort} "* ]] || die "--effort for ${agent} must be one of: ${efforts} (got: ${effort})"
-    if [[ "${agent}" == "codex" ]]; then agent_cmd+=" -c model_reasoning_effort=${effort}"; else agent_cmd+=" --effort ${effort}"; fi
+    [[ "${effort}" =~ ^[a-z]+$ ]] || die "--effort must be a plain level name: ${effort}"
+    if [[ "${agent}" == "codex" ]]; then
+      # A picker may still choose the model: then the check waits for it (below).
+      [[ -z "${model}" && -f "${SIB_MODEL_PICKER_FILE}" ]] || check_codex_effort "${effort}" "${model}"
+      agent_cmd+=" -c model_reasoning_effort=${effort}"
+    else
+      efforts="low medium high xhigh max"
+      [[ " ${efforts} " == *" ${effort} "* ]] || die "--effort for claude must be one of: ${efforts} (got: ${effort})"
+      agent_cmd+=" --effort ${effort}"
+    fi
   fi
   [[ -n "${agent_def}" ]] && agent_cmd+=" --agent ${agent_def}"
   if [[ -n "${plugin_dir}" ]]; then
@@ -764,6 +796,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   fi
   # An explicit --model wins; otherwise an installed picker may choose one.
   [[ -z "${model}" ]] && model="$(pick_model "${agent}" "${start_dir}" "${kind}")"
+  if [[ "${agent}" == codex && -n "${effort}" ]]; then check_codex_effort "${effort}" "${model}"; fi
   # With neither, an agent definition's pinned model is used if the account has it.
   if [[ -z "${model}" && -n "${agent_def}" && "${SIB_MODEL_PROBE:-1}" != 0 ]]; then
     def_model="$(agent_def_model "${agent_def}" "${start_dir}")"
