@@ -1,6 +1,6 @@
 ---
 name: acp-constraint
-version: 1.4.0
+version: 1.4.1
 description: >
   Add, update or review constraints in /agent-context/constraints/ directory.
   Use to define rules that agents never break.
@@ -74,7 +74,7 @@ Trigger: "add constraint"
    - Find the `<!-- ACP:CRITICAL_CONSTRAINTS -->` to `<!-- ACP:CRITICAL_CONSTRAINTS_END -->` block in `AGENTS.md`.
    - If the block is missing, create it right below `<!-- ACP:TEMPLATE_END -->`.
    - If the block exists, merge with existing items and rewrite with deduplication (idempotent).
-   - Keep items sorted by filename (ascending).
+   - Keep local items sorted by filename (ascending), then the outside entries unchanged (Mode 3 step 2).
    - If severity is not `critical`, skip this step.
    - Recognize both severity formats:
      - `## Severity: Critical`
@@ -94,13 +94,17 @@ Scan `agent-context/constraints/` and rebuild the AGENTS.md inline block in one 
    - Recognize both severity formats (case-insensitive):
      - `## Severity: Critical`
      - `- **Severity**: critical`
-2. **Rebuild block** - fully regenerate the `<!-- ACP:CRITICAL_CONSTRAINTS -->` block in `AGENTS.md`
-   - Replace the full content between markers (do not append)
-   - Sort items by filename (ascending)
-   - Remove duplicates (by filename)
+2. **Set outside entries aside** - read the current block before you change it.
+   - An entry is local only when its link target is `agent-context/constraints/<file>` in this repo.
+   - Every other entry is an outside entry, for example a link to another repo's constraint, or no link.
+   - The agent MUST keep each outside entry word for word, also when its filename matches a local file.
+3. **Rebuild block** - regenerate the local entries of the `<!-- ACP:CRITICAL_CONSTRAINTS -->` block in `AGENTS.md`
+   - Replace the content between markers (do not append): local entries first, then the outside entries in their old order
+   - Sort local entries by filename (ascending)
+   - Remove duplicate local entries (by filename)
    - If generated content is identical, do not modify the file (no-op)
-3. **Remove if empty** - if there are zero critical constraints, remove the block entirely
-4. **Report** - report sync result (added/removed/no change)
+4. **Remove if empty** - if there are zero critical constraints and zero outside entries, remove the block entirely
+5. **Report** - report sync result (added/removed/no change) and the outside entries kept
 
 ### Mode 4: Update Constraint
 
@@ -127,7 +131,7 @@ Use this mode for every change to an existing constraint, also for one word.
 6. **Update INDEX.md** - when the name, severity, category, scope or summary changed, change the row
    (move it when the severity changed). When `INDEX.md` changed, set its `Last updated` date.
 7. **Update AGENTS.md** - when the severity is or was `critical`, or `AGENTS.md` mentions the constraint:
-   - If `AGENTS.md` has the `<!-- ACP:TEMPLATE_END -->` marker, run Mode 3.
+   - If `AGENTS.md` has the `<!-- ACP:TEMPLATE_END -->` marker, run Mode 3 (it keeps the outside entries).
    - Correct a hand-written summary only where the change made it wrong.
 8. **Check** - run `req-lint --trace` and `req-lint --md <file>`; fix every finding in the changed text.
    Then read `git diff`: it shows only the ordered change and the steps above.
@@ -172,4 +176,4 @@ For detailed constraint template, see [templates.md](templates.md).
 - Review constraints periodically (update `Last Verified` date)
 - **Sync on deletion/demotion**: if a constraint is deleted or demoted (`critical`→`high`), remove it from the AGENTS.md inline block as well. If unsure, run Mode 3 to re-sync.
 - **Scoped block update**: updates are marker-based (`<!-- ACP:CRITICAL_CONSTRAINTS -->`) and leave other sections unchanged.
-- **Validation checklist**: verify all 4 scenarios: `critical create`, `critical→high demotion`, `critical delete`, `critical count = 0`.
+- **Validation checklist**: verify all 5 scenarios: `critical create`, `critical→high demotion`, `critical delete`, `critical count = 0`, `outside entry kept`.
