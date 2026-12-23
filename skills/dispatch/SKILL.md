@@ -255,6 +255,13 @@ report that was sent, a PR that is open. Derive it from the request;
 never ask. If the request names several outcomes, name all of them in
 that one line; anything beyond it is a new task for the desk.
 
+**End check** — when one offline command can show the end point (a test
+file, a lint, `git merge-base --is-ancestor`), pass it as
+`sib spawn --check "<command>"`. `brief report` runs it when the sibling
+reports ready and adds the result to the report. It has no network, writes
+only to temp folders and stops after 60 seconds. Omit the flag when no such
+command fits; never invent a weak one.
+
 **Kind derivation** — `work` by default. Pick `root` only on an explicit
 new-root signal: the `--root` flag, `Kind: root` / `kind: root` in the
 input, or the words "new-root" or "새 뿌리". New-root work is design or
@@ -300,6 +307,10 @@ while read -r d; do
   [[ -n "$d" ]] && READ_FLAGS+=(--read "$d")
 done < <(printf '%s\n' "$description" | sed -n 's/^Reads:[[:space:]]*//p' | tr -s ' \t' '\n')
 
+# End check from Step 4: CHECK_FLAG=(--check "$command"), or empty when no
+# offline command can show the end point.
+CHECK_FLAG=()
+
 # Placement flags from Step 3c (exactly one of the three). An array so
 # paths with spaces survive:
 #   PLACEMENT=(--workdir "$WORKDIR")                     # the caller's task: split the caller
@@ -321,7 +332,7 @@ if [[ "$description" == *$'\n'* ]] || (( $(printf '%s' "$description" | wc -c) >
 fi
 
 # The completion contract is sib's default; never pass --no-report here.
-sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG "${PLACEMENT[@]}" "${READ_FLAGS[@]}" -- "$first_msg"
+sib spawn "$slug" $WORKER_FLAG $YOLO_FLAG $ROOT_FLAG ${CHECK_FLAG[@]+"${CHECK_FLAG[@]}"} "${PLACEMENT[@]}" "${READ_FLAGS[@]}" -- "$first_msg"
 rc=$?
 ```
 

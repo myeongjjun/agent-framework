@@ -83,6 +83,9 @@
                             pane 의 이름으로 쓰는 다른 verb(ask 의 추가·--clear, note, decided, shelve)도 같다:
                             중첩 세션이면 쓰지도 지우지도 않고 같은 표시만 남긴다(ask --list 같은 읽기는 그대로).
                             보고는 보내기 전에 원장(`brief ledger`)에도 받은 글 그대로 남는다.
+                            완료 확인: 띄운 쪽이 `sib spawn --check "<명령>"` 을 주었으면 done-report: ready 때 그 명령을
+                            돌려 결과 한 줄을 보고에 붙인다(~/.local/share/cmux/brief-checks.jsonl 에도 남음). 실패해도
+                            보고는 간다. 네트워크 없음, 쓰기는 임시 폴더만, 60초(BRIEF_CHECK_TIMEOUT).
                             필수 항목 검사: 이 기기 프로파일(~/.config/cmux/orch-local.md)의 `## Report fields` 가
                             `- Tracked roots:`(폴더들)와 `- Required fields:`(`ref:` 같은 항목 이름들)를 적어 두면,
                             추적 루트 아래에서 데스크로 보내는 done-report 에 그 항목이 없을 때 stderr 로 한 줄 알린다.
@@ -3052,6 +3055,106 @@ def report_to_caller(caller, text):
               file=sys.stderr)
         return report(text)
     print(f"호출 세션({caller})에 보냄 ({title}). 데스크에는 보내지 않습니다. 이 pane 은 열어 두세요")
+
+
+CHECKS = os.path.join(HOME, ".local/share/cmux/brief-checks.jsonl")  # 완료 확인 명령을 돌린 결과(덧붙이기만)
+# 확인 명령은 이 세션의 권한 훅을 지나지 않고 돈다. 그래서 할 수 있는 일을 OS 가 막는다: 쓰기는 임시 폴더만,
+# 네트워크는 이 기기 안(localhost)만, 유닉스 소켓(cmux·ssh-agent·docker)은 못 연다.
+CHECK_SANDBOX = """(version 1)(allow default)
+(deny network*)
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))
+(deny file-write*)
+(allow file-write* (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/dev"))"""
+
+
+def spawn_check():
+    """이 pane 을 띄운 쪽이 `sib spawn --check` 로 준 확인 명령이 든 sib 상태, 없으면 None.
+    pane 의 surface 로 찾는다. cmux 가 다시 시작돼 ref 가 바뀌었으면 시작 폴더로 찾되, 하나뿐일 때만 쓴다."""
+    states = sib_states()
+    with_check = [kv for kv in states if kv.get("check")]
+    if not with_check:
+        return None
+    try:
+        ref = (json.loads(cmux("identify", "--json").stdout).get("caller") or {}).get("surface_ref")
+    except (ValueError, AttributeError):
+        ref = None
+    mine = next((kv for kv in states if ref and kv.get("surface") == ref), None)
+    if mine:
+        return mine if mine.get("check") else None
+    cwd = os.path.realpath(os.getcwd())
+    near = [kv for kv in with_check if kv.get("workdir")
+            and (cwd + os.sep).startswith(os.path.realpath(kv["workdir"]) + os.sep)]
+    return near[0] if len(near) == 1 else None
+
+
+def run_check(cmd, cwd):
+    """확인 명령을 격리해 돌린다. {"result": pass|fail|timeout|not-run, "exit", "secs", "last"} 를 돌려준다.
+    격리할 수 없으면 돌리지 않는다. 출력은 마지막 줄만 남긴다."""
+    import signal
+    import tempfile
+    box = os.environ.get("BRIEF_SANDBOX_EXEC", "/usr/bin/sandbox-exec")
+    try:
+        limit = float(os.environ.get("BRIEF_CHECK_TIMEOUT") or 60)
+    except ValueError:
+        limit = 60.0
+    if not os.access(box, os.X_OK):
+        return {"result": "not-run", "last": "no sandbox-exec on this machine"}
+    if not os.path.isdir(cwd):
+        return {"result": "not-run", "last": f"start folder is gone: {cwd}"}
+    env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}  # localhost 프록시로 나가지 않게
+    t0 = time.time()
+    with tempfile.TemporaryFile("w+", errors="replace") as out:
+        p = subprocess.Popen([box, "-p", CHECK_SANDBOX, "/bin/bash", "-c", cmd], cwd=cwd, env=env, stdout=out,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            code = p.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:  # 시간을 넘겼거나 중단됐거나 자식을 남겼으면 그 묶음을 끝낸다
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+            p.wait()
+        out.seek(0, os.SEEK_END)
+        out.seek(max(0, out.tell() - 4000))
+        text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out.read())
+    last = next((" ".join(l.split()) for l in reversed(text.splitlines()) if l.strip()), "")[:200]
+    if code == 71 and "sandbox_apply" in last:  # 이미 격리된 세션(Codex 등) 안에서는 겹쳐 격리할 수 없다
+        return {"result": "not-run", "last": last}
+    res = {"result": "timeout" if code is None else "fail" if code else "pass", "secs": round(time.time() - t0, 1), "last": last}
+    return res if code is None else {**res, "exit": code}
+
+
+def with_check(text):
+    """`done-report: ready` 에 확인 명령의 결과 한 줄을 붙인 글. 명령이 없거나 ready 가 아니면 글 그대로.
+    실패해도 보고를 막지 않는다. 결과를 이 세션에도 알려 고칠 수 있게 한다. 여기서 무엇이 틀어져도 보고는 간다."""
+    st = REPORT_STATE.match(text)
+    if not st or st.group(1) != "ready":
+        return text
+    try:
+        kv = spawn_check()
+        if not kv:
+            return text
+        r = run_check(kv["check"], kv.get("workdir") or os.getcwd())
+        how = r["result"] + (f" (exit {r['exit']}, {r['secs']}s)" if "exit" in r else "")
+        line = f"check (run by brief, not the session's claim): {how} — `{kv['check']}`" + (f" → {r['last']}" if r["last"] else "")
+        try:
+            os.makedirs(os.path.dirname(CHECKS), exist_ok=True)
+            with open(CHECKS, "a") as f:
+                f.write(json.dumps({"at": int(time.time()), "panel": caller_panel(), "slug": kv.get("slug"),
+                                    "check": kv["check"], **r}, ensure_ascii=False) + "\n")
+        except OSError as e:
+            print(f"brief: 확인 결과를 못 적음({e!r})", file=sys.stderr)
+        print(line)
+        if r["result"] in ("fail", "timeout"):
+            print("완료 확인이 통과하지 못했습니다. 보고는 결과를 붙여 그대로 보냅니다. 일에 남은 것이 있으면 고치고 다시 "
+                  "보고하세요. 확인 명령이 틀렸으면 그 까닭을 보고에 적으세요")
+        return text + "\n" + line
+    except Exception as e:
+        print(f"brief: 완료 확인을 못 돌림({e!r}). 보고는 그대로 보냅니다", file=sys.stderr)
+        return text
 
 
 def report_worker():
@@ -8500,6 +8603,7 @@ def main(argv):
         if why:  # 자기 worktree 의 일이 base 에 없다: 합치기 전에는 ready 가 아니다
             sys.exit("brief: " + why)
         ledger_report(raw, worker)  # 기록이 맨 먼저다: cmux 를 부르기 전에 원장에 남긴다
+        text = with_check(text)  # 띄운 쪽이 준 완료 확인 명령을 돌려 결과를 붙인다(실패해도 보고는 간다)
         harvest_decisions()  # 선택 창에서 사용자가 고른 것을 영역 Decision log 에 by:user 로(곁기록)
         try:
             report_to_caller(worker["spawner_surface"], text) if worker else report(text)

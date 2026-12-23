@@ -71,6 +71,9 @@ thing.
    way the local profile says, without asking. Pass context, goal and a `Done when: <observable end point>` line; do
    not prescribe steps or constraints. Never pass `sib --no-report`.
    When the task reads folders outside its workdir, the brief MUST carry a `Reads: <dir> [<dir> ...]` line; /dispatch passes each as `sib spawn --read`.
+   You SHOULD pass `sib spawn --check "<command>"`, unless no offline command can show that end point.
+   `brief report` runs it at `done-report: ready` and adds the result to the report. It cannot reach the network
+   or write outside temp folders, and stops after 60 seconds.
    When the work changes a rule, tool or agent, add a `Measure:` line too: what is counted (a number a tool
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
@@ -508,6 +511,9 @@ new desk with `cmux/handover-brief.md`. The desk document carries the state; the
      directory the report names, `git status --short` and `git log -3 --oneline` there.
   2. Every artifact exists. Confirm links by a read-only lookup when one call can; otherwise mark them
      as the session's claim.
+     A `check (run by brief ...)` line on the report is brief's own result, not the session's claim.
+     `pass` confirms only what its command tests. On `fail` or `timeout`, you MUST find the cause before you close.
+     `~/.local/share/cmux/brief-checks.jsonl` holds every result.
   3. No `question` fact, and the session's screen tail shows no running job.
   4. `did` covers the TODO text and what the user asked for; anything in `remaining` has an owner.
      Findings outside the task do not keep a session open: if `remaining` lists them, add each to

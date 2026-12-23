@@ -37,7 +37,7 @@
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree | --shared]
 #             [--workdir <path> | --repo <repo>] [--workspace <id|ref> | --new-workspace] [--task <name>]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
-#             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [--allow-dialog] [-- <prompt...>]
+#             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [--check <command>] [--allow-dialog] [-- <prompt...>]
 #     --repo <repo>       start in the local clone of <repo> (`sib where` picks it).
 #     --allow-dialog      open the pane although the agent will stop at its
 #                         trust dialog there: only when the user is at the
@@ -84,6 +84,11 @@
 #             do (the task itself), hand-off (pass it to its owner) or improve
 #             (fix the tool or process that does this kind of work). A brief
 #             with neither --role nor a `Role:` line is warned about, not refused.
+#     --check <command>  one shell line that shows the task is done. `brief report`
+#             runs it on `done-report: ready` in the start dir and adds the result to
+#             the report; a failure never blocks the report. It runs in a macOS
+#             sandbox: no network but localhost, writes to temp folders only,
+#             60 seconds (BRIEF_CHECK_TIMEOUT). The caller writes it, not the sibling.
 #     Every brief (contract or not, both agents) gets a reply-language line at
 #     the top when the local profile (~/.config/cmux/orch-local.md,
 #     `## Language` / `- Reply language:`) sets one: the session talks to the
@@ -757,7 +762,7 @@ spawn)
   # --yolo opts into autonomous mode (skip gates) — only for unattended work.
   agent="claude"; yolo=0
   base="HEAD"; base_set=0; do_worktree=0; shared=0; prompt=""
-  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
+  workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""; check=""
   agent_def=""; plugin_dir=""; ws_name=""; reads=(); task=""; repo_ref=""; allow_dialog=0
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
@@ -783,6 +788,7 @@ spawn)
     --no-report)        report=0 ;;
     --root)             root=1 ;;
     --role)             shift; role="${1:?--role needs do, hand-off or improve}" ;;
+    --check)            shift; check="${1:?--check needs a command}" ;;
     --)                 shift; prompt="$*"; break ;;
     *)                  die "unknown spawn arg: $1" ;;
   esac; shift || true; done
@@ -915,6 +921,16 @@ ${lang_line}"
       prompt="${lang_line}
 ${prompt}"
     fi
+  fi
+
+  # End check: the command goes into the state file, where `brief report`
+  # finds it, and into the brief, so the session can run it before it reports.
+  if [[ -n "${check}" ]]; then
+    [[ -n "${prompt}" ]] || die "--check needs a prompt (-- <prompt...>): it checks that task's end"
+    [[ "${check}" != *$'\n'* ]] || die "--check must be one line (join commands with &&)"
+    prompt="${prompt}
+
+Check (from sib): \`${check}\` — when you report \`done-report: ready\`, brief runs this command in your start folder and adds the result to the report. It runs offline and may write only to temp folders. Run it yourself first. If the command is wrong for the task, say why in the report."
   fi
 
   # Completion contract (default on; --no-report or --worktree turns it off).
@@ -1208,7 +1224,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
     echo "workspace_managed=${new_ws}";
     echo "spawner_surface=${spawner_surface}";
     echo "spawner_workspace=${spawner_workspace}";
-    echo "model=${model}"; echo "kind=${kind}"; echo "task=${task}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
+    echo "model=${model}"; echo "kind=${kind}"; echo "task=${task}"; echo "check=${check}"; } > "${STATE_DIR}/state/.${slug}.env.tmp"
   # Atomic: a concurrent `sib list` must never read a half-written file
   # (an empty surface= reads as "pane gone" and the state was pruned).
   mv -f "${STATE_DIR}/state/.${slug}.env.tmp" "${STATE_DIR}/state/${slug}.env"

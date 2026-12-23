@@ -2079,3 +2079,15 @@ clones() {
   run "$SIB" spawn by-repo3 --repo acme/proxy --workdir "$WORKDIR"
   [ "$status" -eq 1 ]
 }
+
+@test "--check goes into the brief and the state file, and needs one line and a prompt" {
+  CMUX_STUB_SCREEN="${CONTRACT_SCREEN/---comple/Check(fromsib):}" run "$SIB" spawn chk --new-workspace --workdir "$WORKDIR" --check 'grep -q "a=b" f && echo ok' -- "do the thing"
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qxF 'check=grep -q "a=b" f && echo ok' "$STATE/chk.env"
+  grep -qF 'Check (from sib): `grep -q "a=b" f && echo ok`' "$CMUX_STUB_LOG"
+  run "$SIB" spawn chk2 --new-workspace --workdir "$WORKDIR" --check $'a\nb' -- "do it"
+  [ "$status" -ne 0 ]
+  run "$SIB" spawn chk3 --new-workspace --workdir "$WORKDIR" --check true
+  [ "$status" -ne 0 ]
+  [ ! -e "$STATE/chk2.env" ] && [ ! -e "$STATE/chk3.env" ]
+}
