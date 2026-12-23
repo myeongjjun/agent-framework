@@ -1,0 +1,9 @@
+# Faults the timeline page still has. One fault per line, as `screen-check` prints it.
+# Remove a line when the fault is gone. Adding a line needs the user's word (DESIGN.md, "The screen check").
+colour-without-name #191919  # text on the "new" tag
+colour-without-name #fff  # text on the must-see count
+contrast .k  # must-see count in the dark
+first-question-below-300px  # the day's numbers and the standing agents stand above the questions
+question-cut  # the session name is the title, the question is one cut line
+small-text .o small  # the recommendation mark on an answer
+text-over-text #ax  # the last hour and "now" in a narrow window

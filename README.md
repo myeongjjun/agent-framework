@@ -136,7 +136,8 @@ the user's decision and reaches the desk as an `answer_picked` patrol row; the b
 `brief timeline --days 14` prints per day how long agents worked and how much was closed for each hour of the user's input, and how many sessions worked or waited (`--json`
 for the raw records); the morning run keeps one file per day in `~/.local/share/cmux/timeline-days/`. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
 ends the server. When the app starts the server, cmux must accept commands from outside its panes
-(`socketControlMode`: `automation`).
+(`socketControlMode`: `automation`). How the page looks follows [its design standard](cmux/timeline-app/DESIGN.md);
+`cmux/timeline-app/screen-check` draws it before and after a change on a made-up day and fails on a new fault.
 
 `cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
 `cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.

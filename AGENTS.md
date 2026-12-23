@@ -153,6 +153,13 @@ skips them, with a line that says so, under CI or without `uv`.
 `tests/setup_suite.bash` stops a bats run over more than 3 test files
 with a one-line pointer to `tests/run.sh`.
 
+The timeline app has a design standard, `cmux/timeline-app/DESIGN.md`, and
+a check that draws the page before and after a change,
+`cmux/timeline-app/screen-check`. See
+[`code-style-timeline-app-design`](agent-context/constraints/code-style-timeline-app-design.md).
+
+- When an agent is about to change the timeline app, it MUST first read `cmux/timeline-app/DESIGN.md`.
+
 Like the git strategy above, this section is repo-scoped: personas do
 not carry it.
 

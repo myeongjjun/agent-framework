@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Draw the timeline page before and after a change, on the same made-up day, and measure it against DESIGN.md.
+
+  cmux/timeline-app/screen-check [--base REV] [--no-before] [--out DIR]
+
+Before is REV (default: where this branch left main, or HEAD when that is the same and files changed). Writes
+before-*.png, after-*.png and compare.html to DIR (default .agent/screen-check, which git ignores).
+Exit 1 on a fault that screen-known.txt does not list, or on a listed fault that is gone: remove its line, so it
+cannot come back. Exit 2 when the page could not be drawn. macOS with swiftc only.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+PAGE = "cmux/office/timeline.html"
+DATA = "cmux/cases/src"
+H = 3600
+NOW = datetime(2037, 11, 23, 15, 30).timestamp()
+FIRST = "월간 보고서 초안을 이대로 게시할까요, 아니면 두 번째 표의 단위를 맞춘 뒤 내일 아침에 게시할까요?"  # the must-see question of the made-up day
+ASKED = [FIRST, "새 이름을 widget-store 로 정할까요?"]  # both wait for an answer: the page must show them whole
+CASES = {  # name: (width, dark, data, script that sets the page up)
+    "light": (1320, False, "day", ""),
+    "dark": (1320, True, "day", ""),
+    "narrow": (900, False, "day", ""),
+    "trend": (1320, False, "day", "const b=document.querySelector('[data-trend]');if(!b)faults.push('trend-button-missing');else if(b.getAttribute('aria-expanded')!='true')b.click();"),
+    "open": (1320, True, "day", "for(let i=0;i<50;i++){const b=document.querySelector('.t[aria-expanded=false]');if(!b)break;b.click()}"),
+    "empty": (1320, False, "empty", ""),
+    "many": (1320, False, "many", ""),
+}
+
+
+def made_up(kind: str) -> dict:
+    """The page's data through the real data code, so its shape cannot drift. Runs with the tree's own `cases`."""
+    from cases import daily, timeline as tl
+    ev: dict[str, list] = {}
+
+    def node(name: str, title: str, state: str, who: str, events: list, recap: str = "", agent: str = "claude") -> dict:
+        ev[name] = [(NOW - h * H, k) for h, k in events]
+        return {"panel": name, "title": title, "agent": agent, "state": state, "who": who, "question": None, "recap": recap, "path": name}
+
+    def ask(i: str, panel: str, q: str, hours: float, options: list, **more: object) -> dict:
+        return {"id": i, "panel": panel, "question": q, "created": NOW - hours * H, "due": "", "answered_at": "", "options": options,
+                "recommendation": options[0] if options else "", "about": "", **more}
+    work = [(h / 5, "a") for h in range(35, 0, -1)]
+    nodes, asks, closed, roles, panes, calls = [], [], [], [], {}, []
+    if kind != "empty":
+        nodes = [
+            node("p1", "월간 보고서", "idle", "user", [(6, "a"), (5.8, "a"), (5.6, "a"), (3, "hum"), (2.9, "a"), (2.8, "a")], "초안을 다 썼고 답을 기다립니다."),
+            node("p2", "창고 이름 정리", "idle", "user", [(2, "a"), (1.9, "a"), (1.8, "a")], "후보 셋을 견주었습니다."),
+            node("p3", "시험 속도 개선", "idle", "user", [(7, "a"), (6.9, "a"), (4, "hum"), (3.9, "a")], "시험을 나누어 돌립니다."),
+            node("p4", "검색 화면 고치기", "working", "none", work, "검색 결과를 묶어 보이는 중이고, 다음은 빈 결과 화면입니다."),
+            node("p5", "문서 옮기기", "working", "none", [(.1, "a"), (.05, "a")]),
+            node("p6", "오래된 기록 정리", "idle", "desk", [(5, "a"), (4.9, "a"), (4.8, "a")], "정리를 마쳤고 확인을 기다립니다.", "codex"),
+        ]
+        asks = [ask("q1", "p1", FIRST, 2.8, ["이대로 게시", "표를 고친 뒤 게시"], about="월간 보고서: 초안은 다 썼습니다."),
+                ask("q2", "p2", ASKED[1], 1.8, ["widget-store", "part-store"]),
+                ask("q3", "p3", "느린 시험 두 개를 밤에만 돌릴까요?", 30, ["밤에만", "그대로"], answered_at="11-23 11:30"),
+                ask("q4", "", "지난 분기 표도 새 틀로 바꿀까요?", 50, ["바꿈", "그대로 둠"]),
+                ask("q5", "", "회의록을 한곳에 모을까요?", 5, ["모음", "그대로"], picked={"answer": "모음", "at": NOW - 600})]
+        closed = [{"title": f"끝난 일 {i + 1}", "at": NOW - (i % 7 + .3) * H, "path": f"c{i}"} for i in range(60 if kind == "many" else 8)]
+        for i, c in enumerate(closed):
+            ev[c["path"]] = [(c["at"] - (.4 + i % 3) * H + j * 600, "a") for j in range(6)]
+        roles = [{"role": "desk", "kind": "desk", "status": "시험", "verdict": ""}, {"role": "helper", "kind": "pane", "status": "시험", "verdict": ""},
+                 {"role": "lead:A", "kind": "lead", "status": "시험", "verdict": ""}]
+        panes = {"desk": node("d", "desk", "working", "none", work, "일을 나누는 중입니다.")}
+        calls = [{"area": "A. 도구", "at": NOW - h * H, "secs": 60, "question": "순서를 바꿀까?", "verdict": "decide"} for h in (4, 2)]
+    if kind == "many":
+        for i in range(14):
+            nodes.append(node(f"m{i}", f"나란히 도는 일 {i + 1}", "idle" if i % 2 else "working", "user" if i % 2 else "none", [(3, "a"), (2.9, "a"), (.1, "a")], "다음 단계를 준비합니다."))
+            if i % 2:
+                asks.append(ask(f"n{i}", f"m{i}", f"{i + 1}번째 일의 다음 단계로 넘어갈까요?", 3 + i, ["넘어감", "멈춤"]))
+    d = tl.build(NOW, nodes, asks, closed, lambda p, since: ev.get(p, []), "d", roles, panes, calls)
+
+    def day(back: int) -> dict:
+        end = NOW - back * 24 * H
+        a = end - 7 * H
+        rows = [{"title": f"일 {i}", "first": a, "seg": [[a, a + (2 + (back + i) % 3) * H, "work"], [a + 5 * H, end, "user"]]} for i in range(2 + back % 3)]
+        rec = daily.record(daily.day_of(end), end, rows, [], [a + i * 420 for i in range(24 + back % 4 * 6)] + [end], [], 3, 0, 3 + back % 3, 1)
+        return {**rec, "answers": True, "trust": ""}
+    days = [] if kind == "empty" else [day(b) for b in range(12, 0, -1)]
+    if kind != "empty":
+        rec = day(0)
+        d["today"] = {**rec, "headline": daily.headline(rec), "compare": daily.compare(rec, days)}
+    d.update(auto=True, fresh=["q1"] if kind != "empty" else [], handed={})
+    return {"data": d, "days": {"how": daily.HOW, "mine": getattr(daily, "MINE", ""), "days": [{k: v for k, v in r.items() if k not in ("rows", "hours")} for r in days]}}
+
+
+STUB = """
+const faults=[];addEventListener('error',e=>faults.push('script-error '+e.message));addEventListener('unhandledrejection',e=>faults.push('script-error '+e.reason));
+Date.now=()=>%(now)d;
+const MADE=%(made)s;
+window.fetch=async(p,o)=>{const j=o&&o.method=='POST'?{}:p=='days'?MADE.days:p=='data'?MADE.data:null;return{ok:j!==null,json:async()=>JSON.parse(JSON.stringify(j)),text:async()=>''}};
+"""
+# One line per kind of fault: the key names the rule and the style, not the row, so that made-up data does not matter.
+MEASURE = """
+const setup=()=>{%(setup)s};setup();await new Promise(r=>setTimeout(r,250));
+const shown=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!='hidden'};
+const name=e=>e.id?'#'+e.id:e.classList.length?'.'+[...e.classList].join('.'):(e.parentElement?.closest('[class],[id]')?name(e.parentElement.closest('[class],[id]'))+' ':'')+e.tagName.toLowerCase();
+const cv=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+const rgb=c=>{cv.clearRect(0,0,1,1);cv.fillStyle=c;cv.fillRect(0,0,1,1);const d=cv.getImageData(0,0,1,1).data;return[d[0],d[1],d[2],d[3]/255]};
+const over=(a,b)=>[0,1,2].map(i=>a[i]*a[3]+b[i]*(1-a[3])).concat(1);
+const lum=c=>{const v=c.slice(0,3).map(x=>(x/=255)<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*v[0]+.7152*v[1]+.0722*v[2]};
+const base=rgb(getComputedStyle(document.body).backgroundColor);
+const ground=e=>{const up=[];for(let p=e;p;p=p.parentElement)up.push(p);return up.reverse().reduce((b,p)=>over(rgb(getComputedStyle(p).backgroundColor),b),base)};
+const seen=new Set(),add=f=>seen.add(f);
+const leaves=[];
+for(const e of document.querySelectorAll('body *')){
+  if(!shown(e)||['SCRIPT','STYLE','OPTION'].includes(e.tagName)||![...e.childNodes].some(n=>n.nodeType==3&&n.textContent.trim()))continue;
+  leaves.push(e);const s=getComputedStyle(e);let o=1;for(let p=e;p;p=p.parentElement)o*=+getComputedStyle(p).opacity;
+  const b=ground(e),c=rgb(s.color);c[3]*=o;const l=[lum(over(c,b)),lum(b)].sort((x,y)=>y-x),q=(l[0]+.05)/(l[1]+.05);
+  if(q<4.5)add('contrast '+name(e));
+  if(parseFloat(s.fontSize)<11)add('small-text '+name(e));
+}
+if(!leaves.length)add('nothing-drawn');
+for(const p of new Set(leaves.map(e=>e.parentElement))){const k=leaves.filter(e=>e.parentElement==p).map(e=>e.getBoundingClientRect());
+  if(k.some((a,i)=>k.slice(i+1).some(b=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1)))add('text-over-text '+name(p))}
+const m=document.querySelector('main')||document.body;
+if(m.scrollWidth>m.clientWidth+1||document.documentElement.scrollWidth>innerWidth+1)add('wider-than-window');
+const holds=t=>[...document.querySelectorAll('body *')].filter(e=>shown(e)&&!['SCRIPT','STYLE'].includes(e.tagName)&&e.textContent.includes(t)&&![...e.children].some(c=>c.textContent.includes(t)));
+const whole=e=>{for(let p=e;p&&p!=m;p=p.parentElement)if(getComputedStyle(p).overflow!='visible'&&(p.scrollWidth>p.clientWidth+1||p.scrollHeight>p.clientHeight+1))return false;return true};
+const asked=%(asked)s;
+for(const [i,t] of asked.entries()){const at=holds(t);if(!at.length)add('question-missing');else if(!at.some(whole))add('question-cut');
+  if(!i&&at.length&&Math.min(...at.map(e=>e.getBoundingClientRect().top+scrollY))>300)add('first-question-below-300px')}
+return JSON.stringify([...faults,...seen]);
+"""
+
+
+def colours(page: str) -> list[str]:
+    """Colours written outside the named variables of :root."""
+    rest = re.sub(r":root\{[^}]*\}", "", page)
+    rest = re.sub(r"&#\w+;", "", rest)
+    return sorted({f"colour-without-name {m.lower()}" for m in re.findall(r"(?<=[:\s,(])#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch)\([^)]*\)", rest)})
+
+
+def tool() -> Path:
+    src = (HERE / "shot.swift").read_bytes()
+    exe = Path.home() / ".cache/cmux" / f"timeline-shot-{hashlib.sha256(src).hexdigest()[:12]}"
+    if not exe.exists():
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        new = exe.with_name(f"{exe.name}.{os.getpid()}")
+        subprocess.run(["swiftc", "-O", str(HERE / "shot.swift"), "-o", str(new)], check=True)
+        os.replace(new, exe)
+    return exe
+
+
+def run(tree: Path, out: Path, label: str) -> dict[str, list[str]]:
+    """Faults per case of the page in `tree`."""
+    page = (tree / PAGE).read_text(encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(tree / DATA), "PYTHONDONTWRITEBYTECODE": "1"}
+    made = json.loads(subprocess.run([sys.executable, str(HERE / "screen-check"), "--made-up"], env=env, check=True, capture_output=True, text=True).stdout)
+    js = lambda x: json.dumps(x, ensure_ascii=False).replace("</", "<\\/")
+    shots = [{"name": n, "html": page, "width": w, "dark": dark, "png": str(out / f"{label}-{n}.png"),
+              "before": STUB % {"now": NOW * 1000, "made": js(made[kind])},
+              "after": MEASURE % {"setup": setup, "asked": js([] if kind == "empty" else ASKED)}} for n, (w, dark, kind, setup) in CASES.items()]
+    with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8") as f:
+        json.dump(shots, f)
+        f.flush()
+        said = json.loads(subprocess.run([str(tool()), f.name], check=True, capture_output=True, text=True, timeout=120).stdout)
+    return {"page": colours(page), **{n: json.loads(v) for n, v in said.items()}}
+
+
+def base_rev() -> str:
+    git = lambda *a: subprocess.run(["git", "-C", str(REPO), *a], capture_output=True, text=True).stdout.strip()
+    head, fork = git("rev-parse", "HEAD"), git("merge-base", "HEAD", "main")
+    return fork if fork and fork != head else head
+
+
+def known() -> set[str]:
+    lines = (HERE / "screen-known.txt").read_text(encoding="utf-8").splitlines()
+    return {x.split("  #")[0].strip() for x in lines if x.strip() and not x.startswith("#")}
+
+
+def compare(out: Path, before: dict | None, after: dict) -> Path:
+    pic = lambda label, n: f'<a href="{label}-{n}.png"><img src="{label}-{n}.png" alt="{label} {n}"></a>' if label == "after" or before else "<p>none</p>"
+    faults = lambda f, n: "<ul>" + "".join(f"<li>{html.escape(x)}</li>" for x in f.get(n, [])) + "</ul>" if f else ""
+    body = "".join(f"<h2>{n}</h2><div>{''.join(f'<section><h3>{label}</h3>{pic(label, n)}{faults(f, n)}</section>' for label, f in (('before', before), ('after', after)))}</div>" for n in CASES)
+    page = out / "compare.html"
+    page.write_text('<!DOCTYPE html><meta charset="utf-8"><title>Timeline screens</title><style>:root{color-scheme:light dark}body{font:13px -apple-system;margin:20px}'
+                    f"div{{display:grid;grid-template-columns:1fr 1fr;gap:20px;align-items:start}}img{{width:100%;border:1px solid #8886}}</style>{body}", encoding="utf-8")
+    return page
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--base", help="revision to draw as before")
+    p.add_argument("--no-before", action="store_true", help="only measure the page as it is")
+    p.add_argument("--tree", type=Path, default=REPO, help="draw the page of this checkout as after")
+    p.add_argument("--out", type=Path, default=REPO / ".agent/screen-check")
+    p.add_argument("--made-up", action="store_true", help=argparse.SUPPRESS)
+    a = p.parse_args()
+    if a.made_up:
+        json.dump({k: made_up(k) for k in ("day", "empty", "many")}, sys.stdout, ensure_ascii=False)
+        return 0
+    if sys.platform != "darwin" or not shutil.which("swiftc"):
+        print("screen-check: needs macOS with swiftc; nothing was checked", file=sys.stderr)
+        return 2
+    a.out.mkdir(parents=True, exist_ok=True)
+    before = None
+    try:
+        if not a.no_before:
+            rev = a.base or base_rev()
+            with tempfile.TemporaryDirectory() as t:
+                tar = subprocess.run(["git", "-C", str(REPO), "archive", rev, PAGE, DATA], check=True, capture_output=True).stdout
+                subprocess.run(["tar", "-x", "-C", t], input=tar, check=True)
+                try:
+                    before = run(Path(t), a.out, "before")
+                except subprocess.CalledProcessError as e:  # its data code may not know today's made-up day
+                    print(f"screen-check: no before picture, {rev[:10]} could not be drawn: {(e.stderr or '').strip()[-300:]}", file=sys.stderr)
+        after = run(a.tree, a.out, "after")
+    except (subprocess.SubprocessError, OSError, ValueError) as e:
+        print(f"screen-check: the page could not be drawn: {e}\n{getattr(e, 'stderr', '') or ''}", file=sys.stderr)
+        return 2
+    now: dict[str, list[str]] = {}
+    for case, faults in after.items():
+        for f in faults:
+            now.setdefault(f, []).append(case)
+    old = known()
+    for f in sorted(set(now) - old):
+        print(f"NEW    {f}  ({', '.join(now[f])})")
+    for f in sorted(old - set(now)):
+        print(f"FIXED  {f}  (remove its line from screen-known.txt)")
+    print(f"{len(set(now) & old)} known, {len(set(now) - old)} new, {len(old - set(now))} fixed · {compare(a.out, before, after)}")
+    return int(set(now) != old)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
