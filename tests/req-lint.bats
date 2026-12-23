@@ -92,6 +92,15 @@ lint() {  # lint <stdin text> [args...]
   [ "$status" -eq 0 ]
 }
 
+@test "code-style-skill-language-convention.R2 --lang allows verbatim quotes under Evidence quotes, not after it" {
+  printf '# T\n\n## Evidence quotes\n- 2026-01-02 desk (user) | 계속 띄워 줘\n\n## Instructions\n\n이 문장은 한국어다.\n\n## Quote handling\n\n인용을 다룬다.\n' > "$T/s.md"
+  run python3 -I "$LINT" --lang "$T/s.md"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"s.md:4:"* ]] || false
+  [[ "$output" == *"s.md:8:"* ]] || false
+  [[ "$output" == *"s.md:12:"* ]]
+}
+
 trace_fixture() {  # trace_fixture <constraint body> [check file content]
   mkdir -p "$T/agent-context/constraints" "$T/tests"
   printf '%b' "$1" > "$T/agent-context/constraints/x-rule.md"

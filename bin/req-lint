@@ -18,7 +18,7 @@ keyword is an error). --md mode checks only the sentences that contain an
 uppercase keyword outside a code span; fenced code, front matter, headings
 and table rows are skipped. --lang mode flags prose blocks with Hangul
 outside code, quotes, glosses like **정체됨 (stale)** and sections whose
-heading names output, examples or triggers. --trace mode reads
+heading names output, examples, triggers or evidence quotes. --trace mode reads
 ROOT/agent-context/constraints/*.md: every requirement sentence there has its
 own list item that starts with a stable ID (**R<n>**), and every ID has a row
 in the file's "## Trace" table. A row names test files that contain the full
@@ -76,7 +76,7 @@ def errors(text: str, subject: str | None = None, single: bool = True) -> list[s
     return out
 
 
-EXEMPT_SECTION = re.compile(r"output|example|trigger|출력|예시", re.I)
+EXEMPT_SECTION = re.compile(r"output|example|trigger|evidence quotes|출력|예시", re.I)
 QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\u300c[^\u300d]*\u300d')
 GLOSS = re.compile(r"[\u3131-\u318e\uac00-\ud7a3][^()\n]*?\s?\([A-Za-z][^)]*\)")
 
@@ -85,7 +85,8 @@ def md_blocks(path: Path):
     """Yield (line, text, exempt) per prose block: a paragraph or a list item.
 
     Front matter, fenced code, headings and table rows are skipped. `exempt` is
-    True inside a section whose heading names output, examples or triggers.
+    True inside a section whose heading names output, examples, triggers or
+    evidence quotes (the user's words verbatim, in agent definitions).
     """
     lines = path.read_text(encoding="utf-8").splitlines()
     i, fence, block, start = 0, None, [], 0
