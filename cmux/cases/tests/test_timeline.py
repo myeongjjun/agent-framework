@@ -187,3 +187,8 @@ def test_a_standing_agent_that_asks_shows_once_and_counts_as_must_see() -> None:
     assert (d["wait"], d["rest"], d["work"]) == ([], [], [])
     assert (d["agents"][0]["level"], d["agents"][0]["ids"], d["agents"][0]["text"]) == (tl.TODAY, ["a1"], "visits")
     assert tl.must_see(d) == d["agents"]
+
+
+def test_a_role_that_is_gone_is_no_standing_row() -> None:
+    roster = "## Standing\n" + "".join(f"- r{i} | x | L1 | A | 상태: {s} | 판정 12-01\n" for i, s in enumerate(("계약", "은퇴(옛 이름)", "퇴출", "해체 (12-23)")))
+    assert [r["role"] for r in tl.standing_roles(roster, lambda p: "", datetime(2037, 12, 1).date())] == ["r0"]

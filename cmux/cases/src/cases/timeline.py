@@ -191,6 +191,9 @@ def roster_date(text: str, today: date) -> date | None:
     return day.replace(year=today.year + (off < -183) - (off > 183)) if abs(off) > 183 else day
 
 
+GONE = ("은퇴", "퇴출", "해체")  # how the status of a role that owes no verdict begins
+
+
 def verdict_lines(roster: str) -> list[list[str]]:
     """The cells of each `- MM-DD | name | verdict | ...` line in `## Log`."""
     out, section = [], ""
@@ -264,7 +267,7 @@ def standing_roles(roster: str, definition, today: date | None = None) -> list[d
             continue
         f = [x.strip() for x in line[2:].split("|")]
         named = {k: next((x[len(k) + 1:].strip() for x in f if x.startswith(k + ":")), "") for k in ("상태", "원본")}
-        if named["상태"].startswith("은퇴"):
+        if named["상태"].startswith(GONE):
             continue
         if section == "Roles":
             done = re.search(r"^\|\s*done_when\s*\|(.*)$", definition(named["원본"]), re.M)

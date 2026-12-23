@@ -394,13 +394,14 @@ assert g == {"name": "desk", "label": "일 남은 채 닫음", "metric": "wrong_
 - late-one | agent | L2 | A | 상태: 수습 (옛 은퇴 역할을 이음) | 판정 $past
 - retired-one | agent | L2 | A | 상태: 은퇴(옛 이름) ($past, 사용자: 대체) | 판정 $past
 - dismissed-one | agent | L2 | A | 상태: 퇴출 | 판정 $soon
+- dissolved-one | agent | L2 | A | 상태: 해체 (사용자) | 판정 $past
 R
   run python3 "$BRIEF" evals
   [ "$status" -eq 0 ]
   echo "$output" | python3 -c '
 import json, sys
 v = json.load(sys.stdin)
-assert v["members"] == 3, v
+assert v["members"] == 4, v
 assert [x["name"] for x in v["overdue"]] == ["late-one"], v["overdue"]
 assert v["soon"] == [], v["soon"]
 '
