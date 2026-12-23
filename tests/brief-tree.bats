@@ -196,12 +196,16 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   printf '#!/bin/sh\necho "$@" >> "%s/opened"\n' "$STUB" > "$HOME/bin/open"; chmod +x "$HOME/bin/open"   # no real browser or cmux
   export BRIEF_TIMELINE_PORT; BRIEF_TIMELINE_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
   CMUX_PANEL_ID=$B python3 "$BRIEF" ask "prod 에 배포할까요?" --option yes --option no --recommendation yes
+  # The desk's document lies in a cloud folder: reading it raises a macOS permission dialog in the app's name and blocks.
+  # A FIFO nobody writes to blocks the same way, so the data below comes only when the server leaves it alone.
+  export BRIEF_DESK_DIR="$HOME/Library/Mobile Documents/notes"; mkdir -p "$BRIEF_DESK_DIR/Desk"; mkfifo "$BRIEF_DESK_DIR/Desk/371123.md"
   PATH="$HOME/bin:$PATH" CLAUDECODE=1 run python3 "$BRIEF" timeline --web 3>&-
   [ "$status" -eq 0 ]
   u="http://127.0.0.1:$BRIEF_TIMELINE_PORT"
   grep -q "$u/" "$STUB/opened"
   get() { curl -s --noproxy '*' "$@"; }
   for i in $(seq 100); do data=$(get "$u/data"); [ "$data" != null ] && break; sleep 0.1; done
+  [ "$data" != null ] || { python3 "$BRIEF" timeline --stop; false; }
   page=$(get "$u/"); go=$(get -X POST -d '{"panel":"aaaa-panel"}' "$u/go"); stranger=$(get -X POST -d '{"panel":"ZZZZ"}' -w ' %{http_code}' "$u/go")
   other=$(get -X POST -H 'Origin: http://example.com' -d '{"panel":"aaaa-panel"}' -w ' %{http_code}' "$u/go")
   rebind=$(get -H 'Host: example.com' -w ' %{http_code}' "$u/data")

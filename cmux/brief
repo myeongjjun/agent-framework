@@ -1390,8 +1390,13 @@ def desk_decisions():
 BULLET = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")
 
 
+READ_DESK_DOC = True  # 시간표 서버는 끈다: 결정은 로컬 기록에 다 있고, 문서가 iCloud 에 있으면 macOS 가 앱 이름으로 권한 창을 띄운다
+
+
 def latest_doc():
     """가장 최근 데스크 문서의 경로. 없으면 None."""
+    if not READ_DESK_DOC:
+        return None
     d = os.path.join(DESK_DIR, "Desk")
     docs = sorted(f for f in os.listdir(d) if re.fullmatch(r"\d+\.md", f)) if os.path.isdir(d) else []
     return os.path.join(d, docs[-1]) if docs else None
@@ -7572,6 +7577,9 @@ def timeline_serve(port):
     BRIEF_TIMELINE_IDLE 초(기본 12시간) 동안 아무도 보지 않으면 스스로 끝난다."""
     import threading
     from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    global READ_DESK_DOC
+    READ_DESK_DOC = False
+    os.chdir(HOME)  # 데스크 pane 에서 띄우면 지금 폴더가 클라우드 폴더일 수 있다
     idle = float(os.environ.get("BRIEF_TIMELINE_IDLE", "43200"))
     try:
         saved = open(TIMELINE_SAVED, "rb").read()
