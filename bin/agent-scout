@@ -1889,8 +1889,27 @@ def usage_of(acc, since, until):
     return dict(t, responses=n, models=sorted(models, key=models.get, reverse=True), tools=len(tools), repeated=rep)
 
 
+LAUNCHED = "Async agent launched"  # the tool result of a background call: a notice, never the subagent's answer
+NO_ANSWER = "(no answer on record: a background call whose subagent file holds none)"
+
+
+def take_answer(d, acc):
+    """one line of a subagent's file into acc["answer"]: the first report it handed back (a later one answers a later
+    message), else its last text."""
+    if d.get("type") != "assistant" or acc.get("handed"):
+        return
+    for x in (d.get("message") or {}).get("content") or []:
+        if not isinstance(x, dict):
+            continue
+        if x.get("type") == "tool_use" and x.get("name") == "SubagentHandback":
+            acc["answer"], acc["handed"] = str((x.get("input") or {}).get("message") or ""), True
+            return
+        if x.get("type") == "text" and (x.get("text") or "").strip():
+            acc["answer"] = x["text"]
+
+
 def subagent_usage(session_file, since, until):
-    """{toolUseId: (agentType, usage)} for the subagents a Claude session started (<session>/subagents/)."""
+    """{toolUseId: (agentType, usage, answer)} for the subagents a Claude session started (<session>/subagents/)."""
     out = {}
     for meta in glob.glob(os.path.join(session_file[:-len(".jsonl")], "subagents", "*.meta.json")):
         try:
@@ -1902,12 +1921,14 @@ def subagent_usage(session_file, since, until):
             with open(meta[:-len(".meta.json")] + ".jsonl", errors="replace") as fh:
                 for line in fh:
                     try:
-                        take_usage(json.loads(line), acc, sidechain=True)
+                        d = json.loads(line)
                     except ValueError:
                         continue
+                    take_usage(d, acc, sidechain=True)
+                    take_answer(d, acc)
         except OSError:
             continue
-        out[m.get("toolUseId") or meta] = (m.get("agentType"), usage_of(acc, since, until))
+        out[m.get("toolUseId") or meta] = (m.get("agentType"), usage_of(acc, since, until), clean(acc.get("answer") or ""))
     return out
 
 
@@ -2077,8 +2098,8 @@ def measure(role, since, until, kinds, rec):
         b = re.search(r"sib/briefs/([\w.-]+)\.md", first)
         ses = {"id": sid, "file": f, "kind": kind_of(kinds, cwd, first), "brief": b and b.group(1), "called": False,
                "asks": 0, "corrections": [], "test": proj.startswith(TEST_PROJECT), "agent": acc.get("agent"),
-               "tokens": dict(main, **{k: main[k] + sum(u[k] for _, u in subs.values()) for k in TOKEN_KINDS}),
-               "subagent_tokens": {k: sum(u[k] for _, u in subs.values()) for k in TOKEN_KINDS}}
+               "tokens": dict(main, **{k: main[k] + sum(u[k] for _, u, _ in subs.values()) for k in TOKEN_KINDS}),
+               "subagent_tokens": {k: sum(u[k] for _, u, _ in subs.values()) for k in TOKEN_KINDS}}
         results = {e[1]: e[2] for e in ev if e[0] == "result"}
         for i, e in enumerate(ev):
             d = local_day(e[1]) if e[0] in ("user", "tool") else None
@@ -2089,10 +2110,13 @@ def measure(role, since, until, kinds, rec):
             if is_call(e, role) and not ses["test"]:
                 ses["called"] = True
                 nxt = next((j for j in range(i + 1, len(ev)) if is_call(ev[j], role)), len(ev))
+                result = results.get(e[4], "")
+                if result.startswith(LAUNCHED):
+                    result = (subs.get(e[4]) or ("", None, ""))[2] or NO_ANSWER
                 after = [x[2] for x in ev[i + 1:nxt] if x[0] == "user"][:5]  # up to the next call: a turn counts once
                 calls.append({"id": f"C{len(calls) + 1}", "session": sid, "kind": ses["kind"], "brief": ses["brief"],
                               "at": e[1], "input": str(e[3].get("prompt") or e[3].get("args") or "")[:1500],
-                              "result": results.get(e[4], "")[:1500], "after": after,
+                              "result": result[:1500], "after": after,
                               "correction": [t[:300] for t in after if CORRECTION.search(t)],
                               # a subagent call is counted from its own file; a skill runs inside the session: None
                               "tokens": (subs.get(e[4]) or (None, None))[1] if e[2] in ("Agent", "Task") else None})
@@ -2311,7 +2335,7 @@ def measure_judge(role, rec, m, rule):
     for c in m["calls"]:
         if "logged" not in c:
             items.append((c["id"], f"(ok|miss|unclear by done_when) call input: {c['input'][:600]}\n  result: "
-                          f"{c['result'][:600]}\n  next user turns: " + " / ".join(t[:200] for t in c["after"])))
+                          f"{c['result']}\n  next user turns: " + " / ".join(t[:200] for t in c["after"])))
         for j, t in enumerate(c["correction"]):
             items.append((f"{c['id']}.k{j + 1}", f"(yes|no: does this turn correct the role's result?) {t}"))
     for r in m["repeat_items"][:200]:

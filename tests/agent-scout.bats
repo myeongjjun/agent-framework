@@ -324,6 +324,36 @@ assert d["result"].startswith("잠정 계약"), d["result"]
   grep -q "^- 12-01 | rsc | verdict | 창 11-24..12-01 · uses 3 · ok 1/3 · corrected 1 · repeat 1 (기준 0.33/7일, uncalled 1) · asked 1 | 재평가 opus (5.6) | by:user$" "$AGENT_SCOUT_ROSTER"
 }
 
+@test "measure --judge: a background call is graded on the subagent's answer, never on the launch notice" {
+  calls_fixture
+  local f="$T/claude/p2/cccccccc-0000.jsonl"
+  sed -i.bak 's/"content":"source: general"/"content":"Async agent launched successfully. agentId: a1"/' "$f" && rm "$f.bak"
+  touch -t 203711240300 "$f"   # the edit moved its mtime out of the window
+  mkdir -p "${f%.jsonl}/subagents"
+  for i in 2 3; do echo "{\"agentType\":\"rsc\",\"toolUseId\":\"tu$i\"}" >"${f%.jsonl}/subagents/agent-a$i.meta.json"; done
+  {  # tu2 hands its report back with a tool call; a later run of the same subagent answers another message
+    echo '{"type":"assistant","isSidechain":true,"timestamp":"2037-11-24T01:02:05Z","message":{"id":"h1","content":[{"type":"text","text":"let me look"}]}}'
+    python3 -c 'import json;print(json.dumps({"type":"assistant","isSidechain":True,"timestamp":"2037-11-24T01:02:06Z","message":{"id":"h2","content":[{"type":"tool_use","id":"b1","name":"SubagentHandback","input":{"message":"handed back "+"x"*900+" the last line"}}]}}))'
+    echo '{"type":"assistant","isSidechain":true,"timestamp":"2037-11-24T01:02:09Z","message":{"id":"h3","content":[{"type":"tool_use","id":"b2","name":"SubagentHandback","input":{"message":"a later answer"}}]}}'
+  } >"${f%.jsonl}/subagents/agent-a2.jsonl"
+  # tu3 ends in plain text
+  echo '{"type":"assistant","isSidechain":true,"timestamp":"2037-11-24T01:03:05Z","message":{"id":"t1","content":[{"type":"text","text":"plain final answer"}]}}' >"${f%.jsonl}/subagents/agent-a3.jsonl"
+  run "$AS" measure rsc --since 2037-11-24 --judge --json
+  [ "$status" -eq 0 ]
+  grep -q "^- C2 (ok|miss" "$CALLS.judge.measure" && grep -q "^- C3 (ok|miss" "$CALLS.judge.measure"
+  ! grep -q "Async agent launched" "$CALLS.judge.measure" || false
+  grep -q "result: handed back x.* the last line" "$CALLS.judge.measure"
+  ! grep -q "a later answer" "$CALLS.judge.measure" || false
+  grep -q "result: plain final answer" "$CALLS.judge.measure"
+  # no file for the call: the judge reads that there is no answer, not the notice
+  rm -r "${f%.jsonl}/subagents"
+  run "$AS" measure rsc --since 2037-11-24 --judge --json
+  [ "$status" -eq 0 ]
+  grep -q "^- C2 (ok|miss" "$CALLS.judge.measure" && grep -q "^- C3 (ok|miss" "$CALLS.judge.measure"
+  ! grep -q "Async agent launched" "$CALLS.judge.measure" || false
+  grep -q "result: (no answer on record" "$CALLS.judge.measure"
+}
+
 @test "measure: a roster use line whose session was not found is not an ok (uses 0 never reads ok 1/1)" {
   calls_fixture
   rm "$T/claude/p2/cccccccc-0000.jsonl"
