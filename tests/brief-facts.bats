@@ -385,6 +385,27 @@ assert g == {"name": "desk", "label": "일 남은 채 닫음", "metric": "wrong_
 '
 }
 
+@test "evals --json: a retired roster line owes no verdict; it stays in the member count" {
+  mkdir -p "$HOME/.config/cmux"
+  past=$(python3 -c 'import datetime;print((datetime.date.today()-datetime.timedelta(days=3)).strftime("%m-%d"))')
+  soon=$(python3 -c 'import datetime;print((datetime.date.today()+datetime.timedelta(days=3)).strftime("%m-%d"))')
+  cat > "$HOME/.config/cmux/orch-roster.md" <<R
+## Roles
+- late-one | agent | L2 | A | 상태: 수습 (옛 은퇴 역할을 이음) | 판정 $past
+- retired-one | agent | L2 | A | 상태: 은퇴(옛 이름) ($past, 사용자: 대체) | 판정 $past
+- dismissed-one | agent | L2 | A | 상태: 퇴출 | 판정 $soon
+R
+  run python3 "$BRIEF" evals
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+assert v["members"] == 3, v
+assert [x["name"] for x in v["overdue"]] == ["late-one"], v["overdue"]
+assert v["soon"] == [], v["soon"]
+'
+}
+
 # A git that records the folders it is asked about, then runs the real one.
 log_git() {
   real="$(command -v git)"

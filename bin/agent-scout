@@ -2526,6 +2526,18 @@ def desk_audit(day):
         return None
 
 
+def score_day(name):
+    """the day a score file name states: YYYY-MM-DD-*, or YYYY-Www-* (the weekly run's ISO week) as that week's Monday."""
+    try:
+        if m := re.match(r"\d{4}-\d\d-\d\d", name):
+            return dt.date.fromisoformat(m.group())
+        if m := re.match(r"(\d{4})-W(\d\d)(?!\d)", name):
+            return dt.date.fromisocalendar(int(m.group(1)), int(m.group(2)), 1)
+    except ValueError:  # the shape of a date, but no such day or week
+        pass
+    return None
+
+
 def desk_eval(since):
     """the newest desk-eval score per set: accuracy, harm, friction and new harm against the version before.
     A score older than the window start is reported but not used."""
@@ -2536,15 +2548,15 @@ def desk_eval(since):
         except (OSError, ValueError):
             continue
         v = (d.get("versions") or [None])[-1]
-        m = re.match(r"(\d{4}-\d\d-\d\d)", os.path.basename(f))
-        if not v or not m:
+        day = score_day(os.path.basename(f))
+        if not v or not day or v.get("accuracy") is None:  # no accuracy: the run stopped before it measured this version
             continue
-        out.append({"set": d.get("set"), "day": m.group(1), "file": f, "spec": v.get("spec"), "accuracy": v.get("accuracy"),
+        out.append({"set": d.get("set"), "day": day.isoformat(), "file": f, "spec": v.get("spec"), "accuracy": v.get("accuracy"),
                     "harm": v.get("harm"), "friction": v.get("friction"),
                     "new_harm": len((v.get("vs_prev") or {}).get("new_harm") or []),
-                    "fresh": dt.date.fromisoformat(m.group(1)) >= since})
+                    "fresh": day >= since})
     latest = {}
-    for x in out:
+    for x in sorted(out, key=lambda x: x["day"]):  # by day: the two name forms do not sort together
         latest[x["set"]] = x
     return list(latest.values())
 
