@@ -739,6 +739,28 @@ EOF
   [[ "$output" == *"유지 — 이 창의 desk-eval 없음"* && "$output" == *"창보다 오래됨"* ]]
 }
 
+@test "measure desk: a score file named by ISO week is read as that week's Monday, and the newest day wins" {
+  desk_fixture                                      # 2037-11-23 is the Monday of 2037-W48
+  score() { printf '{"set":"%s","versions":[{"spec":"current","accuracy":%s,"harm":3,"friction":0}]}\n' "$2" "$3" >"$T/desk-eval/scores/$1.json"; }
+  score 2037-W48-v1 v1 0.92
+  score 2037-W47-holdout h-2037-W47 0.85
+  score 2037-W99-v1 bad-week 0.11                   # no such week: skipped, no crash
+  LEFT=0 run "$AS" measure desk
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"v1 2037-11-23 current: 정답 92% · harm 3"* && "$output" == *"desk-eval v1 정답 92% harm 3"* ]] || false
+  [[ "$output" == *"h-2037-W47 2037-11-16 current: 정답 85%"*"창보다 오래됨"* ]] || false
+  [[ "$output" != *"돌지 않았다"* && "$output" != *"bad-week"* ]] || false
+  # a run that stopped early leaves its last version unmeasured, with no score: the set keeps its older one
+  echo '{"set":"h-2037-W47","versions":[{"spec":"a","measured":true,"accuracy":0.5,"harm":9,"friction":0},{"spec":"current","measured":false}]}' \
+    >"$T/desk-eval/scores/2037-W48-holdout.json"
+  run "$AS" measure desk
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"h-2037-W47 2037-11-16 current: 정답 85%"* && "$output" != *"정답 50%"* ]] || false
+  score 2037-11-24-v1 v1 0.70                       # a later day beats the week file, whatever the name sorts like
+  AGENT_SCOUT_TODAY=2037-11-24 run "$AS" measure desk
+  [[ "$output" == *"desk-eval v1 정답 70% harm 3"* ]] || false
+}
+
 @test "measure lead: by:lead lines and their reversals from the Decision log, whoever reversed them" {
   cat >"$AGENT_SCOUT_AREAS" <<'EOF'
 ## A. tools
