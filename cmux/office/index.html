@@ -100,7 +100,7 @@ function update(d){
   deskId=t.desk?t.desk.panel.toLowerCase():null;
   if(deskId){alive.add(deskId);actor(deskId,{kind:"desk",panel:t.desk.panel,name:"데스크",working:t.desk.state==="working",
     info:`<b>☀ 데스크</b> (orch)<br><span class="m">${esc(t.desk.title||"")} · ${esc(t.desk.state)}</span>`})}
-  rooms=t.areas.filter(a=>a.sessions.length||a.kind==="profile").map(a=>({name:a.name,kind:a.kind,decides:a.decidesm:[]}));
+  rooms=t.areas.filter(a=>a.sessions.length||a.kind==="profile").map(a=>({name:a.name,kind:a.kind,decides:a.decides,m:[]}));
   const walk=(n,room,parent)=>{const id=n.panel.toLowerCase();alive.add(id);
     room.m.push(actor(id,{kind:"s",panel:n.panel,session:n.session,name:n.name||n.title||id.slice(0,8),agent:n.agent,role:n.role,working:n.state==="working",who:n.waiting.who,parent,
       spawner:n.spawned_by.kind==="desk"?deskId:(n.spawned_by.panel||"").toLowerCase()||null,
