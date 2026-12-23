@@ -406,6 +406,29 @@ assert v["soon"] == [], v["soon"]
 '
 }
 
+@test "evals --json: after the probation verdict the contract round is the next verdict day; an extension comes first" {
+  mkdir -p "$HOME/.config/cmux"
+  d() { python3 -c 'import datetime,sys;print((datetime.date.today()+datetime.timedelta(days=int(sys.argv[1]))).strftime("%m-%d"))' "$1"; }
+  cat > "$HOME/.config/cmux/orch-roster.md" <<R
+## Roles
+- judged | agent | L2 | A | 상태: 수습 | 판정 $(d -22) | 연장 시 $(d -15) | 계약 판정 $(d -8)부터 14일마다
+- missed | agent | L2 | A | 상태: 계약 | 판정 $(d -22) | 연장 시 $(d -15) | 계약 판정 $(d -8)부터 14일마다
+- longer | agent | L2 | A | 상태: 수습 | 판정 $(d -2) | 연장 시 $(d 5) | 계약 판정 $(d 12)부터 14일마다
+## Log
+- $(d 0) | judged | verdict | 창 | 계약 | by:user
+- $(d -22) | missed | verdict | 창 | 계약 | by:user
+- $(d -2) | longer | verdict | 창 | 수습 연장 7일 (uses < 3) | by:desk
+R
+  run python3 "$BRIEF" evals
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+assert [(x["name"], x["due"]) for x in v["overdue"]] == [("missed", sys.argv[1])], v["overdue"]
+assert [(x["name"], x["due"]) for x in v["soon"]] == [("judged", sys.argv[2]), ("longer", sys.argv[3])], v["soon"]
+' "$(d -8)" "$(d 6)" "$(d 5)"
+}
+
 # A git that records the folders it is asked about, then runs the real one.
 log_git() {
   real="$(command -v git)"

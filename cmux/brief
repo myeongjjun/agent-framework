@@ -5954,7 +5954,7 @@ def evals(roster=None, today=None):
     except OSError:
         return None
     tl = timeline_module()
-    members, verdicts, sec = [], tl.verdict_log(text, today), ""
+    members, verdicts, extended, sec = [], tl.verdict_log(text, today), tl.extended_roles(text), ""
     for ln in text.splitlines():
         if ln.startswith("## "):
             sec = ln[3:].strip()
@@ -5968,8 +5968,7 @@ def evals(roster=None, today=None):
     for f in members:
         name = f[0]
         cells = {x.split(":", 1)[0].strip(): x.split(":", 1)[1].strip() for x in f if ":" in x}
-        first = next((x for x in f if x.startswith("판정 ")), "")
-        due, late = tl.verdict_due(first, verdicts.get(name, []), today)
+        due, late = tl.verdict_due(tl.verdict_plan(f, name in extended), verdicts.get(name, []), today)
         if due and not cells.get("상태", "").startswith(("은퇴", "퇴출")):
             row = {"name": name, "due": due.strftime("%m-%d"), "status": cells.get("상태", "")}
             if late:
