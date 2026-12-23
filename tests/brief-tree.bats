@@ -284,7 +284,7 @@ PY
   run python3 "$BRIEF" timeline --save
   [ "$output" = "모두 저장되어 있음" ]
   run python3 "$BRIEF" timeline --days 7
-  [[ "$output" == *"1.0h    2.0h ( 67%)"*"15분 이하"* ]] || false
+  [[ "$output" == *"15.0배    0.1h    1.0h        1       1.0     33%"*"15분 이하"* ]] || false
 }
 
 @test "timeline: the Sessions panel has the button only when the app is there" {

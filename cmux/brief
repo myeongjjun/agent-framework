@@ -7913,13 +7913,26 @@ def user_decisions():
     return out
 
 
+UNTOUCHED = {}  # (경로, 크기) -> 시작한 뒤 사용자의 말이나 선택 창 없이 끝났는지
+
+
+def untouched(path):
+    try:
+        key = (path, os.path.getsize(path))
+    except (OSError, TypeError):
+        return False
+    if key not in UNTOUCHED:
+        UNTOUCHED[key] = not any(k in ("hum", "ask") for _, k in timeline_module().all_events(path)[1:])
+    return UNTOUCHED[key]
+
+
 def day_record(day, end, items, roles, calls, now):
     """하루의 기록. items: {title, cwd, panel, role, closes, ev, first, last} — ev 는 그 날의 줄과 바로 앞의 줄을 담는다."""
     tl, daily = timeline_module(), daily_module()
     a, b = daily.bounds(day)
     marks = user_decisions()
     names = {r["role"] for r in roles if r["kind"] == "pane"}
-    rows, hums, stand, lost = [], [], {}, 0
+    rows, hums, stand, lost, done = [], [], {}, 0, []
     for x in items:
         ev = x["ev"]
         if not ev:
@@ -7937,6 +7950,8 @@ def day_record(day, end, items, roles, calls, now):
                 said = next((t for t, k in ev if k == "hum" and t > m["raised"]), 0)  # 그 pane 에서 바로 답했다
                 m["answered"] = min([t for t in (said, m["answered"]) if t], default=0)
                 spans.append((m["raised"], m["answered"] or m["gone"] or now))
+        if any(a <= c < b for c in x.get("reviewed") or []):
+            done.append(untouched(x["path"]))
         seg = daily.asked(daily.without_closed(tl.segments(ev[i:j + 1], a, end, x.get("last") or "open"), ev, x["closes"]), spans)
         role = x.get("role") or ("desk" if is_desk_session({**x, "agent": "claude"}) or re.match(r"orch\b", x["title"] or "")
                                  else x["title"] if x["title"] in names else "")
@@ -7951,7 +7966,7 @@ def day_record(day, end, items, roles, calls, now):
             mine = [c for c in calls if a <= c["at"] < end and str(c.get("area") or "").startswith(r["role"][5:] + ".")]
             stand[r["role"]] = {"role": r["role"], "calls": len(mine), "seg": [[c["at"] - (c.get("secs") or 0), c["at"], "work"] for c in mine]}
     return daily.record(day, end, rows, list(stand.values()), hums, marks,
-                        sum(a <= c < b for x in items for c in x["closes"]), lost)
+                        sum(a <= c < b for x in items for c in x["closes"]), lost, len(done), sum(done))
 
 
 def saved_days():
@@ -7981,9 +7996,10 @@ def save_days():
     if not per_day:
         return []
     os.makedirs(TIMELINE_DAYS, exist_ok=True)
+    have = {r["day"]: r for r in saved_days()}
     today, d, want = daily.day_of(now), datetime.date.fromisoformat(min(per_day)), []
     while d.isoformat() < today:
-        if not os.path.exists(os.path.join(TIMELINE_DAYS, d.isoformat() + ".json")):
+        if (have.get(d.isoformat()) or {}).get("v", 0) < daily.VERSION:
             want.append(d.isoformat())
         d += datetime.timedelta(days=1)
     if not want:
@@ -7996,11 +8012,12 @@ def save_days():
     files.update({os.path.basename(p)[-42:-6]: p for p in glob.glob(os.path.join(HOME, ".codex/sessions/*/*/*/rollout-*.jsonl"))})
     items, since = {}, daily.bounds(want[0])[0]
     for r in closed + [{**x, "at": 0} for x in sessions()]:
-        x = items.setdefault(r.get("session") or r.get("panel") or id(r), {"closes": []})
+        x = items.setdefault(r.get("session") or r.get("panel") or id(r), {"closes": [], "reviewed": []})
+        x["reviewed"] += [r["at"]] if r.get("verified") else []
         x.update({k: r.get(k) for k in ("title", "cwd", "panel", "session")})
         x["closes"] += [r["at"]] if r["at"] else []
     for x in items.values():
-        path = files.get(x["session"])
+        path = x["path"] = files.get(x["session"])
         x["ev"] = tl.all_events(path) if path and os.path.getmtime(path) >= since else []
         x["first"] = x["ev"][0][0] if x["ev"] else 0
         if path and not x["ev"]:
@@ -8011,6 +8028,10 @@ def save_days():
         rec = day_record(day, b, list(items.values()), roles, calls, now)
         rec.update(saved_at=int(now), backfilled=now - b > 2 * 86400, answers=day >= first_answer, closed=per_day.get(day, 0))
         rec["trust"] = daily.trust(rec, first_close, first_answer)
+        old = have.get(day)
+        if old and rec["lost"] > old["lost"]:  # 대화 기록이 그사이 지워졌다: 온전했던 옛 값을 둔다
+            old.pop("desk_cost", None)
+            rec = {**old, "v": daily.VERSION}
         path = os.path.join(TIMELINE_DAYS, day + ".json")
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False)
@@ -8090,7 +8111,8 @@ def timeline_data(reader):
             closes.setdefault(r.get("session"), []).append(r["at"])
         if r.get("closed", True) and r.get("session") not in live:
             closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r),
-                                                                   "cwd": r.get("cwd"), "panel": r.get("panel"), "session": r.get("session")})
+                                                                   "cwd": r.get("cwd"), "panel": r.get("panel"), "session": r.get("session"),
+                                                                   "verified": r.get("verified")})
     cards = {c["name"]: c for c in shelf_cards()}
     titles = {x["panel"].lower(): x["title"] + (": " + rc[x["panel"].lower()] if rc.get(x["panel"].lower()) else "") for x in ss}
     first = ask_first_words()
@@ -8108,7 +8130,8 @@ def timeline_data(reader):
         path, p = x.get("path") or transcript(x), (x.get("panel") or "").lower()
         alive = "at" not in x
         items.append({"title": x["title"], "cwd": x.get("cwd") or "", "panel": p, "role": role.get(p) if alive else None,
-                      "closes": closes.get(x.get("session"), []), "ev": reader.events(path, since) if path else [],
+                      "closes": closes.get(x.get("session"), []), "path": path,
+                      "reviewed": [x["at"]] if x.get("verified") else [], "ev": reader.events(path, since) if path else [],
                       "first": first_event(path) if path else 0, "last": kind.get(p) if alive else "open"})
     rec = day_record(day, now, items, roles, calls, now)
     rec["closed"], rec["answers"] = sum(map(len, closes.values())), True

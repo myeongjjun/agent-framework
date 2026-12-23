@@ -29,7 +29,20 @@ def test_sums_count_the_users_hours_and_night_work_apart() -> None:
     assert r["parallel"] == {"mean": .75, "max": 2, "idle": 2 * H}
     assert (r["blocked"]["median"], r["blocked"]["max_at_once"], r["started"], r["open_max"]) == (3 * H, 1, 1, 2)
     assert r["hours"][10]["work"] == [2, 2]
-    assert daily.headline(r) == "오늘 일한 시간 3시간 0분, 사용자를 기다린 시간 3시간 0분(일하거나 기다린 시간의 50%), 평균 동시 작업 0.8"
+    assert (r["active"], r["inflight"], r["use"]) == (2, 1.5, .5)  # 1.5 sessions tied up, half of that time at work
+    assert r["load"] == {"work": .75, "user": .75, "agent": 0}
+    assert r["clock"] == {"many": H, "one": H, "user": 2 * H, "agent": 0, "none": 0}  # adds up to the 4 hours
+    assert (r["attention"], r["leverage"], r["solid"]) == (240, 45, True)
+
+
+def test_attention_is_the_stretches_of_input_not_the_length_of_the_day() -> None:
+    assert daily.attention([]) == 0
+    assert daily.attention([A, A + 300, A + 600, A + 5 * H]) == 600 + 2 * 120
+
+
+def test_a_pane_that_only_waits_is_not_work_in_flight() -> None:
+    r = rec([s([A, A + 4 * H, "user"]), s([A, A + H, "work"], [A + H, A + 4 * H, "agent"])], [A, A + 4 * H])
+    assert (r["active"], r["inflight"], r["use"], r["solid"]) == (1, 1, .25, False)
 
 
 def test_a_closed_session_waits_for_nobody() -> None:
@@ -49,26 +62,28 @@ def test_a_day_without_the_user_is_all_zero_and_an_answer_is_timed() -> None:
     assert d == {"asked": 1, "answered": 1, "median": 2 * H, "longest": 2 * H}
 
 
-def day(n: int, share: float, par: float, answer: int = 600, answers: bool = True) -> dict:
-    return {"day": f"2037-11-{n:02}", "from": 0, "to": 8 * H, "wait_share": share, "parallel": {"mean": par},
-            "blocked": {"median": answer}, "answers": answers}
+def day(n: int, leverage: float, inflight: float = 4, use: float = .2, **more: object) -> dict:
+    return {"day": f"2037-11-{n:02}", "from": 0, "to": 8 * H, "leverage": leverage, "inflight": inflight, "use": use,
+            "solid": True, "answers": True, **more}
 
 
 def verdicts(rec: dict, past: list[dict]) -> list[str]:
-    return [daily.compare(rec, past)[k]["verdict"] for k in ("wait_share", "parallel", "answer")]
+    return [daily.compare(rec, past)[k]["verdict"] for k in ("leverage", "inflight", "use")]
 
 
 def test_compare_judges_each_number_against_the_usual_one() -> None:
-    past = [day(n, .5, 1) for n in range(1, 6)]
-    assert verdicts(day(9, .3, 2, 60), past) == ["good", "good", "good"]
-    assert verdicts(day(9, .7, .5, 1800), past) == ["bad", "bad", "bad"]
-    assert verdicts(day(9, .51, 1.1, 700), past) == ["same", "same", "same"]
-    assert daily.compare(day(9, .5, 1), past[:2]) is None
-    assert daily.versus(day(9, .3, 2, 60), daily.compare(day(9, .3, 2, 60), past)) == (
-        "평소와 견주면: 사용자를 기다린 비율 30% (평소 50%, 좋아짐), 평균 동시 작업 2.0 (평소 1.0, 좋아짐), 답까지 1분 (평소 10분, 좋아짐)")
+    past = [day(n, 1.5) for n in range(1, 6)]
+    assert verdicts(day(9, 2, 6, .3), past) == ["good", "good", "good"]
+    assert verdicts(day(9, 1, 2, .1), past) == ["bad", "bad", "bad"]
+    assert verdicts(day(9, 1.6, 4.5, .22), past) == ["same", "same", "same"]
+    assert daily.compare(day(9, 2), past[:2]) is None
+    assert daily.compare(day(9, 9, solid=False), past) is None  # a day with little work is not judged
+    assert daily.compare(day(9, 2), [*past, day(6, 40, solid=False)])["leverage"]["usual"] == 1.5  # nor does it set the usual
+    line = daily.versus(day(9, 2, 6, .3), daily.compare(day(9, 2, 6, .3), past))
+    assert line == "평소와 견주면: 레버리지 2.0배 (평소 1.5배, 좋아짐), 일감이 걸린 세션 6.0개 (평소 4.0개, 좋아짐), 가동률 30% (평소 20%, 좋아짐) · 잘된 날의 레버리지 1.5배"
 
 
-def test_a_rise_in_waiting_is_no_verdict_when_the_old_days_read_low() -> None:
-    old = [day(n, .3, 1, answers=False) for n in range(1, 6)]
-    assert verdicts(day(9, .7, 1), old)[0] == "unsure"
-    assert verdicts(day(9, .2, 1), old)[0] == "good"
+def test_a_fall_in_use_is_no_verdict_when_the_old_days_read_high() -> None:
+    old = [day(n, 1.5, answers=False) for n in range(1, 6)]
+    assert verdicts(day(9, 1.5, use=.1), old)[2] == "unsure"
+    assert verdicts(day(9, 1.5, use=.4), old)[2] == "good"
