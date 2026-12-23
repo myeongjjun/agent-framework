@@ -8139,7 +8139,7 @@ def timeline_serve(port):
     except (OSError, ValueError, KeyError, TypeError):
         sig = {"auto": True, "seen": None}  # seen 이 None 이면 처음: 지금 있는 줄은 새 신호가 아니다
     lock = threading.Lock()
-    box = {"json": saved, "asked": time.time(), "signal": time.time(), "new": [], "hot": 0, "marked": {}}
+    box = {"json": saved, "asked": time.time(), "signal": time.time(), "new": [], "hot": 0, "marked": {}, "handed": {}}
     tl = timeline_module()
     wake, reader, code = threading.Event(), tl.Reader(), timeline_code()
 
@@ -8241,7 +8241,8 @@ def timeline_serve(port):
             box["asked"] = time.time()
             wake.set()
             if path == "/data":
-                marks = json.dumps({"auto": sig["auto"], "fresh": [i for i, t in list(box["marked"].items()) if time.time() - t < 600]})
+                marks = json.dumps({"auto": sig["auto"], "fresh": [i for i, t in list(box["marked"].items()) if time.time() - t < 600],
+                                    "handed": {i: t for i, t in list(box["handed"].items()) if time.time() - t < 3600}})
                 if box["json"].startswith(b"{"):
                     return self.reply(marks[:-1].encode() + b", " + box["json"][1:], ctype="application/json; charset=utf-8")
                 return self.reply(box["json"], ctype="application/json; charset=utf-8")
@@ -8297,6 +8298,7 @@ def timeline_serve(port):
                 if err:
                     return self.reply(err.encode(), 400)
                 note("here", ids=[req["here"]])
+                box["handed"][req["here"]] = time.time()
                 if not awake:
                     return self.reply("데스크를 깨우지 못했습니다. 질문은 데스크의 다음 순찰에 전해집니다".encode(), 400)
             err = go_panel(panel) if isinstance(panel, str) else "panel 없음"

@@ -326,7 +326,7 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
         seg = segments(ev, start, x["at"], "open")
         done.append({"title": short(x["title"]), "from": seg[0][0] if seg else round(x["at"]), "to": round(x["at"]), "seg": seg,
                      "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60)})
-    return {"now": now, "start": start, "agents": agents, "wait": sorted(wait, key=order), "work": work,
+    return {"now": now, "start": start, "desk": desk, "agents": agents, "wait": sorted(wait, key=order), "work": work,
             "rest": sorted(rest, key=lambda r: (r["who"] != "desk", -r["since"])),
             "loose": sorted(loose, key=order),
             "sent": [{"id": q["id"], "title": q["question"], "answer": q["picked"]["answer"], "at": q["picked"]["at"],

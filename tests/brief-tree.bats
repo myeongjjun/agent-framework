@@ -229,6 +229,7 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   picked=$(get -X POST -d "{\"id\":\"$id\",\"answer\":\"yes\"}" -w ' %{http_code}' "$u/pick")
   again=$(get -X POST -d "{\"id\":\"$id\",\"answer\":\"no\"}" -w ' %{http_code}' "$u/pick")
   here=$(get -X POST -d "{\"panel\":\"$DESK\",\"here\":\"$free\"}" -w ' %{http_code}' "$u/go")
+  handed=$(get "$u/data" | q 'list(d["handed"]), d["desk"]')
   woke=$(grep -c 'agent message .*patrol 1' "$STUB/calls" || true)
   rows=$(patrol | grep '"ev":"answer_' || true)
   usage=$(python3 "$BRIEF" timeline --usage)
@@ -250,6 +251,7 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$(echo "$data2" | q 'd["auto"], d["fresh"]')" = "False ['$id']" ]
   [ "$bad" = "그 선택지가 없습니다 400" ]
   [ "$picked" = "ok 200" ]
+  [ "$handed" = "['$free'] $DESK" ]   # the row says that the desk has it
   [[ "$again" == "이미 답한 질문입니다"*" 400" ]] || false
   echo "here=$here woke=$woke rows=$rows"
   [ "$woke" -ge 2 ]
