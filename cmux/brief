@@ -7713,10 +7713,16 @@ def timeline_module():
     return timeline
 
 
+def daily_module():
+    task_module()
+    from cases import daily
+    return daily
+
+
 def timeline_code():
     """서버가 도는 코드의 지문. 설치로 코드가 바뀌면 `brief timeline` 이 옛 서버를 새것으로 바꾼다."""
     h = hashlib.sha256()
-    for p in (os.path.realpath(__file__), timeline_module().__file__, os.path.join(OFFICE, "timeline.html")):
+    for p in (os.path.realpath(__file__), timeline_module().__file__, daily_module().__file__, os.path.join(OFFICE, "timeline.html")):
         with open(p, "rb") as f:
             h.update(f.read())
     return h.hexdigest()[:16]
@@ -7869,6 +7875,170 @@ def log_pick(r, answer, card):
     return done.returncode == 0
 
 
+TIMELINE_DAYS = os.environ.get("BRIEF_TIMELINE_DAYS") or os.path.join(HOME, ".local/share/cmux/timeline-days")  # 하루 한 파일
+
+
+def closed_records():
+    out = []
+    with contextlib.suppress(OSError), open(CLOSED, encoding="utf-8") as f:
+        for line in f:
+            with contextlib.suppress(ValueError, TypeError):
+                r = json.loads(line)
+                if isinstance(r, dict) and r.get("closed", True) and isinstance(r.get("at"), (int, float)):
+                    out.append(r)
+    return out
+
+
+def user_decisions():
+    """사용자에게 올라간 질문: [{panel, raised, answered}]. answered 는 앱에서 고른 때나 기록이 정리된 때, 열려 있으면 0.
+    답 없이 만료되거나 pane 이 닫혀 사라진 질문은 gone 에 그 때를 적는다."""
+    out, rows = [], [(r, 0, "") for r in load_decisions()["items"]]
+    with contextlib.suppress(OSError), open(DECISION_ARCHIVE, encoding="utf-8") as f:
+        for line in f:
+            with contextlib.suppress(ValueError, TypeError, KeyError):
+                e = json.loads(line)
+                rows.append((e["record"], e["at"], e["what"]))
+    for r, at, what in rows:
+        if r.get("order") or not isinstance(r.get("created"), (int, float)):
+            continue
+        ok = what in ("decision_cleared", "decision_resolved")
+        out.append({"panel": (r.get("panel") or "").lower(), "raised": r["created"], "gone": at,
+                    "answered": (r.get("picked") or {}).get("at") or (at if ok else 0)})
+    return out
+
+
+def day_record(day, end, items, roles, calls, now):
+    """하루의 기록. items: {title, cwd, panel, role, closes, ev, first, last} — ev 는 그 날의 줄과 바로 앞의 줄을 담는다."""
+    tl, daily = timeline_module(), daily_module()
+    a, b = daily.bounds(day)
+    marks = user_decisions()
+    names = {r["role"] for r in roles if r["kind"] == "pane"}
+    rows, hums, stand, lost = [], [], {}, 0
+    for x in items:
+        ev = x["ev"]
+        if not ev:
+            lost += any(a <= c < b for c in x["closes"])
+            continue
+        if ev[0][0] >= end:
+            continue
+        i = max((n for n, e in enumerate(ev) if e[0] < a), default=0)
+        j = next((n for n, e in enumerate(ev) if e[0] >= end), len(ev) - 1)
+        today = [e for e in ev[i:j + 1] if a <= e[0] < end]
+        hums += [t for t, k in today if k == "hum"]
+        spans = []
+        for m in marks:
+            if m["panel"] and m["panel"] == (x.get("panel") or "").lower():
+                said = next((t for t, k in ev if k == "hum" and t > m["raised"]), 0)  # 그 pane 에서 바로 답했다
+                m["answered"] = min([t for t in (said, m["answered"]) if t], default=0)
+                spans.append((m["raised"], m["answered"] or m["gone"] or now))
+        seg = daily.asked(daily.without_closed(tl.segments(ev[i:j + 1], a, end, x.get("last") or "open"), ev, x["closes"]), spans)
+        role = x.get("role") or ("desk" if is_desk_session({**x, "agent": "claude"}) or re.match(r"orch\b", x["title"] or "")
+                                 else x["title"] if x["title"] in names else "")
+        if role:
+            s = stand.setdefault(role, {"role": role, "seg": [], "calls": 0})
+            s["seg"] += seg
+            s["calls"] += sum(k in ("hum", "msg") for _, k in today)
+        elif seg:
+            rows.append({"title": tl.short(x["title"]), "seg": seg, "first": x["first"]})
+    for r in roles:
+        if r["kind"] == "lead":
+            mine = [c for c in calls if a <= c["at"] < end and str(c.get("area") or "").startswith(r["role"][5:] + ".")]
+            stand[r["role"]] = {"role": r["role"], "calls": len(mine), "seg": [[c["at"] - (c.get("secs") or 0), c["at"], "work"] for c in mine]}
+    return daily.record(day, end, rows, list(stand.values()), hums, marks,
+                        sum(a <= c < b for x in items for c in x["closes"]), lost)
+
+
+def saved_days():
+    """저장된 날들(오래된 날부터). 데스크 비용은 이미 세어 둔 기록에서 같은 날짜로 이어 붙인다."""
+    cost, out = {}, []
+    with contextlib.suppress(OSError), open(os.path.join(HOME, ".local/share/cmux/desk-usage/days.jsonl"), encoding="utf-8") as f:
+        for line in f:
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                r = json.loads(line)
+                cost[r["day"]] = r.get("cost")
+    for name in sorted(os.listdir(TIMELINE_DAYS)) if os.path.isdir(TIMELINE_DAYS) else []:
+        if re.fullmatch(r"\d{4}-\d\d-\d\d\.json", name):
+            with contextlib.suppress(OSError, ValueError, TypeError), open(os.path.join(TIMELINE_DAYS, name), encoding="utf-8") as f:
+                r = json.load(f)
+                out.append({**r, "desk_cost": cost.get(r["day"])})
+    return out
+
+
+def save_days():
+    """끝난 날 가운데 아직 없는 날을 모두 채운다(아침 실행이 부른다). 저장한 날짜들을 낸다."""
+    import glob
+    tl, daily, now = timeline_module(), daily_module(), time.time()
+    closed = closed_records()
+    per_day = {}
+    for r in closed:
+        per_day[daily.day_of(r["at"])] = per_day.get(daily.day_of(r["at"]), 0) + 1
+    if not per_day:
+        return []
+    os.makedirs(TIMELINE_DAYS, exist_ok=True)
+    today, d, want = daily.day_of(now), datetime.date.fromisoformat(min(per_day)), []
+    while d.isoformat() < today:
+        if not os.path.exists(os.path.join(TIMELINE_DAYS, d.isoformat() + ".json")):
+            want.append(d.isoformat())
+        d += datetime.timedelta(days=1)
+    if not want:
+        return []
+    first_close = next((k for k in sorted(per_day) if per_day[k] >= 10), min(per_day))
+    first_answer = "9999"
+    with contextlib.suppress(OSError, ValueError, KeyError), open(DECISION_ARCHIVE, encoding="utf-8") as f:
+        first_answer = daily.day_of(json.loads(f.readline())["at"] + 86400)
+    files = {os.path.basename(p)[:-6]: p for p in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl"))}
+    files.update({os.path.basename(p)[-42:-6]: p for p in glob.glob(os.path.join(HOME, ".codex/sessions/*/*/*/rollout-*.jsonl"))})
+    items, since = {}, daily.bounds(want[0])[0]
+    for r in closed + [{**x, "at": 0} for x in sessions()]:
+        x = items.setdefault(r.get("session") or r.get("panel") or id(r), {"closes": []})
+        x.update({k: r.get(k) for k in ("title", "cwd", "panel", "session")})
+        x["closes"] += [r["at"]] if r["at"] else []
+    for x in items.values():
+        path = files.get(x["session"])
+        x["ev"] = tl.all_events(path) if path and os.path.getmtime(path) >= since else []
+        x["first"] = x["ev"][0][0] if x["ev"] else 0
+        if path and not x["ev"]:
+            x["closes"] = []  # 이 날들보다 앞서 끝난 세션: 기록이 없는 것이 아니다
+    roles, calls = standing_sources()
+    for day in want:
+        a, b = daily.bounds(day)
+        rec = day_record(day, b, list(items.values()), roles, calls, now)
+        rec.update(saved_at=int(now), backfilled=now - b > 2 * 86400, answers=day >= first_answer, closed=per_day.get(day, 0))
+        rec["trust"] = daily.trust(rec, first_close, first_answer)
+        path = os.path.join(TIMELINE_DAYS, day + ".json")
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(rec, f, ensure_ascii=False)
+        os.replace(path + ".tmp", path)
+    return want
+
+
+def standing_sources():
+    """상시 에이전트의 명부 줄과 영역 담당의 호출 기록."""
+    tl = timeline_module()
+    try:
+        with open(ROSTER_MD, encoding="utf-8") as f:
+            roles = tl.standing_roles(f.read(), agent_definition)
+    except OSError:
+        roles = []
+    calls = []
+    for line in tail(LEAD_CALLS) if any(r["kind"] == "lead" for r in roles) else []:
+        with contextlib.suppress(ValueError, TypeError):
+            r = json.loads(line)
+            if isinstance(r, dict) and isinstance(r.get("at"), (int, float)):
+                calls.append(r)
+    return roles, calls
+
+
+FIRST_LINE = {}  # 대화 기록 경로 -> 첫 줄의 때
+
+
+def first_event(path):
+    if path not in FIRST_LINE:
+        with contextlib.suppress(OSError), open(path, "rb") as f:
+            FIRST_LINE[path] = next((e[0] for e in map(timeline_module().event, f) if e), time.time())
+    return FIRST_LINE.get(path, time.time())
+
+
 def timeline_data(reader):
     """시간표 한 장의 자료. 기다리는 대상은 tree_data 의 판정, 질문은 결정 기록에서 가져온다."""
     tl, now = timeline_module(), time.time()
@@ -7896,18 +8066,8 @@ def timeline_data(reader):
                 panes.setdefault(n["role"], row)
         elif x["panel"].lower() == desk.lower():  # 데스크는 나무에 없다
             panes["desk"] = row
-    try:
-        with open(ROSTER_MD, encoding="utf-8") as f:
-            roles = tl.standing_roles(f.read(), agent_definition)
-    except OSError:
-        roles = []
-    calls = []
-    for line in tail(LEAD_CALLS, 400_000) if any(r["kind"] == "lead" for r in roles) else []:
-        with contextlib.suppress(ValueError, TypeError):
-            r = json.loads(line)
-            if isinstance(r, dict) and isinstance(r.get("at"), (int, float)):
-                calls.append(r)
-    live, closed = {x.get("session") for x in ss}, {}
+    roles, calls = standing_sources()
+    live, closed, closes = {x.get("session") for x in ss}, {}, {}
     since = tl.day_start(now)
     try:
         lines = open(CLOSED, encoding="utf-8").read().splitlines()
@@ -7920,13 +8080,34 @@ def timeline_data(reader):
                 break
         except (ValueError, KeyError, TypeError):
             continue
+        if r.get("closed", True):
+            closes.setdefault(r.get("session"), []).append(r["at"])
         if r.get("closed", True) and r.get("session") not in live:
-            closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r)})
+            closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r),
+                                                                   "cwd": r.get("cwd"), "panel": r.get("panel"), "session": r.get("session")})
     cards = {c["name"]: c for c in shelf_cards()}
     titles = {x["panel"].lower(): x["title"] + (": " + rc[x["panel"].lower()] if rc.get(x["panel"].lower()) else "") for x in ss}
     asks = [{**r, "about": about_question(r, cards, titles)} for r in decision_view()["decisions"]
             if r["panel"].lower() != desk.lower() or not desk]
-    return tl.build(now, rows, asks, list(closed.values()), reader.events, desk, roles, panes, calls)
+    data = tl.build(now, rows, asks, list(closed.values()), reader.events, desk, roles, panes, calls)
+    daily = daily_module()
+    day = daily.day_of(now)
+    if daily.bounds(day)[0] < since:  # 자정과 05시 사이: 화면은 새 날짜, 기록은 아직 어제의 하루다
+        return data
+    kind = {r["panel"].lower(): r["seg"][-1][2] for k in ("wait", "work", "rest", "agents") for r in data[k] if r.get("panel") and r["seg"]}
+    role = {v["panel"].lower(): k for k, v in panes.items()}
+    items = []
+    for x in [*ss, *closed.values()]:
+        path, p = x.get("path") or transcript(x), (x.get("panel") or "").lower()
+        alive = "at" not in x
+        items.append({"title": x["title"], "cwd": x.get("cwd") or "", "panel": p, "role": role.get(p) if alive else None,
+                      "closes": closes.get(x.get("session"), []), "ev": reader.events(path, since) if path else [],
+                      "first": first_event(path) if path else 0, "last": kind.get(p) if alive else "open"})
+    rec = day_record(day, now, items, roles, calls, now)
+    rec["closed"], rec["answers"] = sum(map(len, closes.values())), True
+    rec.pop("rows")
+    data["today"] = {**rec, "headline": daily.headline(rec), "compare": daily.compare(rec, saved_days())}
+    return data
 
 
 def timeline_serve(port):
@@ -7934,6 +8115,7 @@ def timeline_serve(port):
     BRIEF_TIMELINE_IDLE 초(기본 12시간) 동안 아무도 보지 않으면 스스로 끝난다."""
     import threading
     from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    import urllib.parse
     global READ_DESK_DOC
     READ_DESK_DOC = False
     os.environ.pop("CMUX_PANEL_ID", None)  # 데스크 pane 에서 떴어도 여기서 누른 것은 데스크가 한 일이 아니다
@@ -8038,6 +8220,15 @@ def timeline_serve(port):
                 with lock:
                     return self.reply(json.dumps({"auto": sig["auto"], "hot": box["hot"], "new": box["new"]}, ensure_ascii=False).encode(),
                                       ctype="application/json; charset=utf-8")
+            query = urllib.parse.parse_qs(self.path.partition("?")[2])
+            if path == "/days" or (path == "/data" and query.get("day")):  # 지난 날: 저장된 것만
+                days = saved_days()
+                if path == "/days":
+                    out = {"how": daily_module().HOW, "days": [{k: v for k, v in r.items() if k not in ("rows", "hours")} for r in days]}
+                else:
+                    out = next((r for r in days if r["day"] == query["day"][0]), None)
+                    out = out and {**out, "headline": daily_module().headline(out, out["day"][5:] + " 에")}
+                return self.reply(json.dumps(out, ensure_ascii=False).encode(), 200 if out else 404, "application/json; charset=utf-8")
             if path not in ("/", "/data"):
                 return self.reply(b"not found", 404)
             box["asked"] = time.time()
@@ -8132,7 +8323,26 @@ def timeline_cmd(argv):
     p.add_argument("--web", action="store_true")
     p.add_argument("--stop", action="store_true")
     p.add_argument("--usage", action="store_true")
+    p.add_argument("--save", action="store_true", help="끝난 날 가운데 아직 없는 날의 기록을 저장한다")
+    p.add_argument("--days", type=int, metavar="N", help="최근 N 일의 일한 시간, 기다린 시간, 동시 작업")
+    p.add_argument("--json", action="store_true", help="--days 와 함께: 기록 그대로")
     a = p.parse_args(argv)
+    if a.save:
+        done = save_days()
+        print(f"저장한 날 {len(done)}: {', '.join(done)}" if done else "모두 저장되어 있음")
+        return
+    if a.days is not None:
+        today = timeline_data(timeline_module().Reader()).get("today")
+        recs = [r for r in saved_days() if r["sessions"]][-max(0, a.days - bool(today)):] if a.days > 1 else []
+        recs += [today] if today else []
+        if a.json:
+            print(json.dumps([{k: v for k, v in r.items() if k != "rows"} for r in recs], ensure_ascii=False))
+            return
+        if today:
+            c = today["compare"]
+            print(today["headline"] + (f" · 지난 {c['days']}일보다 {c['word']}" if c else ""))
+        print(daily_module().table(recs) + "\n" + daily_module().HOW)
+        return
     if a.usage:
         print(timeline_module().usage(TIMELINE_USAGE))
         return

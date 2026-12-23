@@ -142,6 +142,15 @@ class Reader:
         st["ev"].sort(key=lambda e: e[0])
 
 
+def all_events(path: str) -> list[tuple[float, str]]:
+    """Every event of a transcript, for days that are over."""
+    try:
+        with open(path, "rb") as f:
+            return sorted((e for e in map(event, f) if e), key=lambda e: e[0])
+    except OSError:
+        return []
+
+
 def segments(ev: list[tuple[float, str]], start: float, end: float, last: str) -> list[list]:
     """[[from, to, kind]] with kind work, user, agent or open; `last` names the stretch after the last event."""
     out: list[list] = []

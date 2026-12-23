@@ -154,11 +154,11 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   ! kill -0 "$br" 2>/dev/null
 }
 
-@test "the morning script asks brief for the copies, and nothing else" {
+@test "the morning script asks brief for the day records and the copies, and nothing else" {
   printf '#!/bin/bash\necho "$@"\n' > "$HOME/bin/fake-brief"; chmod +x "$HOME/bin/fake-brief"
   TASK_COPIES_BRIEF="$HOME/bin/fake-brief" run bash "$BATS_TEST_DIRNAME/../cmux/morning-task-copies.sh"
   [ "$status" -eq 0 ]
-  [ "$output" = "task --save" ]
+  [ "$output" = $'timeline --save\ntask --save' ]
 }
 
 @test "tree --serve: the office page, its art, /data and click-to-go; nothing outside the office folder" {
@@ -257,6 +257,32 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$(echo "$rows" | sed -n 2p | q 'd["ev"], d["id"], d["options"], d["recommendation"]')" = "answer_here $free ['바꾼다', '그대로'] 그대로" ]
   grep -q '"picked"' "$HOME/.local/share/cmux/decisions.json"
   [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 3 · 데스크에 물음 1 · 앱에서 답함 1 · 저절로 뜸 1, 그중 눌러 감 1"* ]] || false
+}
+
+@test "timeline: --save fills every finished day once; --days prints the trend" {
+  python3 - <<'PY'
+import datetime, json, os, time
+h = os.environ["HOME"]; y = datetime.datetime.now() - datetime.timedelta(hours=5, days=1)
+at = lambda hh, mm=0: y.replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp()
+iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+os.makedirs(h + "/.claude/projects/-t", exist_ok=True)
+with open(h + "/.claude/projects/-t/s-1.jsonl", "w") as f:
+    def line(t, kind, **more): f.write(json.dumps({"type": kind, "timestamp": iso(t), **more}) + "\n")
+    line(at(9), "user", origin={"kind": "human"}, message={"content": "go"})
+    for m in range(10, 61, 10): line(at(9) + m * 60, "assistant", message={"content": "x"})
+    line(at(12), "user", origin={"kind": "human"}, message={"content": "more"})
+with open(h + "/.cache/cmux/brief-closed.jsonl", "w") as f:
+    f.write(json.dumps({"title": "Job", "cwd": "~/tools", "agent": "claude", "session": "s-1", "panel": "P1", "at": at(13), "closed": True}) + "\n")
+PY
+  run python3 "$BRIEF" timeline --save
+  [ "$status" -eq 0 ]
+  [[ "$output" == "저장한 날 1: "* ]] || false
+  f=$(ls "$HOME/.local/share/cmux/timeline-days/"*.json)
+  [ "$(q 'd["sum"], d["wait_share"], d["parallel"]["max"], d["closed"], d["rows"][0]["title"]' < "$f")" = "{'work': 3600, 'user': 7200, 'agent': 0, 'open': 0} 0.667 1 1 Job" ]
+  run python3 "$BRIEF" timeline --save
+  [ "$output" = "모두 저장되어 있음" ]
+  run python3 "$BRIEF" timeline --days 7
+  [[ "$output" == *"1.0h    2.0h ( 67%)"*"15분 이하"* ]] || false
 }
 
 @test "timeline: the Sessions panel has the button only when the app is there" {
