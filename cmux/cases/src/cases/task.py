@@ -143,6 +143,9 @@ class Index:
 
         self.brief_names = {p.stem for p in self.briefs.glob("*.md")}
         self.kill_slug = {r["panel"]: r["slug"] for r in kills if r.get("panel") and r.get("slug")}
+        spawns = self.sib.parent / "spawned.jsonl"  # what sib wrote at the start: the brief names the task better than the slug
+        self.kill_slug |= {r["panel"]: r.get("brief") or r["slug"] for _, r in (json_rows(spawns, self.warnings) if spawns.exists() else [])
+                           if r.get("panel") and r.get("slug")}
         self.saved: dict[str, dict] = {}
         for p in self.store.glob("*/record.json"):
             try:

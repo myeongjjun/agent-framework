@@ -35,6 +35,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         if name.startswith("BRIEF_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(tmp_path))
+    # A fixed date gives a fixed commit id: an id of digits only is read as a number, and would fail now and then.
+    for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"):
+        monkeypatch.setenv(name, "2030-01-02T00:00:00Z")
     repo = tmp_path / "repo"
     repo.mkdir()
     git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -168,3 +171,9 @@ def test_web_serves_only_known_tasks(home: Path) -> None:
     assert "작업 기록" in (task_module.web("/tasks", {"days": "x"}) or "")
     assert "내가 정한 것" in (task_module.web("/task/widget-fix", {}) or "")
     assert task_module.web("/task/../../etc", {}) is None
+
+
+def test_a_spawn_line_names_the_task_of_a_pane(home: Path) -> None:
+    jsonl(home / ".local/share/sib/spawned.jsonl", {"at": AT, "slug": "sib-x", "brief": "tidy-pane", "panel": "P2"})
+    rows = Index(home, {}).rows
+    assert "tidy-pane" in rows and "Loose-pane" not in rows

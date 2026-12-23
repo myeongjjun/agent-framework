@@ -966,6 +966,28 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   mv -f "${STATE_DIR}/state/.${slug}.env.tmp" "${STATE_DIR}/state/${slug}.env"
   cleanup_ws="" cleanup_surface=""
 
+  # The state file goes away with the pane. One line per spawn stays, so `brief task` and later readers can still say who
+  # handed which brief to whom. Best-effort: a failed write never fails the spawn.
+  if command -v jq >/dev/null 2>&1; then
+    by_slug="" f=""
+    if [[ -n "${spawner_surface}" ]]; then
+      for f in "${STATE_DIR}"/state/*.env; do
+        [[ -f "${f}" && "$(state_get "${f}" surface)" == "${spawner_surface}" ]] && by_slug="$(state_get "${f}" slug)"
+      done
+    fi
+    by_desk=false; [[ -n "${CMUX_WORKSPACE_ID:-}" ]] && is_desk_ws "${CMUX_WORKSPACE_ID}" && by_desk=true
+    panel="$(cmux rpc surface.list "{\"workspace_id\":\"${ws}\"}" 2>/dev/null \
+      | jq -r --arg r "${surface}" '.surfaces[]? | select(.ref == $r) | .id' 2>/dev/null | head -1 || true)"
+    brief_file=""; [[ "${prompt}" =~ /sib/briefs/([A-Za-z0-9._-]+)\.md ]] && brief_file="${BASH_REMATCH[1]}"
+    jq -cn --argjson at "$(date +%s)" --arg slug "${slug}" --arg brief "${brief_file}" --arg agent "${agent}" \
+      --arg model "${model}" --arg panel "${panel}" --arg surface "${surface}" --arg workspace "${ws}" \
+      --arg workdir "${start_dir}" --arg task "${task}" --arg by "${CMUX_PANEL_ID:-}" --arg by_slug "${by_slug}" \
+      --argjson by_desk "${by_desk}" \
+      '{at: $at, slug: $slug, brief: $brief, agent: $agent, model: $model, panel: $panel, surface: $surface,
+        workspace: $workspace, workdir: $workdir, task: $task, by: $by, by_slug: $by_slug, by_desk: $by_desk}' \
+      >> "${STATE_DIR}/spawned.jsonl" 2>/dev/null || true
+  fi
+
   # Wait for the agent's own input box. Matching the marker anywhere on screen
   # is not enough: a shell prompt can use the same glyph (starship's default
   # `❯`), so the old check fired on the pane's shell before `exec` took over.

@@ -154,6 +154,13 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   ! kill -0 "$br" 2>/dev/null
 }
 
+@test "the morning script asks brief for the copies, and nothing else" {
+  printf '#!/bin/bash\necho "$@"\n' > "$HOME/bin/fake-brief"; chmod +x "$HOME/bin/fake-brief"
+  TASK_COPIES_BRIEF="$HOME/bin/fake-brief" run bash "$BATS_TEST_DIRNAME/../cmux/morning-task-copies.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = "task --save" ]
+}
+
 @test "tree --serve: the office page, its art, /data and click-to-go; nothing outside the office folder" {
   port=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
   printf '#!/bin/sh\n' > "$HOME/bin/ps"; chmod +x "$HOME/bin/ps"   # no background agents on the test machine

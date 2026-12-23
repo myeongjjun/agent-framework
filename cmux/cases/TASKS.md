@@ -39,6 +39,10 @@ One task is one brief slug. `Index.key_of` in `src/cases/task.py` is the only pl
 decides this. It takes the worktree, kill record or collab slug, or a pane title that
 starts with a known slug, and else the brief path in the session's first message.
 
+`sib spawn` appends one line per session to `spawned.jsonl` in the sib data folder. The line
+outlives the pane: time, slug, brief, agent, model, panel, folder, and who spawned it (`by` panel,
+`by_slug`, `by_desk`). A session started before this version has no such line.
+
 ## Local copies
 
 Transcripts expire. `--save` keeps the user's words, the brief and the reports in

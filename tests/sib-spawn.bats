@@ -112,6 +112,26 @@ SH
   grep -qx "worktree_managed=0" "$STATE/wd-test.env"
 }
 
+@test "each spawn leaves one line that outlives the state file: brief, panel, and who spawned it" {
+  mkdir -p "$STATE"
+  printf 'slug=caller-task\nsurface=surface:7\nworkspace=workspace:1\n' > "$STATE/caller-task.env"
+  cat > "$STUBDIR/cmux-real" < "$STUBDIR/cmux"
+  { echo '#!/usr/bin/env bash'
+    echo '[[ "$1" == identify ]] && { echo "{\"caller\":{\"surface_ref\":\"surface:7\",\"workspace_ref\":\"workspace:1\"}}"; exit 0; }'
+    echo "exec bash '$STUBDIR/cmux-real' \"\$@\""; } > "$STUBDIR/cmux"
+  CMUX_STUB_SURFACE=surface:92 CMUX_STUB_PROMPT_ECHO="read ~/.local/share/sib/briefs/widget-fix.md" CMUX_PANEL_ID=CALLER-PANEL run "$SIB" spawn line-test --workdir "$WORKDIR" --new-workspace --no-report -- "read ~/.local/share/sib/briefs/widget-fix.md"
+  [ "$status" -eq 0 ]
+  run jq -r '[.slug, .brief, .by, .by_slug, .by_desk, .workdir, (.at > 0), (.panel != "")] | map(tostring) | join("|")' "$XDG_DATA_HOME/sib/spawned.jsonl"
+  [ "$output" = "line-test|widget-fix|CALLER-PANEL|caller-task|false|$WORKDIR|true|true" ]
+}
+
+@test "a spawn line that cannot be written never fails the spawn" {
+  mkdir -p "$XDG_DATA_HOME/sib/spawned.jsonl"
+  run "$SIB" spawn no-line --workdir "$WORKDIR"
+  [ "$status" -eq 0 ]
+  [ -f "$STATE/no-line.env" ]
+}
+
 @test "--cwd is an accepted alias for --workdir" {
   run "$SIB" spawn cwd-alias --cwd "$WORKDIR"
   [ "$status" -eq 0 ]
@@ -157,6 +177,7 @@ no_split_of_desk() {
   no_split_of_desk
   grep -qx "workspace_managed=1" "$STATE/from-desk.env"
   grep -qx "task=from-desk" "$STATE/from-desk.env"
+  [ "$(jq -r .by_desk "$XDG_DATA_HOME/sib/spawned.jsonl")" = true ]
 }
 
 # --- a workspace holds a task, not a folder ----------------------------------
