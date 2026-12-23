@@ -11,6 +11,7 @@ header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:22
 .n{min-width:0}.n>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.n b{font-weight:600}.n i,.n em{font-style:normal;font-size:12px;color:var(--sub)}.n em{color:var(--ink)}
 .bar{position:relative;height:16px}.bar u,.lane u{position:absolute;top:0;bottom:0}.lane{position:relative;height:7px;margin:2px 0}.lane u{border-radius:2px}
 .l0,.l1{box-shadow:inset 4px 0 0 var(--user)}.l0{box-shadow:inset 4px 0 0 var(--hot)}.l0 .n,.l1 .n{padding-left:12px}.l2 .bar{opacity:.6}.l2 b,.d b{font-weight:400}.d{padding:3px 0}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;background:var(--agent)}.dot.work{background:var(--work)}.dot.call{background:var(--done)}.dot.off{background:var(--hot)}.off em{color:var(--hot);font-weight:600}
 .a{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}button{font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--sub);background:none;color:inherit;border-radius:5px;cursor:pointer}button:hover{border-color:var(--ink)}button:focus-visible,summary:focus-visible{outline:2px solid var(--work)}
 summary{cursor:pointer;color:var(--sub);margin:12px 0}.empty{color:var(--sub);margin:4px 0}#m{position:fixed;bottom:16px;left:20px;background:var(--ink);color:var(--bg);padding:8px 12px;border-radius:5px}</style>
 <main><header><h1>오늘의 일</h1><span id="sum"></span><label id="au"><input type="checkbox" id="auto">신호가 오면 저절로 뜸</label><span id="at" role="status"></span></header>
@@ -32,6 +33,8 @@ const go=r=>r.panel?`<button data-p="${E(r.panel)}" data-i="${E((r.ids||[]).join
 const LV=["지금","오늘 안"];
 const wait=r=>row(r,"l"+r.level,(r.level<2?`<em>${LV[r.level]}: ${E(r.why)}</em>`:"")+`<i title="${E(r.text)}">${r.answered?`${E(r.answered)} 에 답함, 질문은 아직 열림 · `:""}${E(r.text)}</i>`,age(r.since),go(r));
 const other=r=>row(r,"",`<i title="${E(r.text)}">${E(r.text)}</i>`,r.worked+"분 일함",go(r));
+const AL={work:"일하는 중",on:"켜져 있음",off:"꺼져 있음",call:"부를 때만 돎"};
+const agent=r=>row({title:r.role=="desk"?"데스크":r.role.replace(/^lead:/,"영역 담당 "),seg:r.seg},"ag "+r.alive,`<em><span class="dot ${r.alive}"></span>${AL[r.alive]}${r.asks?` · 나에게 물은 것 ${r.asks}`:""} · ${E(r.status)}${r.verdict?` · 평가 ${E(r.verdict)}`:""}</em><i title="${E(r.text)}">${E(r.text)||"기록 없음"}</i>`,r.at?age(r.at).replace("째"," 전"):"",go(r));
 const block=(h,rs,f,none)=>rs.length||none?`<h2>${h} <small>${rs.length}</small></h2>`+(rs.map(f).join("")||`<p class="empty">${none}</p>`):"";
 function draw(){
   if("auto" in D)$("auto").checked=D.auto;
@@ -39,7 +42,7 @@ function draw(){
   $("sum").innerHTML=`<span class="k${hot?"":" none"}">먼저 볼 것 ${hot}</span> 나를 기다림 ${D.wait.length} · 진행 중 ${D.work.length} · 쉬는 중 ${D.rest.length} · 오늘 끝남 ${D.done.length}`;
   document.title=(hot?`(${hot}) `:"")+"오늘의 일";
   let ax="",step=(D.now-D.start)/3600>14?2:1;for(let t=D.start;t<=D.now;t+=3600*step)ax+=`<span style="left:${X(t)}%">${new Date(t*1000).getHours()}시</span>`;$("ax").innerHTML=ax;
-  $("open").innerHTML=block("나를 기다림",D.wait,wait,"기다리는 질문이 없습니다.")+block("진행 중",D.work,other,"지금 일하는 세션이 없습니다.")+block("쉬는 중",D.rest,other);
+  $("open").innerHTML=block("상시 에이전트",D.agents||[],agent)+block("나를 기다림",D.wait,wait,"기다리는 질문이 없습니다.")+block("진행 중",D.work,other,"지금 일하는 세션이 없습니다.")+block("쉬는 중",D.rest,other);
   const L=[];for(const r of D.done){let l=L.find(l=>l.at(-1).to+60<r.from);l?l.push(r):L.push([r])}
   $("strip").innerHTML=L.map(l=>`<div class="lane">${l.map(r=>u(r.from,r.to,"done",`${r.title} · 끝남 ${hm(r.to)} · ${r.worked}분 일함`,.4)).join("")}</div>`).join("");
   $("dn").textContent=D.done.length;$("dl").innerHTML=[...D.done].sort((a,b)=>b.to-a.to).map(r=>row(r,"d",`<i>끝남 ${hm(r.to)}</i>`,r.worked+"분 일함","<span></span>")).join("");

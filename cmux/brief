@@ -628,29 +628,20 @@ def teams(ss=None):
 
 def recaps(ss):
     """세션별 최신 요약. Claude Code 가 자리를 비웠을 때 대화 기록에 남기는 away_summary 를 읽는다."""
-    import glob
     out = {}
     for x in ss:
-        if x["agent"] != "claude" or not x.get("session"):
-            continue
-        for path in glob.glob(os.path.join(HOME, ".claude/projects/*", x["session"] + ".jsonl")):
-            try:
-                with open(path, "rb") as f:
-                    f.seek(max(0, os.path.getsize(path) - 3_000_000))
-                    lines = f.read().decode("utf-8", "ignore").splitlines()
-            except OSError:
+        path = transcript(x) if x["agent"] == "claude" else None
+        for line in reversed(tail(path) if path else []):
+            if '"away_summary"' not in line:
                 continue
-            for line in reversed(lines):
-                if '"away_summary"' not in line:
-                    continue
-                try:
-                    text = " ".join(str(json.loads(line).get("content", "")).split())
-                    text = text.replace("(disable recaps in /config)", "").strip()
-                except ValueError:
-                    continue
-                if text:
-                    out[x["panel"].lower()] = text[:300]
-                    break
+            try:
+                text = " ".join(str(json.loads(line).get("content", "")).split())
+                text = text.replace("(disable recaps in /config)", "").strip()
+            except ValueError:
+                continue
+            if text:
+                out[x["panel"].lower()] = text[:300]
+                break
     return out
 
 
@@ -7552,6 +7543,21 @@ def installed_brief():
         return os.path.realpath(__file__)
 
 
+LEAD_CALLS = os.environ.get("BRIEF_LEAD_CALLS") or os.path.join(HOME, ".local/share/cmux/lead-calls.jsonl")
+
+
+def agent_definition(path):
+    """명부의 `원본:` 이 가리키는 에이전트 정의의 글. 없거나 클라우드 폴더 안이면 빈 글."""
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path) or in_cloud(path):
+        return ""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, ValueError):
+        return ""
+
+
 def timeline_data(reader):
     """시간표 한 장의 자료. 기다리는 대상은 tree_data 의 판정, 질문은 결정 기록에서 가져온다."""
     tl, now = timeline_module(), time.time()
@@ -7566,14 +7572,29 @@ def timeline_data(reader):
             walk(n["children"])
     for a in tree_data(ss)["areas"]:
         walk(a["sessions"])
-    rows = []
+    rows, panes, rc = [], {}, recaps(ss)
     for x in ss:
-        n = nodes.get(x["panel"].lower())
-        if n:  # 데스크는 나무에 없다
-            f = fx.get(x["panel"].lower(), {})
-            rows.append({"panel": x["panel"], "title": x["title"], "agent": x["agent"], "state": x["state"],
-                         "who": n["waiting"]["who"], "question": f.get("question"), "recap": f.get("recap"),
-                         "path": transcript(x)})
+        n, f = nodes.get(x["panel"].lower()), fx.get(x["panel"].lower(), {})
+        row = {"panel": x["panel"], "title": x["title"], "agent": x["agent"], "state": x["state"],
+               "who": n["waiting"]["who"] if n else "none", "question": f.get("question"), "recap": rc.get(x["panel"].lower()),
+               "path": transcript(x)}
+        if n:
+            rows.append(row)
+            if n.get("role"):
+                panes.setdefault(n["role"], row)
+        elif x["panel"].lower() == desk.lower():  # 데스크는 나무에 없다
+            panes["desk"] = row
+    try:
+        with open(ROSTER_MD, encoding="utf-8") as f:
+            roles = tl.standing_roles(f.read(), agent_definition)
+    except OSError:
+        roles = []
+    calls = []
+    for line in tail(LEAD_CALLS, 400_000) if any(r["kind"] == "lead" for r in roles) else []:
+        with contextlib.suppress(ValueError, TypeError):
+            r = json.loads(line)
+            if isinstance(r, dict) and isinstance(r.get("at"), (int, float)):
+                calls.append(r)
     live, closed = {x.get("session") for x in ss}, {}
     since = tl.day_start(now)
     try:
@@ -7590,7 +7611,7 @@ def timeline_data(reader):
         if r.get("closed", True) and r.get("session") not in live:
             closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r)})
     asks = [r for r in decision_view()["decisions"] if r["panel"].lower() != desk.lower() or not desk]
-    return tl.build(now, rows, asks, list(closed.values()), reader.events, desk)
+    return tl.build(now, rows, asks, list(closed.values()), reader.events, desk, roles, panes, calls)
 
 
 def timeline_serve(port):

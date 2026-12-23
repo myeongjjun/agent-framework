@@ -90,3 +90,37 @@ def test_a_raise_counts_as_used_only_by_a_jump_from_its_own_row_within_the_hour(
             {"at": NOON + 10, "what": "raise", "ids": ["a3", "a4"]}, {"at": NOON + 60, "what": "go", "ids": ["a4"]},
             {"at": NOON + 9000, "what": "go", "ids": ["a1"]}]
     assert tl.raises(rows) == {"2037-11-23": [2, 1]}
+
+
+ROSTER = """## Roles
+- greeter | agent | L2 | A | 상태: 수습 | 판정 11-30 | 계약 판정 12-14부터 14일마다 | 원본: /x/greeter.md
+- checker | agent | L2 | A | 상태: 수습 | 판정 11-30 | 원본: /x/checker.md
+- old | agent | L2 | A | 상태: 은퇴 | 원본: /x/greeter.md
+## Standing
+- desk | orch | L1 | 전체 | 상태: 계약 | 판정 11-03부터 7일마다(월) | 원본: agents/orch.md
+- lead:A | brief lead | L1 | A | 상태: 시험 2단계 | 판정 11-10부터 14일마다
+## Log
+- 11-20 | greeter | use | ok
+"""
+
+
+def test_standing_roles_come_from_the_roster_and_a_missing_one_is_a_row() -> None:
+    cards = {"/x/greeter.md": "| done_when | every visit has a line in `~/log/visits.jsonl` |", "/x/checker.md": "| done_when | ok |"}
+    roles = tl.standing_roles(ROSTER, lambda p: cards.get(p, ""))
+    assert [(r["role"], r["kind"]) for r in roles] == [("greeter", "pane"), ("desk", "desk"), ("lead:A", "lead")]
+    desk = {"panel": "D", "title": "Desk", "state": "working", "path": "d", "recap": "placing work"}
+    calls = [{"at": NOON - 90000, "area": "A. Tools", "verdict": "escalate", "question": "old"},
+             {"at": NOON - 60, "area": "A. Tools", "verdict": "decide", "question": "new", "secs": 20},
+             {"at": NOON - 50, "area": "B. Other", "verdict": "decide", "question": "no"}]
+    d = tl.build(NOON, [], [], [], lambda path, since: [(NOON - 300, "a"), (NOON - 200, "a")], "D", roles, {"desk": desk}, calls)
+    greeter, desk_row, lead = d["agents"]
+    assert (greeter["alive"], greeter["verdict"]) == ("off", "11-30")
+    assert (desk_row["alive"], desk_row["panel"], desk_row["verdict"], desk_row["at"]) == ("work", "D", "11-23", NOON - 200)
+    assert (lead["alive"], lead["at"], lead["verdict"]) == ("call", NOON - 60, "11-24")
+    assert lead["text"].startswith("오늘 1번 부름, 0번은 나에게 넘김") and lead["text"].endswith("new")
+    assert lead["seg"] == [[round(NOON - 80), round(NOON - 60), "work"]]
+
+
+def test_a_verdict_date_that_passed_says_so() -> None:
+    assert tl.next_verdict("판정 11-20", datetime(2037, 11, 23).date()) == "11-20 지남"
+    assert tl.next_verdict("판정 01-05", datetime(2037, 12, 23).date()) == "01-05"

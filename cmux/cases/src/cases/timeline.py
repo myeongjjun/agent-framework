@@ -8,7 +8,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 WORK_GAP = 900  # a longer silence is not work
 USER_GAP = 60  # typing within a minute of the last line is not a wait
@@ -144,6 +144,79 @@ def signal_id(q: dict) -> str:
     return q.get("id") or hashlib.sha256(f"{q.get('panel')}\0{q['question']}".encode()).hexdigest()[:12]
 
 
+def next_verdict(field: str, today: date) -> str:
+    """The roster's `판정 MM-DD`, or the next one of `판정 MM-DD부터 N일마다(월)`, as MM-DD with a word when it is past."""
+    m = re.match(r"판정 (\d\d)-(\d\d)(?:부터 (\d+)일마다(?:\((.)\))?)?", field)
+    if not m:
+        return ""
+    try:
+        day = date(today.year, int(m[1]), int(m[2]))
+    except ValueError:
+        return ""
+    if (day - today).days > 180:  # the roster writes no year
+        day = day.replace(year=today.year - 1)
+    elif (today - day).days > 180 and not m[3]:
+        day = day.replace(year=today.year + 1)
+    if m[3]:
+        if m[4] and m[4] in "월화수목금토일":
+            day += timedelta(days=("월화수목금토일".index(m[4]) - day.weekday()) % 7)
+        while day < today:
+            day += timedelta(days=max(1, int(m[3])))
+    return day.strftime("%m-%d") + (" 지남" if day < today else "")
+
+
+def standing_roles(roster: str, definition) -> list[dict]:
+    """The roles that always stand: the roster's `## Standing` lines, and each role in `## Roles` whose definition names
+    the .jsonl record it keeps (it lives in its own pane; `agent-scout measure` uses the same rule).
+    definition(path) gives the text of an agent definition, or an empty string."""
+    out, section = [], ""
+    for line in roster.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        if not line.startswith("- ") or section not in ("Standing", "Roles"):
+            continue
+        f = [x.strip() for x in line[2:].split("|")]
+        named = {k: next((x[len(k) + 1:].strip() for x in f if x.startswith(k + ":")), "") for k in ("상태", "원본")}
+        if named["상태"].startswith("은퇴"):
+            continue
+        if section == "Roles":
+            done = re.search(r"^\|\s*done_when\s*\|(.*)$", definition(named["원본"]), re.M)
+            if not done or not re.search(r"(?:~|/)[\w./~-]*\.jsonl\b", done[1]):
+                continue
+        out.append({"role": f[0], "kind": "lead" if f[0].startswith("lead:") else "desk" if f[0] == "desk" else "pane",
+                    "status": named["상태"], "verdict": next((x for x in f if x.startswith("판정 ")), "")})
+    return out
+
+
+def agent_rows(now: float, start: float, roles: list[dict], panes: dict[str, dict], calls: list[dict], evs: dict,
+               asked: dict[str, int]) -> list[dict]:
+    """One row per standing role. The key is the role, not a pane: a pane role that should stand and does not is a row too.
+
+    panes: role -> its open session (as in build's nodes). calls: the area leads' call records.
+    """
+    out, today = [], datetime.fromtimestamp(now).date()
+    for r in roles:
+        row = {"role": r["role"], "status": r["status"], "verdict": next_verdict(r["verdict"], today), "panel": "", "asks": 0,
+               "at": 0, "text": "", "seg": []}
+        if r["kind"] == "lead":
+            mine = [c for c in calls if str(c.get("area") or "").startswith(r["role"][5:] + ".")]
+            here = [c for c in mine if c["at"] >= day_start(now)]
+            row.update(alive="call", seg=[[round(c["at"] - (c.get("secs") or 0)), round(c["at"]), "work"] for c in here if c["at"] >= start])
+            if mine:
+                up = sum(c.get("verdict") == "escalate" for c in here)
+                row.update(at=mine[-1]["at"], text=f"오늘 {len(here)}번 부름, {up}번은 나에게 넘김 · 마지막: {mine[-1].get('question') or ''}")
+        elif x := panes.get(r["role"]):
+            ev = evs.get(x.get("path")) or []
+            working, n = x["state"] == "working", asked.get(x["panel"].lower(), 0)
+            last = "work" if working else "user" if n or x.get("question") else "agent" if x.get("who") == "desk" else "open"
+            row.update(alive="work" if working else "on", panel=x["panel"], at=ev[-1][0] if ev else 0, asks=n,
+                       text=x.get("recap") or "", seg=segments(ev, start, now, last))
+        else:
+            row["alive"] = "off"
+        out.append(row)
+    return out
+
+
 def short(title: str) -> str:
     return re.sub(r"\s*(브리프( 작업)?|작업)$", "", title or "").strip() or "이름 없음"
 
@@ -152,7 +225,8 @@ def day_start(now: float) -> float:
     return datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
 
-def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dict], events, desk: str = "") -> dict:
+def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dict], events, desk: str = "",
+          roles: list[dict] = (), panes: dict[str, dict] | None = None, calls: list[dict] = ()) -> dict:
     """The page's data.
 
     nodes: open sessions {panel, title, agent, state, who, question, recap, path}; who is user, desk or none.
@@ -160,12 +234,14 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
     closed: sessions closed today {title, at, path}. events(path, since) gives a transcript's events.
     """
     since = day_start(now)
-    evs = {x["path"]: events(x["path"], since) for x in nodes + closed if x.get("path")}
+    evs = {x["path"]: events(x["path"], since) for x in nodes + closed + list((panes or {}).values()) if x.get("path")}
     first = min((e[0] for ev in evs.values() for e in ev if e[0] >= since), default=now)
     start = min(since + 8 * 3600, first // 3600 * 3600, now - 3600)
     asked: dict[str, list[dict]] = {}
     for q in questions:
         asked.setdefault((q.get("panel") or "").lower(), []).append(q)
+
+    agents = agent_rows(now, start, roles, panes or {}, calls, evs, {p: len(q) for p, q in asked.items() if p})
 
     def top(qs: list[dict]) -> tuple[int, str, dict]:
         ranked = [(*urgency(q["question"]), q) for q in qs]
@@ -207,7 +283,7 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
         seg = segments(ev, start, x["at"], "open")
         done.append({"title": short(x["title"]), "from": seg[0][0] if seg else round(x["at"]), "to": round(x["at"]), "seg": seg,
                      "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60)})
-    return {"now": now, "start": start, "wait": sorted(wait, key=order), "work": work,
+    return {"now": now, "start": start, "agents": agents, "wait": sorted(wait, key=order), "work": work,
             "rest": sorted(rest, key=lambda r: (r["who"] != "desk", -r["since"])),
             "loose": sorted(loose, key=order), "done": sorted(done, key=lambda r: r["from"])}
 

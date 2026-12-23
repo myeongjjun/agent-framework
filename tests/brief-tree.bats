@@ -199,6 +199,7 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   # The desk's document lies in a cloud folder: reading it raises a macOS permission dialog in the app's name and blocks.
   # A FIFO nobody writes to blocks the same way, so the data below comes only when the server leaves it alone.
   export BRIEF_DESK_DIR="$HOME/Library/Mobile Documents/notes"; mkdir -p "$BRIEF_DESK_DIR/Desk"; mkfifo "$BRIEF_DESK_DIR/Desk/371123.md"
+  printf '## Standing\n- desk | orch | L1 | all | 상태: 계약\n- lead:A | brief lead | L1 | A | 상태: 시험\n' > "$HOME/.config/cmux/orch-roster.md"
   PATH="$HOME/bin:$PATH" CLAUDECODE=1 run python3 "$BRIEF" timeline --web 3>&-
   [ "$status" -eq 0 ]
   u="http://127.0.0.1:$BRIEF_TIMELINE_PORT"
@@ -230,6 +231,7 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$stranger" = "열린 세션이 아님 400" ]
   [ "$other" = "forbidden 403" ]
   [ "$rebind" = "forbidden 403" ]
+  [ "$(echo "$data" | q '[(r["role"], r["alive"], r["panel"]) for r in d["agents"]]')" = "[('desk', 'on', '$DESK'), ('lead:A', 'call', '')]" ]
   [ "$(echo "$sig0" | q 'd["auto"], d["hot"], d["new"]')" = "True 1 []" ]
   [ "$(echo "$sig1" | q '[r["title"] for r in d["new"]]')" = "['Tool worker']" ]
   [ "$(echo "$sig2" | q 'd["auto"], d["hot"], d["new"]')" = "False 2 []" ]
