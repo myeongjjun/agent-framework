@@ -67,6 +67,10 @@ override what an upper layer installs.
 | `~/.claude/hooks/guard-deployed-artifact-edit.sh` | block agent edits to deployed copies (skills, hooks, agents, Codex config) |
 | `~/.claude/hooks/guard-permission-bypass.sh` | block agent edits to permission/hook/MCP config |
 | `~/.claude/hooks/guard-launchd-name.sh` | block `launchctl bootstrap`/`load` of a plist that `launchd-name-lint` flags; the message names the wrapper fix |
+| `~/.claude/hooks/guard-prompt-cache.sh` | warn, never block, when a typed prompt reaches an idle session whose large context has an expired prompt cache |
+| `~/.claude/hooks/question-turn-guard.sh` | one line to the model when the user's turn is a question without an order: answer first, no edits; kept unregistered on purpose (see `hooks/HOOKS.md`) |
+| `~/.claude/hooks/reply-language.sh` | one line to the model when its newest visible text is not in the profile's reply language; kept unregistered on purpose (see `hooks/HOOKS.md`) |
+| `~/.claude/hooks/compact-status-card.sh` | after a compaction, show the pane's status card as the last block on screen; no model turn, silent outside cmux |
 | `~/.claude/hooks/turn-end-wip-commit.sh` | Stop hook: commit a dirty sib worker worktree (`sib/<slug>`) at turn end; no-op elsewhere |
 | `~/.claude/statusline.sh` | baseline status line (copied) |
 | `~/.claude/AGENTS.md.framework-base` | the base every persona's AGENTS.md starts from |
