@@ -53,7 +53,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `bin/shared-tree-check` | Pre-commit check for staged files edited by another Claude or Codex session. |
 | `bin/stale-uncommitted` | Read-only check of the main checkouts the desk's sessions work in: paths uncommitted for more than 2 days and the session that wrote them. |
 | `bin/l1-leak-check` | Check commits or tracked files for environment-specific words derived from the local profile. |
-| `hooks/HOOKS.md` | Hook manifest: event, matcher and timeout of each hook below. |
+| [hooks/HOOKS.md](hooks/HOOKS.md) | Complete hook list: event, matcher, timeout and purpose of every hook. The rows below are a selection. |
 | `hooks/general/guard-acp-direct-edit.sh` | Warn on (and log) agent edits to `agent-context/`; steer to the ACP skills. |
 | `hooks/general/guard-deployed-artifact-edit.sh` | Block agent edits to deployed runtime (~/.claude/skills, ~/.codex/skills, ...). |
 | `hooks/general/guard-permission-bypass.sh` | Block agent edits to Claude Code settings (`~/.claude/settings*.json`, a project's `.claude/settings.local.json`, `~/.claude.json`), deployed hooks under `~/.claude/hooks/` and Codex hooks (`~/.codex/hooks.json`, `~/.codex/hooks/`). |
