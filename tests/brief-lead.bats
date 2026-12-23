@@ -334,6 +334,42 @@ Q_PUSH="에이전트 발굴 도구 세션이 묻습니다: L2 저장소 ~/person
   [ "$output" = "- 11-24 10:00 | answer | by:lead | a / b — c d | ref:- | via:lead" ]
 }
 
+# long_reply <verdict>: decision and reason well past any one-line cap; each ends in the part that must survive.
+long_reply() {
+  fake "$(python3 -c 'import json,sys; print(json.dumps({"verdict": sys.argv[1], "decision": "기준선을 먼저 만든다 " * 60 + "| 그 전에는 병합하지 않는다 END-D", "reason": "앞선 기록과 맞다 " * 60 + "END-R"}))' "$1")"
+}
+
+@test "long decision: the screen, --json, the Decision log and the call record all keep its end" {
+  long_reply decide
+  run "$LEAD" A "질문"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"| 그 전에는 병합하지 않는다 END-D"* && "$output" == *"END-R"* && "$output" != *"…"* ]] || false
+  run awk '/by:lead/' "$BRIEF_AREAS"
+  [[ "$output" == *"/ 그 전에는 병합하지 않는다 END-D — "*"END-R | ref:- | via:lead" && "$output" != *"…"* ]] || false
+  run "$LEAD" A "질문" --json
+  python3 - "$BRIEF_LEAD_CALLS" "$BATS_TEST_TMPDIR/reply" "$output" <<'PY'
+import json, sys
+want = json.load(open(sys.argv[2]))
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 2, rows
+for got in rows + [json.loads(sys.argv[3])]:
+    assert (got["decision"], got["reason"]) == (want["decision"], want["reason"]), got
+PY
+}
+
+@test "long decision: an escalated or advised answer keeps its end on screen and in the call record" {
+  long_reply escalate
+  run "$LEAD" A "질문"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"END-D"* ]] || false
+  long_reply decide
+  run "$LEAD" A "질문" --kind rules
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"END-D"* ]] || false
+  [ "$(grep -c 'END-D.*END-R' "$BRIEF_LEAD_CALLS")" -eq 2 ]
+  [ "$(lead_lines)" = 0 ]
+}
+
 @test "dry-run shows the prompt and never calls the model" {
   run "$LEAD" A "질문" --dry-run
   [ "$status" -eq 0 ]

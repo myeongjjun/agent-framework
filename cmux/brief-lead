@@ -577,8 +577,9 @@ def parse_reply(out):
 
 
 def one_line(s, n=240):
+    """결정 기록 줄에 넣을 한 줄. n=None 이면 자르지 않는다."""
     s = re.sub(r"\s+", " ", (s or "").replace("|", "/")).strip()
-    return s if len(s) <= n else s[: n - 1] + "…"
+    return s if n is None or len(s) <= n else s[: n - 1] + "…"
 
 
 def append_log(path, key, line):
@@ -608,11 +609,12 @@ def append_log(path, key, line):
 
 def note_call(res):
     """호출 한 건을 CALLS 에 한 줄로 남긴다(곁기록: 실패해도 호출 결과는 그대로).
-    모델에 넘긴 글은 남기지 않고 크기만: in_bytes, log_lines [보낸 줄, 전체 줄], usage(토큰), error, limit."""
+    모델에 넘긴 글은 남기지 않고 크기만: in_bytes, log_lines [보낸 줄, 전체 줄], usage(토큰), error, limit.
+    담당의 답(decision, reason)은 모델이 쓴 그대로 남긴다: 끝에 붙은 조건이 잘리면 결정이 달라진다."""
     row = {"at": int(time.time()), "panel": os.environ.get("CMUX_PANEL_ID", ""),
            "area": res["area"], "kind": res["kind"], "verdict": res["verdict"],
            "question": one_line(res["question"], 300), "ref": res.get("ref", "")}
-    for k in ("in_bytes", "log_lines", "model", "secs", "error", "limit"):
+    for k in ("decision", "reason", "in_bytes", "log_lines", "model", "secs", "error", "limit"):
         if res.get(k) not in (None, ""):
             row[k] = res[k]
     if LAST.get("usage"):
@@ -732,7 +734,7 @@ def main(argv):
         print("종료 코드 1: 영역 담당 없이 기존 권한표를 적용하세요.", file=sys.stderr)
         return 1
     res["secs"] = round(time.time() - t0, 1)
-    res.update(decision=one_line(r["decision"]), reason=one_line(r.get("reason", "")),
+    res.update(decision=r["decision"].strip(), reason=(r.get("reason") or "").strip(),
                based_on=[one_line(b, 160) for b in (r.get("based_on") or [])][:5])
     if r["verdict"] == "escalate":
         res["verdict"] = "escalate"
@@ -748,7 +750,8 @@ def main(argv):
     res["verdict"] = "decide"
     now = os.environ.get("BRIEF_LEAD_NOW") or time.strftime("%m-%d %H:%M")
     ref = one_line(opts.get("ref") or "-", 120)
-    append_log(AREAS, key, f"- {now} | {kind} | by:lead | {res['decision']} — {res['reason']} | ref:{ref} | via:lead")
+    append_log(AREAS, key, f"- {now} | {kind} | by:lead | {one_line(res['decision'], None)} — {one_line(res['reason'], None)}"
+                           f" | ref:{ref} | via:lead")
     res["logged"] = True
     return out(0)
 
