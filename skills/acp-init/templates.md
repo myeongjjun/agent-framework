@@ -40,7 +40,7 @@ A direct edit breaks the context sync.
 | Skill | When |
 |-------|------|
 | `/acp-decision` | Record an architecture decision |
-| `/acp-constraint` | Add or review a constraint |
+| `/acp-constraint` | Add, update or review a constraint |
 
 ### Writing Rule
 

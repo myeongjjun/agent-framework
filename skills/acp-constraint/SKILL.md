@@ -1,16 +1,20 @@
 ---
 name: acp-constraint
-version: 1.3.1
+version: 1.4.0
 description: >
-  Add or review constraints in /agent-context/constraints/ directory.
+  Add, update or review constraints in /agent-context/constraints/ directory.
   Use to define rules that agents never break.
 trigger_phrases:
   - "add constraint"
+  - "update constraint"
+  - "change constraint"
   - "check constraints"
   - "project constraints"
   - "제약조건"
   - "제약 추가"
   - "constraint 추가"
+  - "제약 수정"
+  - "constraint 수정"
   - "list constraints"
   - "sync constraints"
   - "constraint 동기화"
@@ -23,21 +27,21 @@ trigger_phrases:
 This skill follows the ACP rules defined in AGENTS.md.
 
 **Important:**
-- Do not edit `agent-context/constraints/` directly.
-- Create constraints through this skill (`/acp-constraint`) only.
+- Do not edit `agent-context/constraints/` outside this skill.
+- Create and update constraints through this skill (`/acp-constraint`) only.
 - Direct edits can break context synchronization.
 
 **Workflow:**
 1. Define a non-negotiable rule.
 2. Invoke the `/acp-constraint` skill.
-3. Create the constraint and update `INDEX.md`.
+3. Create the constraint (Mode 2) or update it (Mode 4), and update `INDEX.md`.
 4. If severity is `critical`, sync an inline summary to `AGENTS.md`.
 
 ## Purpose
 
-Create and manage immutable constraints in the `/agent-context/constraints/` directory. Constraints are rules that agents always follow.
+Create and manage constraints in the `/agent-context/constraints/` directory. Constraints are rules that agents always follow.
 
-This skill is the only supported way to create constraints.
+This skill is the only supported way to create or update constraints.
 
 ## When to Use
 
@@ -46,6 +50,7 @@ This skill is the only supported way to create constraints.
 - Code style requirements (strict mode)
 - Architecture boundaries (module dependencies)
 - Performance requirements (latency SLOs)
+- Changing the text, scope, severity or checks of an existing constraint
 
 ## Modes
 
@@ -97,6 +102,38 @@ Scan `agent-context/constraints/` and rebuild the AGENTS.md inline block in one 
 3. **Remove if empty** - if there are zero critical constraints, remove the block entirely
 4. **Report** - report sync result (added/removed/no change)
 
+### Mode 4: Update Constraint
+
+Trigger: "update constraint", "change constraint"
+
+Use this mode for every change to an existing constraint, also for one word.
+
+1. **Find the constraint** - read the whole file, its row in `INDEX.md`, and every other mention:
+   `git grep -n "<file-stem>"` (tests name the full ID `<file-stem>.R<n>`).
+2. **Confirm the change** - an order from the user or the task brief that names the change is enough.
+   - When no order names the change, the agent MUST show the old and new text and wait for approval.
+   - When the change weakens or removes a requirement, the agent MUST tell the user which one.
+3. **Edit the file** - change only the text that the order covers, and other text in the file that the change makes wrong.
+   - The agent MUST use the file edit tool, because the `agent-context/` guard logs only that tool.
+   - The agent MUST NOT write the change with a script or a shell command.
+   - The agent MUST NOT rename the file, because each full requirement ID contains the file stem.
+4. **Keep the IDs** - these rules apply to `**R<n>**` items:
+   - A reworded requirement keeps its ID.
+   - A new requirement takes the next number that the file never used; `git log -p -- <file>` shows removed ones.
+   - A removed requirement takes its Trace row with it, and its ID stays unused.
+   - When a requirement changes, the agent MUST update its Trace row and the tests that name its ID.
+5. **Set `Last Verified`** - when the whole constraint was checked against the current state, set today's date.
+   A wording fix alone leaves the date as it is. A file without the field stays without it.
+6. **Update INDEX.md** - when the name, severity, category, scope or summary changed, change the row
+   (move it when the severity changed). When `INDEX.md` changed, set its `Last updated` date.
+7. **Update AGENTS.md** - when the severity is or was `critical`, or `AGENTS.md` mentions the constraint:
+   - If `AGENTS.md` has the `<!-- ACP:TEMPLATE_END -->` marker, run Mode 3.
+   - Correct a hand-written summary only where the change made it wrong.
+8. **Check** - run `req-lint --trace` and `req-lint --md <file>`; fix every finding in the changed text.
+   Then read `git diff`: it shows only the ordered change and the steps above.
+9. **Report completion** - show the file path, the old and new text, and what changed in
+   `INDEX.md`, `AGENTS.md`, the Trace table and tests (or "none").
+
 ## AGENTS.md Inline Block Format
 
 Location: immediately after `<!-- ACP:TEMPLATE_END -->`, before `## Project Info`.
@@ -130,7 +167,7 @@ For detailed constraint template, see [templates.md](templates.md).
 
 ## Notes
 
-- Constraints are immutable rules; they rarely change
+- Constraints rarely change; change one only through Mode 4
 - Use decisions (ADR) for choices; use constraints for rules
 - Review constraints periodically (update `Last Verified` date)
 - **Sync on deletion/demotion**: if a constraint is deleted or demoted (`critical`→`high`), remove it from the AGENTS.md inline block as well. If unsure, run Mode 3 to re-sync.

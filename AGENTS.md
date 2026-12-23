@@ -33,7 +33,7 @@
 |---|---|
 | `/acp-init` | Bootstrap a new project's ACP structure |
 | `/acp-decision` | Record an architectural decision |
-| `/acp-constraint` | Add or review a constraint |
+| `/acp-constraint` | Add, update or review a constraint |
 
 ## Layering
 

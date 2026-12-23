@@ -9,7 +9,7 @@ directory owned by another layer is preserved.
 |---|---|---|
 | `acp-init` | Initialize ACP structure (`agent-context/`) in a project | None |
 | `acp-decision` | Record an Architecture Decision Record | None |
-| `acp-constraint` | Add or review a project constraint | None |
+| `acp-constraint` | Add, update or review a project constraint | None |
 | `codex` | Codex delegation in a visible sib pane | `sib` + `cmux` + `codex` |
 | `dispatch` | Single-agent sibling launch via sib, placed in the workspace matching the task's workdir | `sib` + `cmux` |
 | `collab` | Dual-agent same-task cross-review in sib worktrees, merge via `agent-promote.sh` | `sib` + `cmux` + `git` |
