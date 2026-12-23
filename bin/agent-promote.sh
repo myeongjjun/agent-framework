@@ -34,6 +34,10 @@
 #   agent roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
 #   is under evaluation: post-merge hooks are skipped as with --no-deploy and
 #   the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
+#   The hold outlasts the promotion: hooks deploy the whole tree, so while such a
+#   definition in the base tree differs from its deployed copy (~/.claude/agents/),
+#   later promotions skip the hooks too. --deploy covers only the definitions its
+#   own branch changes. The hold ends when the approved definition is deployed.
 #
 # Risk patterns (warn unless --yes-risk):
 #   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
@@ -79,6 +83,10 @@ No deploy by default:
   agent roster (AGENT_PROMOTE_ROSTER, default ~/.config/cmux/orch-roster.md)
   is under evaluation: post-merge hooks are skipped as with --no-deploy and
   the reason is printed. Deploy after the evaluation passes (every scene) and the user's OK.
+  The hold outlasts the promotion: hooks deploy the whole tree, so while such a
+  definition in the base tree differs from its deployed copy (~/.claude/agents/),
+  later promotions skip the hooks too. --deploy covers only the definitions its
+  own branch changes. The hold ends when the approved definition is deployed.
 
 Risk patterns (warn unless --yes-risk):
   .env / .env.* , *.key , id_rsa* , *.log , .DS_Store , files > 1 MB
@@ -258,8 +266,8 @@ RISKS="$(scan_risks)"
 
 ROSTER="${AGENT_PROMOTE_ROSTER:-$HOME/.config/cmux/orch-roster.md}"
 
-# Prints "<path> (last evaluate: <verdict>, <ref>)" for each changed agent
-# definition that the agent roster has evaluated.
+# Reads paths on stdin; prints "  - <path> (last evaluate: <verdict>, <ref>)"
+# for each agent definition that the agent roster has evaluated.
 under_evaluation() {
   local f name last
   [[ -f "$ROSTER" ]] || return 0
@@ -272,13 +280,30 @@ under_evaluation() {
       NF >= 5 && c[2] == n && c[3] == "evaluate" { v = c[4]; sub(/ .*/, "", v); r = c[5] }
       END { if (v != "") print v ", " r }' "$ROSTER")
     [[ -n "$last" ]] && printf '  - %s (last evaluate: %s)\n' "$f" "$last"
-  done <<< "$CHANGED_FILES"
+  done
   return 0
 }
 
+# Agent definitions already in the base tree, not changed by this branch, that
+# differ from their deployed copy: an earlier promotion held them back, and
+# hooks that deploy the whole tree would deploy them now.
+undeployed_in_base() {
+  local f
+  for f in "$BASE_REPO"/agents/*.md; do
+    [[ -f "$f" ]] || continue
+    cmp -s "$f" "$HOME/.claude/agents/${f##*/}" && continue
+    f="agents/${f##*/}"
+    grep -Fxq -- "$f" <<< "$CHANGED_FILES" || printf '%s\n' "$f"
+  done
+}
+
 EVALUATED=""
+HELD_EARLIER=""
 if (( NO_DEPLOY == 0 )); then
-  EVALUATED="$(under_evaluation)"
+  EVALUATED="$(under_evaluation <<< "$CHANGED_FILES")"
+  # Not a pipe: without a roster the reader returns at once (SIGPIPE, pipefail).
+  HELD_EARLIER="$(undeployed_in_base)"
+  HELD_EARLIER="$(under_evaluation <<< "$HELD_EARLIER")"
 fi
 
 # --- Derive commit message --------------------------------------------------
@@ -360,12 +385,20 @@ if [[ -n "$EVALUATED" ]]; then
   echo ""
   echo "Agent definitions under evaluation (roster: ${ROSTER}):"
   printf '%s\n' "$EVALUATED"
-  if (( FORCE_DEPLOY )); then
+  if (( FORCE_DEPLOY )) && [[ -z "$HELD_EARLIER" ]]; then
     echo "  --deploy given: post-merge hooks will run (the user approved this deployment)"
   else
     echo "  post-merge hooks will be skipped (no deploy by default); pass --deploy only after approve and the user's OK"
     NO_DEPLOY=1
   fi
+fi
+
+if [[ -n "$HELD_EARLIER" ]]; then
+  echo ""
+  echo "Agent definitions still held back from an earlier promotion (base tree differs from ~/.claude/agents/):"
+  printf '%s\n' "$HELD_EARLIER"
+  echo "  post-merge hooks will be skipped, also with --deploy: they would deploy these too"
+  NO_DEPLOY=1
 fi
 
 if [[ -n "$RISKS" ]]; then
@@ -490,7 +523,11 @@ echo "  base branch:   ${BASE_BRANCH}"
 echo "  new commit:    ${NEW_SHA}"
 echo "  files merged:  ${CHANGED_FILE_COUNT}"
 echo "  wips squashed: ${WIP_COUNT}"
-if [[ -n "$EVALUATED" ]] && (( NO_DEPLOY )); then
+if [[ -n "$HELD_EARLIER" ]]; then
+  info "Deploy skipped: agent definitions from an earlier promotion are still held back:"
+  printf '%s\n' "$HELD_EARLIER"
+  info "Deploy after their scenes pass and the user's OK. If this change cannot wait, deploy its files alone."
+elif [[ -n "$EVALUATED" ]] && (( NO_DEPLOY )); then
   info "Deploy skipped: an agent definition under evaluation changed. Deploy after its scenes pass and the user's OK."
 elif (( NO_DEPLOY )); then
   info "Deploy skipped (--no-deploy). Run deployment after approval."

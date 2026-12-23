@@ -129,6 +129,50 @@ HOOK
   [ "$(cat "$HOME/deploy-log")" = "1" ]
 }
 
+# promote_agent_file <base> <slug> <path> <content> [flags...]
+promote_agent_file() {
+  local base="$1" slug="$2" path="$3" content="$4" wt
+  shift 4
+  wt="$(add_worker_branch "$base" "$slug")"
+  mkdir -p "$(dirname "$wt/$path")" && echo "$content" >"$wt/$path"
+  git -C "$wt" add -A && git -C "$wt" commit -q -m "feat: $slug"
+  run bash "$SCRIPT" "$slug" --yes "$@"
+  [ "$status" -eq 0 ]
+}
+
+@test "a held-back agent definition stays undeployed through later promotions until it is deployed" {
+  base="$(make_base_repo)"
+  export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
+  printf '%s\n' '- 12-02 | tidy | evaluate | revise · hire 2 | ref:eval-2' \
+    '- 12-02 | other | evaluate | approve · hire 5 | ref:eval-3' >"$AGENT_PROMOTE_ROSTER"
+  # A post-merge hook that deploys the whole tree, as a persona repo's does.
+  deployed="$HOME/.claude/agents"
+  mkdir -p "$deployed" "$TEST_ROOT/hooks"
+  printf '%s\n' '#!/bin/sh' 'echo run >> "$HOME/deploy-log"' \
+    'cp agents/*.md "$HOME/.claude/agents/"' >"$TEST_ROOT/hooks/post-merge"
+  chmod +x "$TEST_ROOT/hooks/post-merge"
+  git -C "$base" config core.hooksPath "$TEST_ROOT/hooks"
+  cd "$base"
+
+  promote_agent_file "$base" a agents/tidy.md draft
+  [ ! -e "$deployed/tidy.md" ]
+  # An unrelated branch: tidy.md stays held back, and the output says why.
+  promote_agent_file "$base" b notes.txt unrelated
+  [ ! -e "$deployed/tidy.md" ]
+  [[ "$output" == *"still held back"*"agents/tidy.md (last evaluate: revise, ref:eval-2)"* ]] || false
+  # --deploy for another definition is no approval for tidy.md.
+  promote_agent_file "$base" c agents/other.md approved --deploy
+  [ ! -e "$deployed/tidy.md" ]
+  [[ "$output" != *"hooks will run"* ]] || false
+  [ ! -e "$HOME/deploy-log" ]
+
+  # Gate passed: the approved definitions are deployed, later promotions deploy again.
+  cp agents/*.md "$deployed/"
+  promote_agent_file "$base" d notes.txt again
+  [ "$(cat "$HOME/deploy-log")" = run ]
+  [[ "$output" != *"held back"* ]] || false
+}
+
 @test "an agent definition never evaluated, or no roster, deploys as before" {
   base="$(make_base_repo)"
   export AGENT_PROMOTE_ROSTER="$TEST_ROOT/roster.md"
