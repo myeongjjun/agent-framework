@@ -4,6 +4,7 @@ Pure functions plus an incremental transcript reader. `cmux/brief` gathers the l
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -138,6 +139,11 @@ def segments(ev: list[tuple[float, str]], start: float, end: float, last: str) -
     return [[round(a), round(b), k] for a, b, k in out]
 
 
+def signal_id(q: dict) -> str:
+    """What makes a must-see row "the same row": its decision record, else the pane and the words of its question."""
+    return q.get("id") or hashlib.sha256(f"{q.get('panel')}\0{q['question']}".encode()).hexdigest()[:12]
+
+
 def short(title: str) -> str:
     return re.sub(r"\s*(브리프( 작업)?|작업)$", "", title or "").strip() or "이름 없음"
 
@@ -171,14 +177,15 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
         working = x["state"] == "working"
         qs = asked.pop(x["panel"].lower(), [])
         if not qs and x.get("question") and not working:
-            qs = [{"question": x["question"], "created": ev[-1][0] if ev else now}]
+            qs = [{"question": x["question"], "panel": x["panel"], "created": ev[-1][0] if ev else now}]
         level, why, q = top(qs) if qs else (LATER, "", None)
         waits = bool(q) and not (working and level == LATER)
         kind = "work" if working else "user" if waits else "agent" if x.get("who") == "desk" else "open"
         seg = segments(ev, start, now, kind)
         row = {"panel": x["panel"], "title": short(x["title"]), "agent": x.get("agent"), "seg": seg,
                "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60),
-               "text": q["question"] if q else x.get("recap") or "", "more": max(0, len(qs) - 1)}
+               "text": q["question"] if q else x.get("recap") or "", "more": max(0, len(qs) - 1),
+               "ids": [signal_id(r) for r in qs if urgency(r["question"])[0] < LATER and not r.get("answered_at")]}
         if waits:
             wait.append({**row, "level": level, "why": why, "since": q["created"], "due": q.get("due") or "",
                          "answered": q.get("answered_at") or ""})
@@ -189,7 +196,7 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
     loose = []
     for q in (q for qs in asked.values() for q in qs):  # no open session holds these: the desk does
         level, why = urgency(q["question"])
-        row = {"panel": desk, "title": q["question"], "text": NO_SESSION[bool(q.get("card"))], "level": level, "why": why, "more": 0,
+        row = {"panel": desk, "title": q["question"], "text": NO_SESSION[bool(q.get("card"))], "level": level, "why": why, "more": 0, "ids": [signal_id(q)] if level < LATER else [],
                "since": q["created"], "due": q.get("due") or "", "answered": "", "loose": True,
                "seg": [[round(max(start, q["created"])), round(now), "user"]]}
         (wait if level < LATER else loose).append(row)
@@ -205,6 +212,18 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
             "loose": sorted(loose, key=order), "done": sorted(done, key=lambda r: r["from"])}
 
 
+def raises(rows: list[dict]) -> dict[str, list[int]]:
+    """Per day: [times the window came up by itself, how many of those led to a jump from one of their rows in an hour]."""
+    days: dict[str, list[int]] = {}
+    for r in rows:
+        if r["what"] == "raise":
+            hit = any(g["what"] == "go" and 0 <= g["at"] - r["at"] <= 3600 and set(g.get("ids") or []) & set(r["ids"]) for g in rows)
+            n = days.setdefault(datetime.fromtimestamp(r["at"]).strftime("%Y-%m-%d"), [0, 0])
+            n[0] += 1
+            n[1] += hit
+    return days
+
+
 def usage(path: str) -> str:
     """Opens, returns and jumps per day. An open by an agent's command is counted apart."""
     days: dict[str, dict[str, int]] = {}
@@ -212,6 +231,7 @@ def usage(path: str) -> str:
         lines = open(path, encoding="utf-8").read().splitlines()
     except OSError:
         lines = []
+    rows = []
     for line in lines:
         try:
             r = json.loads(line)
@@ -219,7 +239,9 @@ def usage(path: str) -> str:
             key = "agent" if r["what"] == "open" and r.get("by") == "agent" else r["what"]
         except (ValueError, KeyError, TypeError):
             continue
+        rows.append(r)
         days.setdefault(day, {}).setdefault(key, 0)
         days[day][key] += 1
+    up = raises(rows)
     return "\n".join(f"{d}  열기 {c.get('open', 0)} · 에이전트가 열어 줌 {c.get('agent', 0)} · 다시 봄 {c.get('look', 0)}"
-                     f" · pane 으로 감 {c.get('go', 0)}" for d, c in sorted(days.items())) or "기록 없음"
+                     f" · pane 으로 감 {c.get('go', 0)} · 저절로 뜸 {up.get(d, [0, 0])[0]}, 그중 눌러 감 {up.get(d, [0, 0])[1]}" for d, c in sorted(days.items())) or "기록 없음"

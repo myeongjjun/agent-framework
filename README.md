@@ -127,8 +127,9 @@ first, with the rule that put it there), what is working, and what finished. Eac
 button that goes to its cmux pane, and the page refreshes by itself. On macOS with `swiftc` it opens
 as a small app that the command builds in `~/Applications/`: the Dock icon carries the must-see
 count, and ⌥⌘O shows and hides the window while the app runs (`BRIEF_TIMELINE_KEY` in `local.env`
-picks another letter). Inside cmux, the 타임라인 button of the Sessions panel or `/timeline` in
-the desk opens it. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
+picks another letter). Inside cmux, the 타임라인 button of the desk band or the Sessions panel, or
+`/timeline` in the desk, opens it. A new must-see row brings the window up once; while the user types, the
+Dock icon bounces instead and the window waits for a pause. The page's checkbox turns that off. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
 ends the server. When the app starts the server, cmux must accept commands from outside its panes
 (`socketControlMode`: `automation`).
 

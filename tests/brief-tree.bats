@@ -210,6 +210,14 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   other=$(get -X POST -H 'Origin: http://example.com' -d '{"panel":"aaaa-panel"}' -w ' %{http_code}' "$u/go")
   rebind=$(get -H 'Host: example.com' -w ' %{http_code}' "$u/data")
   get -X POST -d '{"what":"open"}' "$u/seen"   # the page the agent just opened: not the user's
+  # What was there at the start is no signal. A new must-see question is one, until the app says it was shown.
+  sig0=$(get "$u/signal")
+  CMUX_PANEL_ID=$C python3 "$BRIEF" ask "승인을 게시할까요?" --option yes --option no --recommendation yes
+  for i in $(seq 120); do sig1=$(get "$u/signal"); [[ "$sig1" == *'"id"'* ]] && break; sleep 0.1; done
+  id=$(echo "$sig1" | q 'd["new"][0]["id"]')
+  get -X POST -d "{\"ids\":[\"$id\"],\"raised\":true}" "$u/shown"; get -X POST -d "{\"panel\":\"cccc-panel\",\"ids\":[\"$id\"]}" "$u/go"
+  get -X POST -d '{"on":false}' "$u/auto"
+  sig2=$(get "$u/signal"); data2=$(get "$u/data")
   usage=$(python3 "$BRIEF" timeline --usage)
   run python3 "$BRIEF" timeline --stop
   sleep 0.3
@@ -222,7 +230,11 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$stranger" = "열린 세션이 아님 400" ]
   [ "$other" = "forbidden 403" ]
   [ "$rebind" = "forbidden 403" ]
-  [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 1"* ]] || false
+  [ "$(echo "$sig0" | q 'd["auto"], d["hot"], d["new"]')" = "True 1 []" ]
+  [ "$(echo "$sig1" | q '[r["title"] for r in d["new"]]')" = "['Tool worker']" ]
+  [ "$(echo "$sig2" | q 'd["auto"], d["hot"], d["new"]')" = "False 2 []" ]
+  [ "$(echo "$data2" | q 'd["auto"], d["fresh"]')" = "False ['$id']" ]
+  [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 2 · 저절로 뜸 1, 그중 눌러 감 1"* ]] || false
 }
 
 @test "timeline: the Sessions panel has the button only when the app is there" {

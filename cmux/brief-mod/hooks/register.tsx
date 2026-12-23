@@ -111,10 +111,9 @@ export function parseAsks(value: unknown): AskRow[] | null {
 // 띠의 글자 키는 띠에 포커스가 있을 때만 눌린다(ctrl+x tab 이나 클릭; 프롬프트에서 치면 글자로 입력된다).
 // 그래서 띠는 누르는 법을 함께 보인다. pane 이동은 프롬프트에서 /go N 으로도 된다.
 // g 는 세션 pane 으로 가고, 선반 카드의 결정이면 그 카드의 세션을 다시 열고(이미 열려 있으면 그대로) 그리로 간다.
-export function keysHint(dec: Decision, open: number, panel = '', card = ''): string {
-  const keys = [...'abcdefg'.slice(0, dec.options.length), ...(panel || card ? ['g'] : []), ...(open > 1 ? ['n'] : [])]
-  if (keys.length === 0) return ''
-  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${panel && dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
+export function keysHint(dec: Decision | null, open: number, panel = '', card = ''): string {
+  const keys = [...'abcdefg'.slice(0, dec?.options.length ?? 0), ...(panel || card ? ['g'] : []), ...(open > 1 ? ['n'] : []), 't']
+  return `키: ctrl+x tab 뒤 ${keys.join('·')} (Esc 로 프롬프트)${panel && dec && dec.n > 0 ? ` · 프롬프트에서는 /go ${dec.n}` : ''}`
 }
 
 // 패널의 숫자 키도 같다: 패널에 포커스가 있을 때만 눌린다(클릭이나 ctrl+x tab). 프롬프트에서는 /go N.
@@ -588,14 +587,13 @@ export const register: Register = on => {
             {dec.options.length === 0 && dec.late ? <Text dimColor wrap="wrap">{`미루면: ${dec.late}`}</Text> : null}
           </Box>
         )}
-        {dec && (panel || card || open.length > 1) && (
-          <Box flexDirection="row" columnGap={2}>
-            {panel && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', panel])}>pane 으로</Button>}
-            {card && <Button key="band-open" plain dimColor hotkey="g" onPress={() => void openCard($, card)}>pane 으로 (카드 다시 엶)</Button>}
-            {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
-          </Box>
-        )}
-        {dec && keysHint(dec, open.length, panel, card) && <Text dimColor wrap="truncate-end">{keysHint(dec, open.length, panel, card)}</Text>}
+        <Box flexDirection="row" columnGap={2}>
+          {panel && <Button key="band-go" plain dimColor hotkey="g" onPress={() => void press($, ['go', panel])}>pane 으로</Button>}
+          {card && <Button key="band-open" plain dimColor hotkey="g" onPress={() => void openCard($, card)}>pane 으로 (카드 다시 엶)</Button>}
+          {open.length > 1 && <Button key="band-next" plain dimColor hotkey="n" onPress={() => void update($, pick, v => v + 1)}>다음</Button>}
+          <Button key="band-timeline" plain dimColor hotkey="t" onPress={() => void press($, ['timeline', '--by-user'])}>타임라인</Button>
+        </Box>
+        <Text dimColor wrap="truncate-end">{keysHint(dec, open.length, panel, card)}</Text>
       </Box>
     )
   })

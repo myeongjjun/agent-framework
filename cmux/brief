@@ -27,7 +27,9 @@
                             앱은 ~/Applications/Brief Timeline.app 에 스스로 만든다(swiftc). Dock 아이콘에 먼저 볼 것의 수가 붙고,
                             떠 있는 동안 ⌥⌘O 로 어디서나 켜고 끈다(글쇠: local.env 의 BRIEF_TIMELINE_KEY, 영문 한 글자).
                             swiftc 가 없거나 --web 이면 브라우저로 연다.
-                            cmux 안에서는 Sessions 패널의 '타임라인' 단추(앱을 만든 뒤 생김)나 데스크의 /timeline 으로 연다.
+                            cmux 안에서는 데스크 띠와 Sessions 패널의 '타임라인' 단추, 데스크의 /timeline 으로 연다.
+                            먼저 볼 것에 새 줄이 생기면 앱이 한 번 스스로 앞으로 나온다. 글을 치는 중이면 Dock 숫자와 튀는
+                            아이콘으로 대신하고 손이 멈추면 나온다. 끄는 곳: 화면 위의 '신호가 오면 저절로 뜸'.
                             --stop 은 서버를 끄고, --usage 는 날마다 연 횟수와 pane 으로 간 횟수를 낸다.
                             포트는 local.env 의 BRIEF_TIMELINE_PORT(기본 18765).
   brief decided "<정한 것>" [--said "<사용자의 말>"] [--kind K] [--area A] [--asked]
@@ -7462,6 +7464,7 @@ def task_module():
 
 TIMELINE_STATE = os.path.join(HOME, ".cache/cmux/brief-timeline.json")  # 떠 있는 서버 {pid, url, code}
 TIMELINE_SAVED = os.path.join(HOME, ".cache/cmux/brief-timeline-data.json")  # 마지막 화면: 새 서버가 바로 보여 줄 것
+TIMELINE_SIGNAL = os.path.join(HOME, ".cache/cmux/brief-timeline-signal.json")  # {auto: 저절로 뜰지, seen: 이미 알린 줄}
 TIMELINE_USAGE = os.environ.get("BRIEF_TIMELINE_USAGE", os.path.join(HOME, ".local/share/cmux/timeline-usage.jsonl"))
 
 
@@ -7593,24 +7596,57 @@ def timeline_serve(port):
         json.loads(saved)
     except (OSError, ValueError):
         saved = b"null"
-    box = {"json": saved, "asked": time.time()}
+    try:
+        sig = json.load(open(TIMELINE_SIGNAL))
+        sig = {"auto": bool(sig["auto"]), "seen": list(sig["seen"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        sig = {"auto": True, "seen": None}  # seen 이 None 이면 처음: 지금 있는 줄은 새 신호가 아니다
+    lock = threading.Lock()
+    box = {"json": saved, "asked": time.time(), "signal": time.time(), "new": [], "hot": 0, "marked": {}}
     wake, reader, code = threading.Event(), timeline_module().Reader(), timeline_code()
+
+    def save_signal():
+        with open(TIMELINE_SIGNAL + ".tmp", "w") as f:
+            json.dump(sig, f)
+        os.replace(TIMELINE_SIGNAL + ".tmp", TIMELINE_SIGNAL)
+
+    def signals(data):
+        """먼저 볼 것에 처음 나타난 줄. 앱이 보여 줬다고 알리기 전까지 남는다. 사라진 줄은 신호에서 빠진다."""
+        with lock:
+            hot = [(i, r) for r in data["wait"] for i in r["ids"]]
+            if sig["seen"] is None:
+                sig["seen"] = [i for i, _ in hot]
+                save_signal()
+            box["hot"] = sum(r["level"] < 2 for r in data["wait"])
+            box["new"] = [{"id": i, "title": r["title"], "why": r["why"]} for i, r in hot if i not in sig["seen"]]
+
+    def changed():
+        try:
+            return os.stat(DECISIONS).st_mtime_ns
+        except OSError:
+            return 0
 
     def loop():
         while True:
+            seen_at = changed()
             try:
-                box["json"] = json.dumps(timeline_data(reader), ensure_ascii=False).encode()
+                data = timeline_data(reader)
+                signals(data)
+                box["json"] = json.dumps(data, ensure_ascii=False).encode()
                 with open(TIMELINE_SAVED + ".tmp", "wb") as f:
                     f.write(box["json"])
                 os.replace(TIMELINE_SAVED + ".tmp", TIMELINE_SAVED)
             except (Exception, SystemExit) as e:  # 한 번 못 읽어도 지난 화면을 두고 산다(화면이 기준 시각을 보인다)
                 print(f"timeline: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             time.sleep(5)
-            while time.time() - box["asked"] > 20:  # 아무도 안 보면 쉰다
-                if time.time() - box["asked"] > idle:
+            built = time.time()
+            while time.time() - box["asked"] > 20:  # 보는 창이 없다. 앱이 신호만 물으면 결정 기록이 바뀔 때나 30초마다 만든다
+                if time.time() - max(box["asked"], box["signal"]) > idle:
                     os._exit(0)
+                if time.time() - box["signal"] < 30 and (changed() != seen_at or time.time() - built > 30):
+                    break
                 wake.clear()
-                wake.wait(60)
+                wake.wait(2)
 
     def note(what, **more):
         os.makedirs(os.path.dirname(TIMELINE_USAGE), exist_ok=True)
@@ -7638,11 +7674,19 @@ def timeline_serve(port):
                 return self.reply(b"forbidden", 403)
             if path == "/alive":
                 return self.reply(code.encode())
+            if path == "/signal":  # 앱이 몇 초마다 묻는다
+                box["signal"] = time.time()
+                with lock:
+                    return self.reply(json.dumps({"auto": sig["auto"], "hot": box["hot"], "new": box["new"]}, ensure_ascii=False).encode(),
+                                      ctype="application/json; charset=utf-8")
             if path not in ("/", "/data"):
                 return self.reply(b"not found", 404)
             box["asked"] = time.time()
             wake.set()
             if path == "/data":
+                marks = json.dumps({"auto": sig["auto"], "fresh": [i for i, t in list(box["marked"].items()) if time.time() - t < 600]})
+                if box["json"].startswith(b"{"):
+                    return self.reply(marks[:-1].encode() + b", " + box["json"][1:], ctype="application/json; charset=utf-8")
                 return self.reply(box["json"], ctype="application/json; charset=utf-8")
             with open(os.path.join(OFFICE, "timeline.html"), "rb") as f:
                 page = f.read()
@@ -7664,11 +7708,27 @@ def timeline_serve(port):
                 elif time.time() - box.get("agent", 0) > 15:
                     note(req["what"], by="user")
                 return self.reply(b"ok")
+            if self.path == "/auto":
+                with lock:
+                    sig["auto"] = req.get("on") is True
+                    save_signal()
+                return self.reply(b"ok")
+            ids = [i for i in req.get("ids") or [] if isinstance(i, str)][:50] if isinstance(req.get("ids"), list) else []
+            if self.path == "/shown":  # 앱이 새 줄을 보였다. raised: 저절로 앞으로 나왔다
+                with lock:
+                    ids = [i for i in ids if i in {n["id"] for n in box["new"]}]
+                    sig["seen"] = (sig["seen"] or [])[-500:] + ids
+                    box["new"] = [n for n in box["new"] if n["id"] not in ids]
+                    box["marked"].update(dict.fromkeys(ids, time.time()))
+                    save_signal()
+                if ids and req.get("raised") is True:
+                    note("raise", ids=ids)
+                return self.reply(b"ok")
             if self.path != "/go":
                 return self.reply(b"not found", 404)
             panel = req.get("panel")
             err = go_panel(panel) if isinstance(panel, str) else "panel 없음"
-            note("go" if not err else "go_failed", panel=str(panel)[:64])
+            note("go" if not err else "go_failed", panel=str(panel)[:64], ids=ids)
             self.reply((err or "ok").encode(), 400 if err else 200)
 
         def log_message(self, *a):

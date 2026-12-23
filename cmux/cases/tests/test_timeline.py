@@ -69,6 +69,7 @@ def test_build_puts_must_see_first_and_keeps_all_work() -> None:
         [{"title": "old", "at": NOON - 100, "path": "gone"}],
         lambda path, since: [] if path == "gone" else [(NOON - 7200, "a"), (NOON - 7000, "a")], "DESK")
     assert [(r["title"], r["level"]) for r in d["wait"]] == [("P2", 0), ("승인을 게시할까요?", 1), ("P1", 2), ("P5", 2)]
+    assert [len(r["ids"]) for r in d["wait"]] == [1, 1, 0, 0]  # only must-see questions are signals
     assert d["wait"][0]["more"] == 1 and d["wait"][1]["panel"] == "DESK"
     assert [r["title"] for r in d["work"]] == ["P3", "P6"]  # a small question does not take a working session out of the work
     assert [r["title"] for r in d["rest"]] == ["P4"]
@@ -81,4 +82,11 @@ def test_usage_counts_the_user_apart_from_agents(tmp_path: Path) -> None:
     f = tmp_path / "u.jsonl"
     f.write_text("".join(json.dumps({"at": NOON, **r}) + "\n" for r in (
         {"what": "open", "by": "user"}, {"what": "open", "by": "agent"}, {"what": "look"}, {"what": "go"}, {"what": "go"})))
-    assert tl.usage(str(f)) == "2037-11-23  열기 1 · 에이전트가 열어 줌 1 · 다시 봄 1 · pane 으로 감 2"
+    assert tl.usage(str(f)) == "2037-11-23  열기 1 · 에이전트가 열어 줌 1 · 다시 봄 1 · pane 으로 감 2 · 저절로 뜸 0, 그중 눌러 감 0"
+
+
+def test_a_raise_counts_as_used_only_by_a_jump_from_its_own_row_within_the_hour() -> None:
+    rows = [{"at": NOON, "what": "raise", "ids": ["a1"]}, {"at": NOON + 5, "what": "go", "ids": ["a2"]},
+            {"at": NOON + 10, "what": "raise", "ids": ["a3", "a4"]}, {"at": NOON + 60, "what": "go", "ids": ["a4"]},
+            {"at": NOON + 9000, "what": "go", "ids": ["a1"]}]
+    assert tl.raises(rows) == {"2037-11-23": [2, 1]}

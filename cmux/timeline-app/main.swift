@@ -10,6 +10,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
     let web = WKWebView(frame: .zero)
     var window: NSWindow!
     var shown = ""  // "<url> <code>" of the loaded page
+    var bounced = false  // the Dock icon bounced for the rows that wait now
     var back: NSRunningApplication?  // where the user was when the hotkey opened the window
 
     func applicationDidFinishLaunching(_ note: Notification) {
@@ -26,7 +27,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         NSApp.applicationIconImage = icon()
         menu()
         hotkey()
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.badge() }
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.signal() }
         show()
     }
 
@@ -73,13 +74,37 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         }
     }
 
+    func request(_ path: String, _ body: [String: Any]? = nil, then: @escaping (Data) -> Void = { _ in }) {
+        guard let first = shown.split(separator: " ").first, let url = URL(string: String(first) + path) else { return }
+        var r = URLRequest(url: url, timeoutInterval: 3)
+        if let body { r.httpMethod = "POST"; r.httpBody = try? JSONSerialization.data(withJSONObject: body) }
+        URLSession.shared.dataTask(with: r) { data, _, _ in if let data { DispatchQueue.main.async { then(data) } } }.resume()
+    }
+
+    /// A new must-see row brings the window up once. While the user types, the Dock icon bounces instead, and the window
+    /// waits for a pause: seconds since the last key press is a number any app may read, no key and no permission.
+    func signal() {
+        request("signal") { data in
+            guard let said = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = said["new"] as? [[String: Any]] else { return }
+            let hot = said["hot"] as? Int ?? 0
+            NSApp.dockTile.badgeLabel = hot > 0 ? String(hot) : nil
+            let ids = rows.compactMap { $0["id"] as? String }
+            if ids.isEmpty { self.bounced = false; return }
+            if NSApp.isActive && self.window.isVisible { self.request("shown", ["ids": ids]); return }
+            guard said["auto"] as? Bool == true else { return }
+            if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) < 8 {
+                if !self.bounced { NSApp.requestUserAttention(.informationalRequest); self.bounced = true }
+                return
+            }
+            self.request("shown", ["ids": ids, "raised": true])
+            self.show()
+            self.web.evaluateJavaScript("scrollTo(0,0);pull()")
+        }
+    }
+
     func webView(_ web: WKWebView, didFailProvisionalNavigation nav: WKNavigation!, withError error: Error) { shown = "" }
     func webViewWebContentProcessDidTerminate(_ web: WKWebView) { shown = ""; ensure() }
-
-    func badge() {  // the page puts "(n)" in its title
-        let n = (web.title ?? "").split(separator: ")").first.map { $0.dropFirst() }.map(String.init) ?? ""
-        NSApp.dockTile.badgeLabel = (web.title ?? "").hasPrefix("(") ? n : nil
-    }
 
     func icon() -> NSImage {
         NSImage(size: NSSize(width: 512, height: 512), flipped: true) { _ in

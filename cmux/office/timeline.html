@@ -3,7 +3,7 @@
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#191919;--ink:#efefef;--sub:#a2a2a2;--line:#333;--work:#338ced;--user:#e76624;--agent:#00a888;--open:#3b3b39;--done:#6d6d69;--hot:#dc4a49}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 -apple-system,"Apple SD Gothic Neo",sans-serif}main{max-width:1280px;margin:auto;padding:24px 20px 60px;overflow-x:auto}
 header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:22px;margin:0}h2{font-size:15px;margin:22px 0 4px}h2 small{font-weight:400;color:var(--sub)}
-.k{background:var(--hot);color:#fff;border-radius:4px;padding:2px 8px}.k.none{background:none;color:var(--sub);padding:0}#at{margin-left:auto;color:var(--sub);font-size:12px}#at.off{color:var(--hot);font-weight:600}
+.k{background:var(--hot);color:#fff;border-radius:4px;padding:2px 8px}.k.none{background:none;color:var(--sub);padding:0}#au{margin-left:auto;color:var(--sub);font-size:12px;cursor:pointer}#au input{vertical-align:-2px;margin:0 5px 0 0}.new{background:var(--user);color:#191919;font-size:11px;font-weight:600;border-radius:3px;padding:1px 5px;margin-right:6px}#at{color:var(--sub);font-size:12px}#at.off{color:var(--hot);font-weight:600}
 .key{margin:12px 0 6px;font-size:12px;color:var(--sub)}.key span{margin-right:16px}.key i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:5px;vertical-align:-2px}
 .work{background:var(--work)}.user{background:var(--user)}.agent{background:var(--agent)}.open{background:var(--open)}.done{background:var(--done)}
 .r,.hd{display:grid;grid-template-columns:minmax(280px,360px) minmax(300px,1fr) 84px 116px;gap:14px;align-items:center;min-width:820px}.r{padding:6px 0;border-top:1px solid var(--line)}
@@ -13,7 +13,7 @@ header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:22
 .l0,.l1{box-shadow:inset 4px 0 0 var(--user)}.l0{box-shadow:inset 4px 0 0 var(--hot)}.l0 .n,.l1 .n{padding-left:12px}.l2 .bar{opacity:.6}.l2 b,.d b{font-weight:400}.d{padding:3px 0}
 .a{text-align:right;font-size:12px;font-variant-numeric:tabular-nums}button{font:inherit;font-size:13px;padding:4px 8px;border:1px solid var(--sub);background:none;color:inherit;border-radius:5px;cursor:pointer}button:hover{border-color:var(--ink)}button:focus-visible,summary:focus-visible{outline:2px solid var(--work)}
 summary{cursor:pointer;color:var(--sub);margin:12px 0}.empty{color:var(--sub);margin:4px 0}#m{position:fixed;bottom:16px;left:20px;background:var(--ink);color:var(--bg);padding:8px 12px;border-radius:5px}</style>
-<main><header><h1>오늘의 일</h1><span id="sum"></span><span id="at" role="status"></span></header>
+<main><header><h1>오늘의 일</h1><span id="sum"></span><label id="au"><input type="checkbox" id="auto">신호가 오면 저절로 뜸</label><span id="at" role="status"></span></header>
 <div class="key"><span><i class="work"></i>일함</span><span><i class="user"></i>나를 기다림</span><span><i class="agent"></i>데스크·다른 세션을 기다림</span><span><i class="open"></i>열려만 있음</span><span><i class="done"></i>끝난 일</span></div>
 <div class="hd"><div id="ax"></div></div><div id="open"></div>
 <h2>오늘 끝남 <small id="dn"></small></h2><div class="r"><div class="n"><i>막대 하나가 일 하나. 올리면 이름이 보임</i></div><div id="strip"></div></div>
@@ -27,13 +27,14 @@ const X=t=>(Math.min(Math.max(t,D.start),D.now)-D.start)/(D.now-D.start)*100;
 const age=t=>{const h=(D.now-t)/3600;return h>=24?Math.floor(h/24)+"일째":h>=1?Math.floor(h)+"시간째":Math.max(0,Math.round(h*60))+"분째"};
 const u=(a,b,c,t,min=.15)=>`<u class="${c}" style="left:${X(a).toFixed(2)}%;width:${Math.max(min,X(b)-X(a)).toFixed(2)}%" title="${E(t)}"></u>`;
 const bar=r=>[...r.seg].sort((a,b)=>(a[2]=="work")-(b[2]=="work")).map(([a,b,k])=>u(a,b,k,`${r.title} · ${KO[k]} ${hm(a)}~${hm(b)}`,k=="work"?.35:.1)).join("");
-const row=(r,cls,sub,right,btn)=>`<div class="r ${cls}"><div class="n"><b title="${E(r.title)}">${E(r.title)}${r.more?` <small>외 질문 ${r.more}</small>`:""}</b>${sub}</div><div class="bar">${bar(r)}</div><div class="a">${right}</div>${btn}</div>`;
-const go=r=>r.panel?`<button data-p="${E(r.panel)}">${r.loose?"데스크에 답하기":"가기"}</button>`:"<span></span>";
+const row=(r,cls,sub,right,btn)=>`<div class="r ${cls}"><div class="n"><b title="${E(r.title)}">${(r.ids||[]).some(i=>(D.fresh||[]).includes(i))?`<span class="new">새로</span>`:""}${E(r.title)}${r.more?` <small>외 질문 ${r.more}</small>`:""}</b>${sub}</div><div class="bar">${bar(r)}</div><div class="a">${right}</div>${btn}</div>`;
+const go=r=>r.panel?`<button data-p="${E(r.panel)}" data-i="${E((r.ids||[]).join(" "))}">${r.loose?"데스크에 답하기":"가기"}</button>`:"<span></span>";
 const LV=["지금","오늘 안"];
 const wait=r=>row(r,"l"+r.level,(r.level<2?`<em>${LV[r.level]}: ${E(r.why)}</em>`:"")+`<i title="${E(r.text)}">${r.answered?`${E(r.answered)} 에 답함, 질문은 아직 열림 · `:""}${E(r.text)}</i>`,age(r.since),go(r));
 const other=r=>row(r,"",`<i title="${E(r.text)}">${E(r.text)}</i>`,r.worked+"분 일함",go(r));
 const block=(h,rs,f,none)=>rs.length||none?`<h2>${h} <small>${rs.length}</small></h2>`+(rs.map(f).join("")||`<p class="empty">${none}</p>`):"";
 function draw(){
+  if("auto" in D)$("auto").checked=D.auto;
   const hot=D.wait.filter(r=>r.level<2).length;
   $("sum").innerHTML=`<span class="k${hot?"":" none"}">먼저 볼 것 ${hot}</span> 나를 기다림 ${D.wait.length} · 진행 중 ${D.work.length} · 쉬는 중 ${D.rest.length} · 오늘 끝남 ${D.done.length}`;
   document.title=(hot?`(${hot}) `:"")+"오늘의 일";
@@ -53,7 +54,8 @@ async function pull(){
 const post=(p,b)=>fetch(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
 const say=t=>{const m=$("m");m.textContent=t;m.hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>m.hidden=true,4000)};
 document.addEventListener("click",async e=>{const b=e.target.closest("button[data-p]");if(!b)return;
-  try{const r=await post("go",{panel:b.dataset.p});say(r.ok?"cmux 에서 그 pane 을 열었습니다":"가지 못함: "+await r.text())}catch(x){say("서버가 꺼져 있습니다")}});
+  try{const r=await post("go",{panel:b.dataset.p,ids:b.dataset.i.split(" ").filter(Boolean)});say(r.ok?"cmux 에서 그 pane 을 열었습니다":"가지 못함: "+await r.text())}catch(x){say("서버가 꺼져 있습니다")}});
+$("auto").addEventListener("change",e=>post("auto",{on:e.target.checked}).catch(()=>say("서버가 꺼져 있습니다")));
 if(FIRST){D=FIRST;draw()}status();
 let away=0;post("seen",{what:"open"}).catch(()=>{});
 document.addEventListener("visibilitychange",()=>{if(document.hidden){away=Date.now();return}pull();if(away&&Date.now()-away>60000)post("seen",{what:"look"}).catch(()=>{})});
