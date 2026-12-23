@@ -195,7 +195,7 @@ def trace_errors(root: Path):
 def lang_errors(path: Path):
     """Yield (line, text) for prose blocks with Hangul outside the allowed places.
 
-    Allowed: front matter, code, quoted text, Output/Example/Trigger sections,
+    Allowed: front matter, code, quoted text, Output/Example/Trigger/Evidence quotes sections,
     and a Korean term glossed in English, e.g. **정체됨 (stale)**.
     """
     for start, text, exempt in md_blocks(path):
@@ -227,7 +227,7 @@ def main(argv: list[str]) -> int:
             return 2
         for f in argv[1:]:
             findings += [{"loc": f"{f}:{line}", "line": line, "text": text,
-                          "error": "write agent-facing prose in English (Hangul outside code, quotes, glosses, output/example sections)"}
+                          "error": "write agent-facing prose in English (Hangul outside code, quotes, glosses, output/example/trigger/evidence-quotes sections)"}
                          for line, text in lang_errors(Path(f))]
     elif argv and argv[0] == "--md":
         if len(argv) < 2:
