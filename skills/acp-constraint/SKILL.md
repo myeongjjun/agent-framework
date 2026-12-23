@@ -100,11 +100,15 @@ Scan `agent-context/constraints/` and rebuild the AGENTS.md inline block in one 
    - The agent MUST keep each outside entry word for word, also when its filename matches a local file.
 3. **Rebuild block** - regenerate the local entries of the `<!-- ACP:CRITICAL_CONSTRAINTS -->` block in `AGENTS.md`
    - Replace the content between markers (do not append): local entries first, then the outside entries in their old order
+   - When a local entry has a summary, hand-written or not, the agent MUST keep it word for word.
+   - When the constraint file contradicts that summary, the agent MUST correct only the wrong part.
+   - Write a new summary only for a constraint that has no entry yet
    - Sort local entries by filename (ascending)
    - Remove duplicate local entries (by filename)
    - If generated content is identical, do not modify the file (no-op)
 4. **Remove if empty** - if there are zero critical constraints and zero outside entries, remove the block entirely
-5. **Report** - report sync result (added/removed/no change) and the outside entries kept
+5. **Report** - report sync result (added/removed/reworded/no change) and the outside entries kept
+   - For each reworded entry, show the old and new summary
 
 ### Mode 4: Update Constraint
 
