@@ -392,6 +392,7 @@ EOF
   quiet_transcript
   closed_as '{}'
   killed '{"at":1,"slug":"scout-craft-evaluate-1","panel":"aaaa-panel","workdir":"/elsewhere"}'
+  echo '{"items":[]}' > "$STUB/current.json"  # closed: no longer open
   run python3 "$BRIEF" audit --json
   echo "$output" | python3 -c '
 import json,sys; a=json.load(sys.stdin)[0]

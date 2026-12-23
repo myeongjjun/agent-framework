@@ -246,6 +246,15 @@
   (순찰의 blocked 줄)       아직 대화가 없는 pane 이 시작 화면(신뢰 창, MCP 승인, 로그인 등)에 멈춰 있으면 `blocked` 줄이
                             데스크를 깨운다. 풀릴 때까지 1시간마다 --read 에 다시 나오고, `brief sessions` 에는 state "blocked" 로
                             나온다. 창에 답하는 것은 사용자다: 데스크는 `brief go` 로 알려 준다.
+  (순찰의 stopped 줄)       마지막 턴이 API 오류로 끝난 pane(state "stopped", error 는 오류 글). next 는 되살리는 길: send(이어서
+                            하라고 보내기), reopen(brief reopen 뒤 보내기), wait(한도가 풀릴 때까지), user(로그인·모델 권한).
+                            오류로 끝난 턴은 Stop 신호를 내지 않아, 5분마다 도는 brief warm-compact 가 순찰도 한 번 돌린다.
+  (순찰의 handed 줄)        도구가 `brief hand` 로 남긴 pane(why). 그 pane 이 닫히거나 누가 글을 넣으면 끝난다.
+  (순찰의 stale_env 줄)     시작할 때의 환경 변수(BRIEF_ENV_WATCH, 기본 ANTHROPIC_BASE_URL OPENAI_BASE_URL)가 지금 새로 띄울
+                            세션의 값과 다른 pane 마다 한 줄. 주소는 호스트만, 다른 값은 다르다는 것만 적는다.
+                            세 줄 모두 blocked 처럼 풀릴 때까지 1시간마다 --read 에 다시 나온다.
+  brief hand <번호|panel|이름> "<까닭>"  도구가 자기가 띄운 pane 을 열어 둔 채 데스크에 넘긴다(순찰의 handed 줄).
+  brief env-check           옛 환경 변수 값을 가진 pane 을 모두 적는다(순찰의 stale_env 와 같은 판정).
   brief patrol --read       모아 둔 변화를 한 줄에 한 건(JSONL)으로 내보내고 비운다(데스크가 읽는다). 한 번이라도 읽은
                             데스크만 순찰 신호를 받는다. 새 데스크의 첫 --read 는 이전 데스크가 보내고 아직
                             안 읽힌 cmux 메시지를 읽음 처리하고 `retired` 줄로 알린다(닫힌 데스크로 답하지 않게).
@@ -288,6 +297,8 @@
                             '끝났는데 열어 둠'도 센다: ready 보고(그 뒤 후속 요청에 묻는 말 없이 답한 턴 포함)나 '남은
                             일 없음' 답, 사용자가 끝내라고 한 뒤의 보고 다음, 사용자 입력 없이 BRIEF_HELD_MIN(기본 60)분
                             넘게 열린 구간. 닫힌 세션의 구간과 지금 열린 세션(오늘만)을 함께 보이고 board 에도 줄이 있다.
+                            '기록 없는 pane': TODO 도, 데스크·sib 가 맡긴 글도, 기록한 질문도 없이 같은 시간 넘게 조용한 열린
+                            pane(명부의 상시 에이전트는 뺌). 따로 적고 위 숫자에는 넣지 않는다. 순찰에는 held_open 줄(record "none").
                             사용자가 끝내라고 한 뒤의 not-ready 는 일이 남은 채 닫음으로 세지 않는다.
                             auto-park(warm-compact 가 보관하고 닫음)의 답 없는 질문·not-ready 도, 선반 카드가 질문을
                             들고 있거나 brief decisions 에 그 카드의 기록이 있으면 세지 않는다. 세션이 고친 미커밋
@@ -410,13 +421,19 @@ def cmux_current():
     raise CmuxUnavailable(f"cmux current 를 {CMUX_TRIES}번 읽지 못함({why})")
 
 
+def patrol_state() -> dict:
+    """The state of the last patrol, or {}."""
+    try:
+        st = json.load(open(PATROL))
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def patrol_snapshot() -> dict:
     """Read the last pane bindings without requiring a live cmux connection."""
-    try:
-        snap = json.load(open(PATROL)).get("snap") or {}
-        return snap if isinstance(snap, dict) else {}
-    except (OSError, ValueError, AttributeError):
-        return {}
+    snap = patrol_state().get("snap") or {}
+    return snap if isinstance(snap, dict) else {}
 
 
 def live_codex_panels() -> set[str]:
@@ -490,7 +507,9 @@ def sessions(data=None):
         }
         if x["state"] == "working" and x["agent"] == "claude" and turn_ended(x):
             x["state"] = "idle"
-        if x["agent"] == "codex" and x["state"] in ("ended", "unknown"):
+        if x["state"] != "ended" and (err := stopped_turn(x)):
+            x.update(state="stopped", error=err["text"], stopped_at=err["at"])
+        elif x["agent"] == "codex" and x["state"] in ("ended", "unknown"):
             if codex_panels is None:
                 codex_panels = live_codex_panels()
             if x["panel"].lower() in codex_panels:
@@ -700,6 +719,51 @@ def turn_ended(x):
         if o.get("type") in ("user", "assistant"):
             return False
     return False
+
+
+def stopped_turn(x: dict) -> dict | None:
+    """The API error that ended the session's last turn: {"text", "at", "kind"}, or None.
+
+    Claude writes a synthetic assistant row (isApiErrorMessage) and no turn_duration row, and cmux gets no Stop
+    event, so the pane stayed `working` with nobody told (12-21: a pane with an API error 400 for a day).
+    Codex puts the error in task_complete. Any later user or assistant row means that the session went on."""
+    path = transcript(x)
+    for line in reversed(tail(path, 400_000) if path else []):
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        if x.get("agent") == "codex":
+            p = o.get("payload") or {}
+            if o.get("type") != "event_msg" or p.get("type") not in ("task_started", "task_complete", "turn_aborted"):
+                continue
+            err = p.get("error")
+            if not err:
+                return None
+            err = err if isinstance(err, dict) else {"message": str(err)}
+            text, kind = str(err.get("message") or "error"), str(err.get("codex_error_info") or "")
+        else:
+            if o.get("isSidechain") or o.get("type") not in ("user", "assistant"):
+                continue
+            if not o.get("isApiErrorMessage"):
+                return None
+            c = (o.get("message") or {}).get("content")
+            text = " ".join(b.get("text", "") for b in c if isinstance(b, dict)) if isinstance(c, list) else str(c or "")
+            kind = str(o.get("error") or "")
+        return {"text": " ".join(text.split())[:200], "at": int(epoch(o.get("timestamp"))), "kind": kind}
+    return None
+
+
+def stop_next(err: str) -> str:
+    """What brings a session that stopped on this error back (orch.md, the `stopped` row): wait for the limit's
+    reset, the user (login, model access), reopen (the process holds a bad address), or send (it only has to go on)."""
+    if re.search(r"hit your .*(limit|cap)\b|usage limit reached", err, re.I):
+        return "wait"
+    if re.search(r"/login|\b40[13]\b|selected model|model is not supported|model_not_found", err, re.I):
+        return "user"
+    if re.search(r"\b400\b|ECONNREFUSED", err):
+        return "reopen"
+    return "send"
 
 
 def epoch(iso):
@@ -1162,16 +1226,139 @@ def patrol_blocked(st, data, ss, now, read):
             st["pending"]["blocked:error"] = {"panel": "", "title": "", "what": "reconcile_error", "at": now, "diagnostic": why}
         st["blocked_error"] = why
         return
-    told = {p: b for p, b in (st.get("blocked") or {}).items() if p in cur and b["blocked"] == cur[p]["blocked"]}
-    st["pending"] = {k: e for k, e in st["pending"].items() if e["what"] != "blocked" or e["panel"] in told}
+    standing_rows(st, "blocked", {p: {**c, "mark": c["blocked"]} for p, c in cur.items()}, now, read)
+
+
+def standing_rows(st: dict, what: str, cur: dict[str, dict], now: int, read: bool) -> None:
+    """Queue a row for each pane in a state that lasts: at once when it is new or its `mark` changed, then
+    again on a read each hour while it lasts. cur: {panel: {"panel", "title", "mark", ["since"], fields}}."""
+    told = {p: b for p, b in (st.get(what) or {}).items() if p in cur and b.get("mark") == cur[p]["mark"]}
+    st["pending"] = {k: e for k, e in st["pending"].items() if e["what"] != what or e["panel"] in told}
     for p, c in cur.items():
         if p not in told:
-            log_event("blocked", p, c["title"], text=c["blocked"])
+            log_event(what, p, c["title"], text=str(c["mark"]))
         if p not in told or (read and now - told[p]["told"] >= BLOCKED_AGAIN):
-            since = told.get(p, {}).get("since", now)
-            told[p] = {"blocked": c["blocked"], "since": since, "told": now}
-            st["pending"][p + ":blocked"] = {**c, "what": "blocked", "at": now, "since": since}
-    st["blocked"] = told
+            since = told.get(p, {}).get("since") or c.get("since") or now
+            told[p] = {"mark": c["mark"], "since": since, "told": now}
+            st["pending"][f"{p}:{what}"] = {**c, "what": what, "at": now, "since": since}
+    st[what] = told
+
+
+STOPPED_SETTLE = 60  # a message queued behind the failed turn starts the next one within seconds
+
+
+def patrol_stopped(st: dict, ss: list[dict], desk: str, now: int, read: bool) -> None:
+    """Rows for panes whose last turn ended in an API error."""
+    cur = {x["panel"]: {"panel": x["panel"], "title": x["title"], "mark": x["stopped_at"], "since": x["stopped_at"],
+                        "error": x["error"], "next": stop_next(x["error"])}
+           for x in ss if x["state"] == "stopped" and x["panel"].lower() != desk and now - x["stopped_at"] >= STOPPED_SETTLE}
+    standing_rows(st, "stopped", cur, now, read)
+
+
+HANDED = os.path.join(HOME, ".cache/cmux/brief-handed.jsonl")  # panes that a tool left open for the desk
+
+
+def hand(ref: str, why: str) -> None:
+    """`brief hand`: a tool leaves a pane it opened to the desk. The row stays until the pane closes or gets input."""
+    s = resolve(ref, unlisted=True)
+    with file_lock(HANDED + ".lock"), open(HANDED, "a") as f:
+        f.write(json.dumps({"panel": s["panel"], "title": s["title"], "slug": ref if ref != s["panel"] else None,
+                            "why": why[:400], "at": int(time.time())}, ensure_ascii=False) + "\n")
+
+
+def patrol_handed(st: dict, data: dict, ss: list[dict], now: int, read: bool) -> None:
+    """Rows for panes left with `brief hand`; a record ends when its pane closes or somebody writes into it."""
+    live = {p["panel_id"].lower() for it in data["items"] for p in it.get("projections", []) if p.get("panel_id")}
+    known = {x["panel"].lower(): x for x in ss}
+    with file_lock(HANDED + ".lock"):
+        rows = [json.loads(l) for l in tail(HANDED) if l.strip()]
+        keep = []
+        for r in rows:
+            x = known.get(r["panel"].lower())
+            t = turns(x) if x else {}
+            if r["panel"].lower() in live and max(t.get("input", 0), t.get("handoff", 0)) <= r["at"]:
+                keep.append(r)
+        if keep != rows:
+            with open(HANDED + ".tmp", "w") as f:
+                f.writelines(json.dumps(r, ensure_ascii=False) + "\n" for r in keep)
+            os.replace(HANDED + ".tmp", HANDED)
+    standing_rows(st, "handed", {r["panel"]: {**{k: v for k, v in r.items() if v}, "mark": r["at"], "since": r["at"]}
+                                 for r in keep}, now, read)
+
+
+ENV_WATCH = local_env("BRIEF_ENV_WATCH", "ANTHROPIC_BASE_URL OPENAI_BASE_URL").split()
+
+
+def pane_env(names: list[str]) -> dict[str, dict[str, str]]:
+    """{panel (lower case): {name: value}} of the agent process on each pane's terminal, for the names it holds."""
+    ps = os.environ.get("BRIEF_PS") or ("ps" if sys.platform == "darwin" else None)  # BRIEF_PS: tests
+    if not ps:
+        return {}  # -E (show the environment) is the macOS ps; cmux runs only there
+    run = lambda *a: subprocess.run([ps, *a], capture_output=True, text=True, timeout=10, check=True).stdout
+    args = dict(l.split(None, 1) for l in run("-axww", "-o", "pid=,command=").splitlines() if len(l.split(None, 1)) == 2)
+    out = {}
+    for line in run("-axEww", "-o", "pid=,tty=,command=").splitlines():
+        f = line.split(None, 2)
+        cmd = args.get(f[0], "").rstrip() if len(f) == 3 else ""
+        if not cmd or f[1] == "??" or os.path.basename(cmd.split()[0]) not in ("claude", "codex") or not f[2].startswith(cmd):
+            continue
+        env = dict(re.findall(r"(?:^|\s)([A-Z_][A-Z0-9_]*)=(\S*)", f[2][len(cmd):]))  # the arguments are cut off
+        if env.get("CMUX_PANEL_ID"):
+            out.setdefault(env["CMUX_PANEL_ID"].lower(), {n: env[n] for n in names if env.get(n)})
+    return out
+
+
+def env_now(names: list[str]) -> dict[str, str]:
+    """What a session started now would get: the env of Claude's settings.json over a fresh login shell."""
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    base = {k: os.environ[k] for k in ("HOME", "USER", "LOGNAME", "LANG") if k in os.environ}
+    r = subprocess.run([shell, "-lic", "command env"], capture_output=True, text=True, timeout=15,
+                       stdin=subprocess.DEVNULL, start_new_session=True, env={**base, "TERM": "dumb", "PATH": "/usr/bin:/bin"})
+    if r.returncode:
+        raise RuntimeError(f"login shell exit {r.returncode}")
+    got = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
+    try:
+        got.update(json.load(open(os.path.join(HOME, ".claude/settings.json"))).get("env") or {})
+    except FileNotFoundError:
+        pass
+    return {n: str(got[n]) for n in names if got.get(n)}
+
+
+def shown(name: str, value: str | None) -> str:
+    """A value fit to print: the host of an address, never a token or a path."""
+    from urllib.parse import urlsplit
+    if not value:
+        return "unset"
+    return (urlsplit(value).hostname or "set") if name.endswith("_URL") else "set (another value)"
+
+
+def stale_env(ss: list[dict]) -> dict[str, dict]:
+    """Open panes whose agent process holds a watched variable with another value than a new session would get:
+    {panel: {"panel", "title", "mark", "vars": {name: {"holds", "now"}}}}. An agent keeps its start environment
+    until it is reopened. The login shell runs only when some pane holds a watched variable."""
+    held = {p: e for p, e in pane_env(ENV_WATCH).items() if e}
+    panes = [(x, held[x["panel"].lower()]) for x in ss if x["panel"].lower() in held]
+    if not panes:
+        return {}
+    cur, out = env_now(ENV_WATCH), {}
+    for x, env in panes:
+        old = {n: {"holds": shown(n, v), "now": shown(n, cur.get(n))} for n, v in env.items() if v != cur.get(n)}
+        if old:
+            out[x["panel"]] = {"panel": x["panel"], "title": x["title"], "mark": json.dumps(old, sort_keys=True), "vars": old}
+    return out
+
+
+def patrol_env(st: dict, ss: list[dict], now: int, read: bool) -> None:
+    """Rows for panes with a stale environment. A failed look is said once, not passed off as none."""
+    try:
+        cur, why = stale_env(ss), None
+    except Exception as e:
+        cur, why = None, f"pane environment: {type(e).__name__}: {e}"[:240]
+    if cur is not None:
+        standing_rows(st, "stale_env", cur, now, read)
+    elif st.get("env_error") != why:
+        st["pending"]["env:error"] = {"panel": "", "title": "", "what": "reconcile_error", "at": now, "diagnostic": why}
+    st["env_error"] = why
 
 
 BLOCKED_AGAIN = 3600  # 시작 화면에 그대로 멈춘 pane 을 --read 에 다시 올리는 간격(초)
@@ -2960,6 +3147,10 @@ def reconcile_decisions(st: dict, data: dict, ss: list[dict], now: int, force: b
                 findings["reconcile:held:" + x["panel"]] = {"what": "held_open", "at": now,
                     "panel": x["panel"], "title": x["title"], "held": held_text(spans),
                     "since": spans[-1][0]}
+            for x, since in unplaced(ss, st.get("blocked") or {}):
+                findings.setdefault("reconcile:held:" + x["panel"], {"what": "held_open", "at": now,
+                    "panel": x["panel"], "title": x["title"], "held": held_text([(since, now)]), "since": since,
+                    "record": "none"})
         except Exception as e:
             held_failed = True
             findings["reconcile:diagnostic:held"] = {"what": "reconcile_error", "at": now,
@@ -3011,7 +3202,7 @@ def _patrol(read, inp=None):
             if old is None:
                 st["pending"][panel + ":new"] = {"panel": panel, "title": cur["title"], "what": "new", "at": now}
                 log_event("new", panel, cur["title"])
-            elif cur["state"] not in ("working", "unknown") and (old["state"] == "working" or old["at"] != cur["at"]):
+            elif cur["state"] not in ("working", "unknown", "stopped") and (old["state"] == "working" or old["at"] != cur["at"]):
                 st["pending"][panel + ":turn_ended"] = {"panel": panel, "title": cur["title"], "what": "turn_ended", "at": now}
                 log_event("turn_ended", panel, cur["title"])
         closed_any = False
@@ -3035,6 +3226,9 @@ def _patrol(read, inp=None):
             with contextlib.suppress(Exception):
                 sib_prune()
     patrol_blocked(st, data, ss, now, read)
+    patrol_stopped(st, ss, desk, now, read)
+    patrol_handed(st, data, ss, now, read)
+    patrol_env(st, ss, now, read)
     decision_events = reconcile_decisions(st, data, ss, now, read)
     with contextlib.suppress(Exception):  # 답 빚 기한: 알리지 못해도 순찰은 계속한다(다음 순찰이 다시 본다)
         reply_alerts(st, now)
@@ -3071,13 +3265,15 @@ def _patrol(read, inp=None):
                 row["cwd"] = x.get("cwd")
             if ev["what"] == "blocked":
                 row.update(state="blocked", since=hhmm(ev["since"]), **{k: ev[k] for k in ("blocked", "slug", "cwd") if ev.get(k)})
+            if ev["what"] in ("stopped", "handed", "stale_env"):
+                row.update(since=hhmm(ev["since"]), **{k: ev[k] for k in ("error", "next", "why", "slug", "vars") if ev.get(k)})
             if ev.get("decision"):
                 row["decision"] = True  # 이 세션의 결정이 `결정 필요`에 걸려 있다
             if ev["what"] == "closed":  # 닫힐 때 대조한 기록(검토를 거쳐 닫혔으면 그 검토)
                 row.update(check=ev.get("check"), verified=ev.get("verified"))
             elif x:
                 row.update(fx.get(ev["panel"].lower(), {}))
-            for key in ("id", "reason", "held", "line", "diagnostic", "order"):
+            for key in ("id", "reason", "held", "record", "line", "diagnostic", "order"):
                 if key in ev:
                     row[key] = ev[key]
             out.append({k: v for k, v in row.items() if v is not None})
@@ -3997,6 +4193,40 @@ def held_open(ss=None, strict=False):
     return out
 
 
+def unplaced(ss: list[dict] | None = None, blocked=()) -> list[tuple[dict, int]]:
+    """Open panes that no list holds: quiet for HELD_MIN minutes, no open TODO, no work handed over by the desk or
+    sib, no recorded question, not a standing agent. [(session, quiet since)].
+    held_open() needs a report or a "nothing left" answer, so a pane that a tool opened without the report contract
+    was in no check at all (12-21)."""
+    ss = ss if ss is not None else sessions()
+    desk, focus = (desk_panel() or "").lower(), focused_panel()
+    todo = {it["panel"].lower() for it in load_plan()["items"] if not it["done"]}
+    skip = todo | {p.lower() for p in blocked} | set(decision_panels()) | {desk, focus}
+    out, stand = [], None
+    for x in ss:
+        if x["panel"].lower() in skip or x["state"] in ("working", "stopped"):
+            continue
+        t = turns(x)
+        since = int(max(t["active"], t["input"], epoch(x.get("last_activity"))))
+        if t["handoff"] or not since or time.time() - since < HELD_MIN * 60:
+            continue
+        if stand is None:
+            stand = standing_sessions()
+        if x.get("session") not in stand:
+            out.append((x, since))
+    return out
+
+
+def standing_sessions() -> set[str]:
+    """Session ids that run a role the roster keeps standing: waiting is their work."""
+    try:
+        with open(ROSTER_MD, encoding="utf-8") as f:
+            roles = {r["role"] for r in timeline_module().standing_roles(f.read(), agent_definition)}
+    except OSError:
+        return set()
+    return {sid for sid, role in agent_flags().items() if role in roles}
+
+
 def resume_cmd(rec):
     if not rec.get("session"):
         return ""
@@ -4221,7 +4451,7 @@ def warm_compact(dry_run=False, now=None):
             out += lines
             if handled:
                 continue
-        if not f or f["ttl"] < 3600 or f["tokens"] < 50_000 or s.get("state") == "working":
+        if not f or f["ttl"] < 3600 or f["tokens"] < 50_000 or s.get("state") in ("working", "stopped"):
             continue
         key = s.get("session") or s["panel"]
         if s["panel"].lower() == desk:
@@ -5039,7 +5269,7 @@ def sib_prune():
 def close_session(s, force, note=None):
     """세션의 pane 을 닫고 기록을 남긴다. 닫지 않았으면 이유(문자열)를 돌려준다."""
     own = s["panel"].lower() == os.environ.get("CMUX_PANEL_ID", "").lower()  # 세션이 스스로 닫는 경우
-    if s["state"] != "idle" and not force and not own:
+    if s["state"] not in ("idle", "stopped") and not force and not own:
         return f"닫지 않음: 세션이 {s['state']} 상태입니다 (그래도 닫으려면 --force)"
     snap = closing_snapshot(s)  # 닫기 전에 도구가 찍는 증거(입력 칸·질문·git): `brief audit` 이 데스크와 따로 판정한다
     close_ws = lambda: cmux("close-workspace", "--workspace", s["workspace"], "--force")
@@ -5366,6 +5596,8 @@ def tree_data(ss=None, events=None):
             return {"who": "user", "label": "사용자의 답: " + (q if len(q) <= 60 else q[:59] + "…")}
         if x.get("state") == "working":
             return {"who": "none", "label": "없음 (일하는 중)"}
+        if x.get("state") == "stopped":
+            return {"who": "desk", "label": "데스크 (오류로 멈춤: " + x["error"][:60] + ")"}
         rep = reported.get(p, 0)
         if rep and rep >= turns_input(x):
             return {"who": "desk", "label": "데스크의 대조 (완료 보고 보냄)"}
@@ -7378,7 +7610,7 @@ def focus_wait(panel, note, since):
         s = next((x for x in sessions() if x["panel"].lower() == panel.lower()), None)
         if not s:
             return "이미 닫혀 있습니다"
-        if s["state"] != "idle":
+        if s["state"] not in ("idle", "stopped"):
             why = f"세션이 {s['state']} 상태입니다"
         elif input_box(s)[0]:
             why = "사용자가 입력 칸에 글을 쓰고 있습니다"
@@ -7576,7 +7808,8 @@ def timeline_data(reader):
     for x in ss:
         n, f = nodes.get(x["panel"].lower()), fx.get(x["panel"].lower(), {})
         row = {"panel": x["panel"], "title": x["title"], "agent": x["agent"], "state": x["state"],
-               "who": n["waiting"]["who"] if n else "none", "question": f.get("question"), "recap": rc.get(x["panel"].lower()),
+               "who": n["waiting"]["who"] if n else "none", "question": f.get("question"),
+               "recap": "오류로 멈춤: " + x["error"] if x["state"] == "stopped" else rc.get(x["panel"].lower()),
                "path": transcript(x)}
         if n:
             rows.append(row)
@@ -7951,8 +8184,13 @@ def main(argv):
             print(f"요청 묶음: {', '.join(bound)} → {s['title'] or s['panel']} (답은 데스크가 완료 검토 뒤 "
                   "done --verified --answer 로 보낸다. 세션은 답하지 않는다)")
     elif cmd == "warm-compact":  # 캐시가 식기 직전의 쉬는 큰 세션을 한 번 압축한다(launchd 5분 주기)
-        warm_compact("--dry-run" in argv[2:])
-        if "--dry-run" not in argv[2:]:
+        dry = "--dry-run" in argv[2:]
+        try:
+            warm_compact(dry)
+        finally:  # the patrol's clock: a turn that an API error or sleep ended sends no Stop event to run it
+            if not dry:
+                patrol(False)
+        if not dry:
             refresh_usage()
     elif cmd == "card":  # 이 pane 의 상태 카드(할 일·상태·열린 질문·다음). --hook 은 SessionStart(compact) 훅용
         card_cmd(argv[2:])
@@ -7998,6 +8236,16 @@ def main(argv):
                               "title": s["title"], "do": " ".join(argv[3:]).strip(), "done": False})
         save_plan(plan)
         print(f"{len(plan['items'])}번으로 추가: {s['title']}")
+    elif cmd == "hand" and len(argv) > 3:  # 도구가 자기가 띄운 pane 을 데스크에 남긴다
+        hand(argv[2], " ".join(argv[3:]).strip())
+        print("데스크에 pane 을 넘김")
+    elif cmd == "env-check":  # 시작할 때의 환경이 지금 설정과 다른 pane
+        rows = stale_env(sessions())
+        for r in rows.values():
+            print(f"! {r['title']} · " + ", ".join(f"{n}: {v['holds']} → 지금 {v['now']}" for n, v in r["vars"].items())
+                  + f" · brief reopen {r['panel']}")
+        if not rows:
+            print(f"옛 환경을 가진 pane 없음 ({' '.join(ENV_WATCH)} · 환경을 읽은 에이전트 pane {len(pane_env(ENV_WATCH))}개)")
     elif cmd == "reopen" and len(argv) > 2:  # 같은 pane 에서 로그인 셸 환경으로 다시 띄운다
         reopen(" ".join(a for a in argv[2:] if a != "--force").strip(), "--force" in argv[2:])
     elif cmd in ("go", "ping") and len(argv) > 2:
@@ -8149,9 +8397,13 @@ def main(argv):
         day = argv[argv.index("--day") + 1] if "--day" in argv else board_day()
         res = audit(day, fresh="--fresh" in argv)
         live = held_open() if day == board_day() else []  # 지금 열려 있는 것은 오늘만 본다
+        seen = {x["panel"] for x, _ in live}
+        loose = [(x, t) for x, t in unplaced(blocked=patrol_state().get("blocked") or {}) if x["panel"] not in seen] \
+            if day == board_day() else []
         if "--json" in argv:
             print(json.dumps(res + [{"panel": x["panel"], "title": x["title"], "verdict": "open", "by": "desk",
-                                     "held": [[int(a), int(b)] for a, b in h]} for x, h in live], ensure_ascii=False))
+                                     "held": [[int(a), int(b)] for a, b in h]} for x, h in live]
+                             + [{"panel": x["panel"], "title": x["title"], "verdict": "unplaced", "since": t} for x, t in loose], ensure_ascii=False))
             return
         n = audit_counts(res, live)
         print(f"{day} 닫힘 {n['closed']}건 · 일이 남은 채 닫음 {n['left']} (데스크 {n['wrong_close']})"
@@ -8160,6 +8412,8 @@ def main(argv):
               f" · 호출자가 닫은 일꾼 {n['caller']} · 규칙 v{AUDIT_V}")
         for x, h in live:
             print(f"! 지금 열림  {x['title']}\n    끝났는데 열어 둠: {held_text(h)} · 닫기: brief done {x['panel']}")
+        for x, t in loose:  # 위 숫자에 넣지 않는다: 보드의 지난 값과 같은 기준을 지킨다
+            print(f"! 기록 없는 pane  {x['title']}\n    TODO 도 맡긴 기록도 없이 조용함: {held_text([(t, time.time())])} · 보기: brief go {x['panel']}")
         recs = {audit_key(r): r for r in (json.loads(l) for l in open(CLOSED) if l.strip())} if res else {}
         for a in sorted(res, key=lambda a: (a["verdict"] != "left", not a.get("held"), a["verdict"] != "unreported", a["at"])):
             if (a["verdict"] == "ok" or a["by"] == "caller") and not a.get("held") and "--all" not in argv:

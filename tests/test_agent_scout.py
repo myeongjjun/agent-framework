@@ -105,11 +105,13 @@ def test_no_answer_before_the_timeout_is_a_failed_call(
 ) -> None:
     """A pane that never answers is a failure, and its folder stays for the desk."""
     monkeypatch.setenv("AGENT_SCOUT_TIMEOUT", "0")
+    calls = []
     monkeypatch.setattr(
         scout["subprocess"], "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, "", ""),
+        lambda *args, **kwargs: calls.append(args[0]) or subprocess.CompletedProcess(args[0], 0, "", ""),
     )
     with pytest.raises(RuntimeError, match="left open for the desk"):
         invoke()
+    assert any(c[1] == "hand" and "timeout" in c[-1] for c in calls)  # the desk gets a patrol row, not only the file
     s = state(next((tmp_path / "panes").iterdir()))
     assert s["state"] == "failed" and "timeout" in s["error"]

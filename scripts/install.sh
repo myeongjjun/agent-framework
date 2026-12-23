@@ -376,7 +376,8 @@ if [[ -d "${CMUX_SRC}" ]]; then
   fi
 
   # Every 5 minutes, `brief warm-compact` compacts an idle large Claude session once, just before its
-  # prompt cache expires, so a later answer re-writes a small context. launchd-job names the launcher.
+  # prompt cache expires, so a later answer re-writes a small context. The same tick runs one `brief patrol`: a turn
+  # that ends in an API error or in sleep sends no Stop event, so only a clock can find it. launchd-job names the launcher.
   wc_plist="$(mktemp)"
   cat > "${wc_plist}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

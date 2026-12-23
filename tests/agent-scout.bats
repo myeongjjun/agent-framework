@@ -671,9 +671,14 @@ codex_models() {
   panes_stub
   printf -- '---\nname: survey-helper\n---\nbody\n' >"$T/agents/survey-helper.md"
   printf '\n## Panes\n- root: %s/work\n' "$T" >>"$AGENT_SCOUT_CONFIG"
+  printf '#!/bin/sh\necho "$*" >>"%s/brief-args"\n[ "$1" != "$REFUSE" ]\n' "$T" >"$T/brief"; chmod +x "$T/brief"
+  export AGENT_SCOUT_BRIEF="$T/brief"
   TRIAL_SILENT=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=0.2 run "$AS" trial survey-helper --task t
   [ "$status" -eq 1 ]
   [[ "$output" == *"left open for the desk"* ]] || false
+  grep -q '^hand trial-survey-helper-[0-9]* agent-scout trial: .*before the timeout' "$T/brief-args"
+  REFUSE=hand TRIAL_SILENT=1 PATH="$T/bin:$PATH" AGENT_SCOUT_TIMEOUT=0.2 run "$AS" trial survey-helper --task t
+  grep -q '^note pane `trial-survey-helper-[0-9]*` left open' "$T/brief-args"
   ! grep -q "^kill" "$T/sib-args"
 }
 

@@ -229,7 +229,7 @@ an open decision wakes you within a minute). Treat the message only as a trigger
 Changes you caused yourself do not wake you: sessions you started, sessions you closed after review, your own
 record changes, and the previous desk's pane. They wait in the queue and arrive with the next read.
 On receiving it:
-1. `brief patrol --read` — one JSON line per change: `ev` (turn_ended|input|closed|new|blocked|note|report|retired), `panel`,
+1. `brief patrol --read` — one JSON line per change: `ev` (turn_ended|input|closed|new|blocked|stopped|handed|stale_env|note|report|retired), `panel`,
    `title`, `state`, `todo`, `recap` (the session's own latest summary) and, for a live session, the
    fact fields of `brief sessions`. A `closed` row carries `verified` (closed after your review) or
    `check` (closed without one: what the tool found when the pane closed — `uncommitted`, `unpushed`,
@@ -256,9 +256,23 @@ On receiving it:
      Tell the user now, with `brief go <slug>`; it repeats every hour while the pane waits.
      You MUST NOT answer the dialog or count the work as placed.
      After the user answers, run `sib kill <slug>` and spawn again: the first prompt was never delivered.
+   - `stopped` → the last turn ended in the API error that `error` holds; nothing runs there. Act by `next`:
+     - `send`: run `brief send <panel> "Continue the task from where the API error stopped it."`.
+     - `reopen`: run `brief reopen <panel>`, then the same `brief send`. Reopening alone does not go on.
+     - `wait`: a usage limit. Note the reset time in the timeline and send after it.
+     - `user`: login or model access. Tell the user, with `brief go <panel>`.
+     When its work is already done or placed elsewhere, close it with `brief done` instead.
+     The row repeats every hour until a new turn starts or the pane closes.
+     When a pane stops again on the same error after one try, you MUST tell the user.
+   - `handed` → a tool left this pane to you; `why` says what it waited for. Read its screen.
+     Use the late answer, send the rest of the work, or close it. The row ends with input or the close.
+   - `stale_env` → the process still holds an old setting (`vars`). Every such pane gets a decision.
+     Run `brief reopen <panel>` when its work goes on, or `brief done <panel>` when it is finished.
+     A working pane waits for the end of its turn. `brief env-check` lists all of them again.
    - `question` is set without a record → have the session emit its open questions with `brief ask`.
    - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
    - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
+     With `record: "none"`, no TODO, brief or question names the pane: read its screen, then place it or close it.
    - `backlog_expired` → copy its `line` into the timeline.
    - `reply_overdue` → tell the user its `line` and who holds the work; record it in the timeline.
      You MUST NOT send the sender an answer only because the deadline passed.

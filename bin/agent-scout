@@ -729,6 +729,20 @@ def run_pane(who: str, runner: str, agent: str | None, model: str | None,
         raise
 
 
+def hand_over(slug_: str, why: str) -> None:
+    """tell the desk about a pane left open: a patrol row through `brief hand`, or a note when brief cannot find it."""
+    cmd = E("AGENT_SCOUT_BRIEF") or "brief"
+    try:
+        p = subprocess.run([cmd, "hand", slug_, why], capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            p = subprocess.run([cmd, "note", f"pane `{slug_}` left open: {why}"], capture_output=True, text=True, timeout=60)
+        err = (p.stderr or p.stdout).strip()[-200:] or f"exit {p.returncode}" if p.returncode != 0 else ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        err = str(e)
+    if err:
+        print(f"  the desk was not told about pane `{slug_}`: {err}", file=sys.stderr)
+
+
 def run_pane_call(work: str, who: str, runner: str, agent: str | None,
                   model: str | None, rnd: str, prompt: str, key: str, schema: dict) -> list:
     """Spawn a seat and archive its answer only after the caller accepts it."""
@@ -787,6 +801,7 @@ def run_pane_call(work: str, who: str, runner: str, agent: str | None,
                 PANES["done"].append(slug_)  # closed at the end of the run, not now (see close_panes)
             return ans
         nap(5)
+    hand_over(slug_, f"agent-scout {rnd}: the {who} seat gave no answer in {out} before the timeout")
     raise RuntimeError(f"{who}: no answer in {out} before the timeout; pane `{slug_}` left open for the desk")
 
 
@@ -885,6 +900,7 @@ def cmd_trial(args):
         size = now
         nap(5)
     else:
+        hand_over(slug_, f"agent-scout trial: {role} gave no answer in {out} before the timeout")
         die(f"no answer in {out} before the timeout; pane `{slug_}` left open for the desk")
     keep = os.path.join(HR, "trial", stamp)
     shutil.copytree(work, keep, dirs_exist_ok=True)
