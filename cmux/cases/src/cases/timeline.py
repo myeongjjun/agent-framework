@@ -191,21 +191,46 @@ def roster_date(text: str, today: date) -> date | None:
     return day.replace(year=today.year + (off < -183) - (off > 183)) if abs(off) > 183 else day
 
 
-def verdict_log(roster: str, today: date) -> dict[str, list[date]]:
-    """name -> the days on which the user judged it (`- MM-DD | name | verdict | ...` in `## Log`)."""
-    out: dict[str, list[date]] = {}
-    section = ""
+GONE = ("은퇴", "퇴출", "해체")  # how the status of a role that owes no verdict begins
+
+
+def verdict_lines(roster: str) -> list[list[str]]:
+    """The cells of each `- MM-DD | name | verdict | ...` line in `## Log`."""
+    out, section = [], ""
     for line in roster.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
         f = [x.strip() for x in line[2:].split("|")]
-        if section == "Log" and line.startswith("- ") and len(f) > 2 and f[2] == "verdict" and (day := roster_date(f[0], today)):
+        if section == "Log" and line.startswith("- ") and len(f) > 2 and f[2] == "verdict":
+            out.append(f)
+    return out
+
+
+def verdict_log(roster: str, today: date) -> dict[str, list[date]]:
+    """name -> the days on which the user judged it."""
+    out: dict[str, list[date]] = {}
+    for f in verdict_lines(roster):
+        if day := roster_date(f[0], today):
             out.setdefault(f[1], []).append(day)
     return out
 
 
+def extended_roles(roster: str) -> set[str]:
+    """The roles whose probation a verdict extended (`수습 연장`): they are judged again before the contract starts."""
+    return {f[1] for f in verdict_lines(roster) if any(x.startswith("수습 연장") for x in f[3:])}
+
+
+def verdict_plan(cells: list[str], extended: bool = False) -> str:
+    """The verdict days of one roster line, as verdict_due reads them: its `판정 ...` cell, or the `연장 시 MM-DD` day
+    of an extended probation, then its `계약 판정 MM-DD부터 N일마다` cell when it has one."""
+    cell = lambda head: next((x for x in cells if x.startswith(head + " ")), "")
+    first, more = cell("판정"), cell("연장 시")
+    return " | ".join(x for x in ("판정" + more[len("연장 시"):] if extended and more else first, cell("계약 판정")) if x)
+
+
 def verdict_due(field: str, judged: list[date], today: date) -> tuple[date | None, bool]:
-    """(day, open): the roster's `판정 MM-DD` or the round of `판정 MM-DD부터 N일마다` that counts now.
+    """(day, open): the roster's `판정 MM-DD` or the round of `판정 MM-DD부터 N일마다` that counts now;
+    after the verdict on a single day, the round of `계약 판정 MM-DD부터 N일마다`. verdict_plan gives the field.
 
     A round that came and has no verdict stays open until the next round comes; the next date never hides it. This is the
     one rule for `brief evals` and the timeline. A judged round gives the next one, or None when there is none."""
@@ -217,6 +242,8 @@ def verdict_due(field: str, judged: list[date], today: date) -> tuple[date | Non
     while every and day + every <= today:
         day += every
     if day <= today and any(v >= day for v in judged):
+        if not every and (contract := re.search(r"계약 (판정 \d\d-\d\d부터 \d+일마다)", field)):
+            return verdict_due(contract[1], judged, today)
         return (day + every if every else None), False
     return day, day <= today
 
@@ -232,7 +259,7 @@ def standing_roles(roster: str, definition, today: date | None = None) -> list[d
     """The roles that always stand: the roster's `## Standing` lines, and each role in `## Roles` whose definition names
     the .jsonl record it keeps (it lives in its own pane; `agent-scout measure` uses the same rule).
     definition(path) gives the text of an agent definition, or an empty string."""
-    out, section, judged = [], "", verdict_log(roster, today or date.today())
+    out, section, judged, extended = [], "", verdict_log(roster, today or date.today()), extended_roles(roster)
     for line in roster.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
@@ -240,14 +267,14 @@ def standing_roles(roster: str, definition, today: date | None = None) -> list[d
             continue
         f = [x.strip() for x in line[2:].split("|")]
         named = {k: next((x[len(k) + 1:].strip() for x in f if x.startswith(k + ":")), "") for k in ("상태", "원본")}
-        if named["상태"].startswith("은퇴"):
+        if named["상태"].startswith(GONE):
             continue
         if section == "Roles":
             done = re.search(r"^\|\s*done_when\s*\|(.*)$", definition(named["원본"]), re.M)
             if not done or not re.search(r"(?:~|/)[\w./~-]*\.jsonl\b", done[1]):
                 continue
         out.append({"role": f[0], "kind": "lead" if f[0].startswith("lead:") else "desk" if f[0] == "desk" else "pane",
-                    "status": named["상태"], "verdict": next((x for x in f if x.startswith("판정 ")), ""), "judged": judged.get(f[0], [])})
+                    "status": named["상태"], "verdict": verdict_plan(f, f[0] in extended), "judged": judged.get(f[0], [])})
     return out
 
 
