@@ -82,7 +82,7 @@ def test_usage_counts_the_user_apart_from_agents(tmp_path: Path) -> None:
     f = tmp_path / "u.jsonl"
     f.write_text("".join(json.dumps({"at": NOON, **r}) + "\n" for r in (
         {"what": "open", "by": "user"}, {"what": "open", "by": "agent"}, {"what": "look"}, {"what": "go"}, {"what": "go"})))
-    assert tl.usage(str(f)) == "2037-11-23  열기 1 · 에이전트가 열어 줌 1 · 다시 봄 1 · pane 으로 감 2 · 저절로 뜸 0, 그중 눌러 감 0"
+    assert tl.usage(str(f)) == "2037-11-23  열기 1 · 에이전트가 열어 줌 1 · 다시 봄 1 · pane 으로 감 2 · 데스크에 물음 0 · 앱에서 답함 0 · 저절로 뜸 0, 그중 눌러 감 0"
 
 
 def test_a_raise_counts_as_used_only_by_a_jump_from_its_own_row_within_the_hour() -> None:
@@ -124,3 +124,32 @@ def test_standing_roles_come_from_the_roster_and_a_missing_one_is_a_row() -> Non
 def test_a_verdict_date_that_passed_says_so() -> None:
     assert tl.next_verdict("판정 11-20", datetime(2037, 11, 23).date()) == "11-20 지남"
     assert tl.next_verdict("판정 01-05", datetime(2037, 12, 23).date()) == "01-05"
+
+
+def ask(**more: object) -> dict:
+    return {"id": "a1", "panel": "", "question": "Rename the folder?", "options": ["yes", "no"], "recommendation": "yes", "created": NOON - 600, **more}
+
+
+def test_a_question_unfolds_whole_and_says_when_it_goes_outside() -> None:
+    d = tl.build(NOON, [], [ask(about="Folder work: names differ"), ask(id="a2", question="PR 을 게시할까요?")], [], lambda p, s: [])
+    assert d["loose"][0]["asks"] == [{"id": "a1", "q": "Rename the folder?", "options": ["yes", "no"], "rec": "yes", "due": "",
+                                      "about": "Folder work: names differ", "out": False}]
+    assert d["wait"][0]["asks"][0]["out"] is True
+    assert d["wait"][0]["seg"] == []  # no session: a bar would only repeat its age
+    assert tl.outward(ask(options=["prod 에서 실행", "나중에"])) is True
+
+
+def test_an_answered_question_waits_for_the_desk_not_for_the_user() -> None:
+    node = {"panel": "P", "title": "Work", "state": "idle", "who": "user", "question": "Rename the folder?", "path": None}
+    d = tl.build(NOON, [node], [ask(panel="p", picked={"answer": "yes", "at": NOON - 5, "confirm": False})], [], lambda p, s: [])
+    assert (d["wait"], [r["title"] for r in d["rest"]]) == ([], ["Work"])
+    assert d["sent"] == [{"id": "a1", "title": "Rename the folder?", "answer": "yes", "at": NOON - 5, "out": False}]
+
+
+def test_a_standing_agent_that_asks_shows_once_and_counts_as_must_see() -> None:
+    node = {"panel": "G", "title": "greeter", "state": "idle", "who": "user", "question": None, "path": None, "recap": "visits"}
+    roles = [{"role": "greeter", "kind": "pane", "status": "수습", "verdict": ""}]
+    d = tl.build(NOON, [node], [ask(panel="g", question="답글을 게시할까요?")], [], lambda p, s: [], "D", roles, {"greeter": node})
+    assert (d["wait"], d["rest"], d["work"]) == ([], [], [])
+    assert (d["agents"][0]["level"], d["agents"][0]["ids"], d["agents"][0]["text"]) == (tl.TODAY, ["a1"], "visits")
+    assert tl.must_see(d) == d["agents"]

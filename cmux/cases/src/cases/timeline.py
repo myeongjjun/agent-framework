@@ -36,6 +36,30 @@ RULES = [
 NO_SESSION = {True: "물은 세션은 닫히고 카드로 남음. 데스크에 답하면 이어감", False: "맡은 세션이 없음. 데스크가 직접 묻는 것"}
 
 
+# An answer that leaves the machine or changes a shared system: the desk shows it once more before it acts. The list is
+# wide on purpose, a needless second look costs one click.
+_OUT = re.compile(
+    r"\bprod|운영|push|푸시|merge|머지|\bPR\b|게시|\bpost|publish|배포|deploy|\bsync|재시작|restart|approve|승인|comment|코멘트|댓글|답글|"
+    r"\breply|보내|보낼|발송|메일|\bmail|티켓|ticket|jira|위키|wiki|confluence|이슈|\bissue|삭제|지움|지우|delete|drop|제거|비밀번호|password|토큰 교체|"
+    r"키 ?교체|교체|rotate|권한|sudo|ALTER|mutation|연장 신청", re.I | re.A)
+
+
+def outward(q: dict) -> bool:
+    """The question or one of its options touches something outside this machine."""
+    return bool(_OUT.search(" ".join([q["question"], q.get("recommendation") or "", *(q.get("options") or [])])))
+
+
+def ask_view(q: dict) -> dict:
+    """What the page unfolds for one question: all of it, and what it is about."""
+    return {"id": q.get("id") or "", "q": q["question"], "options": q.get("options") or [], "rec": q.get("recommendation") or "",
+            "due": q.get("due") or "", "about": q.get("about") or "", "out": outward(q)}
+
+
+def must_see(data: dict) -> list[dict]:
+    """The rows the user must see first: a standing agent's own row, then the waiting ones."""
+    return [r for r in data["agents"] + data["wait"] if r.get("level", LATER) < LATER]
+
+
 def urgency(text: str) -> tuple[int, str]:
     """(level, reason) of one question."""
     prod, change = _PROD.search(text), _CHANGE.search(text)
@@ -197,7 +221,7 @@ def agent_rows(now: float, start: float, roles: list[dict], panes: dict[str, dic
     out, today = [], datetime.fromtimestamp(now).date()
     for r in roles:
         row = {"role": r["role"], "status": r["status"], "verdict": next_verdict(r["verdict"], today), "panel": "", "asks": 0,
-               "at": 0, "text": "", "seg": []}
+               "at": 0, "text": "", "seg": [], "title": r["role"], "ids": [], "asks": [], "more": 0}
         if r["kind"] == "lead":
             mine = [c for c in calls if str(c.get("area") or "").startswith(r["role"][5:] + ".")]
             here = [c for c in mine if c["at"] >= day_start(now)]
@@ -209,8 +233,7 @@ def agent_rows(now: float, start: float, roles: list[dict], panes: dict[str, dic
             ev = evs.get(x.get("path")) or []
             working, n = x["state"] == "working", asked.get(x["panel"].lower(), 0)
             last = "work" if working else "user" if n or x.get("question") else "agent" if x.get("who") == "desk" else "open"
-            row.update(alive="work" if working else "on", panel=x["panel"], at=ev[-1][0] if ev else 0, asks=n,
-                       text=x.get("recap") or "", seg=segments(ev, start, now, last))
+            row.update(alive="work" if working else "on", panel=x["panel"], at=ev[-1][0] if ev else 0, text=x.get("recap") or "", seg=segments(ev, start, now, last))
         else:
             row["alive"] = "off"
         out.append(row)
@@ -238,7 +261,11 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
     first = min((e[0] for ev in evs.values() for e in ev if e[0] >= since), default=now)
     start = min(since + 8 * 3600, first // 3600 * 3600, now - 3600)
     asked: dict[str, list[dict]] = {}
+    sent = [q for q in questions if q.get("picked")]  # answered in the app: the desk passes it on
+    told = {(q.get("panel") or "").lower() for q in sent}
     for q in questions:
+        if q.get("picked"):
+            continue
         asked.setdefault((q.get("panel") or "").lower(), []).append(q)
 
     agents = agent_rows(now, start, roles, panes or {}, calls, evs, {p: len(q) for p, q in asked.items() if p})
@@ -247,12 +274,13 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
         ranked = [(*urgency(q["question"]), q) for q in qs]
         return min(ranked, key=lambda r: (r[0], r[2]["created"]))
 
+    own = {r["panel"].lower(): r for r in agents if r["panel"]}  # a standing agent shows once, in its own row
     wait, work, rest = [], [], []
     for x in nodes:
         ev = evs.get(x.get("path")) or []
         working = x["state"] == "working"
         qs = asked.pop(x["panel"].lower(), [])
-        if not qs and x.get("question") and not working:
+        if not qs and x.get("question") and not working and x["panel"].lower() not in told:
             qs = [{"question": x["question"], "panel": x["panel"], "created": ev[-1][0] if ev else now}]
         level, why, q = top(qs) if qs else (LATER, "", None)
         waits = bool(q) and not (working and level == LATER)
@@ -261,10 +289,14 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
         row = {"panel": x["panel"], "title": short(x["title"]), "agent": x.get("agent"), "seg": seg,
                "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60),
                "text": q["question"] if q else x.get("recap") or "", "more": max(0, len(qs) - 1),
+               "asks": [ask_view(r) for r in sorted(qs, key=lambda r: (r is not q, r["created"]))],
                "ids": [signal_id(r) for r in qs if urgency(r["question"])[0] < LATER and not r.get("answered_at")]}
-        if waits:
-            wait.append({**row, "level": level, "why": why, "since": q["created"], "due": q.get("due") or "",
-                         "answered": q.get("answered_at") or ""})
+        waiting = {"level": level, "why": why, "since": q["created"], "due": q.get("due") or "",
+                   "answered": q.get("answered_at") or ""} if waits else {}
+        if x["panel"].lower() in own:
+            own[x["panel"].lower()].update({k: row[k] for k in ("title", "asks", "ids", "more")}, **waiting)
+        elif waits:
+            wait.append({**row, **waiting})
         elif working:
             work.append(row)
         else:
@@ -272,9 +304,9 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
     loose = []
     for q in (q for qs in asked.values() for q in qs):  # no open session holds these: the desk does
         level, why = urgency(q["question"])
-        row = {"panel": desk, "title": q["question"], "text": NO_SESSION[bool(q.get("card"))], "level": level, "why": why, "more": 0, "ids": [signal_id(q)] if level < LATER else [],
-               "since": q["created"], "due": q.get("due") or "", "answered": "", "loose": True,
-               "seg": [[round(max(start, q["created"])), round(now), "user"]]}
+        row = {"panel": desk, "title": q["question"], "text": NO_SESSION[bool(q.get("card"))], "level": level, "why": why, "more": 0,
+               "asks": [ask_view(q)], "ids": [signal_id(q)] if level < LATER else [],
+               "since": q["created"], "due": q.get("due") or "", "answered": "", "loose": True, "seg": []}
         (wait if level < LATER else loose).append(row)
     order = lambda r: (r["level"], r["since"])
     done = []
@@ -285,15 +317,17 @@ def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dic
                      "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60)})
     return {"now": now, "start": start, "agents": agents, "wait": sorted(wait, key=order), "work": work,
             "rest": sorted(rest, key=lambda r: (r["who"] != "desk", -r["since"])),
-            "loose": sorted(loose, key=order), "done": sorted(done, key=lambda r: r["from"])}
+            "loose": sorted(loose, key=order),
+            "sent": [{"id": q["id"], "title": q["question"], "answer": q["picked"]["answer"], "at": q["picked"]["at"],
+                      "out": bool(q["picked"].get("confirm"))} for q in sent], "done": sorted(done, key=lambda r: r["from"])}
 
 
 def raises(rows: list[dict]) -> dict[str, list[int]]:
-    """Per day: [times the window came up by itself, how many of those led to a jump from one of their rows in an hour]."""
+    """Per day: [times the window came up by itself, how many of those led to a jump from, or an answer to, one of their rows in an hour]."""
     days: dict[str, list[int]] = {}
     for r in rows:
         if r["what"] == "raise":
-            hit = any(g["what"] == "go" and 0 <= g["at"] - r["at"] <= 3600 and set(g.get("ids") or []) & set(r["ids"]) for g in rows)
+            hit = any(g["what"] in ("go", "pick") and 0 <= g["at"] - r["at"] <= 3600 and set(g.get("ids") or []) & set(r["ids"]) for g in rows)
             n = days.setdefault(datetime.fromtimestamp(r["at"]).strftime("%Y-%m-%d"), [0, 0])
             n[0] += 1
             n[1] += hit
@@ -320,4 +354,4 @@ def usage(path: str) -> str:
         days[day][key] += 1
     up = raises(rows)
     return "\n".join(f"{d}  열기 {c.get('open', 0)} · 에이전트가 열어 줌 {c.get('agent', 0)} · 다시 봄 {c.get('look', 0)}"
-                     f" · pane 으로 감 {c.get('go', 0)} · 저절로 뜸 {up.get(d, [0, 0])[0]}, 그중 눌러 감 {up.get(d, [0, 0])[1]}" for d, c in sorted(days.items())) or "기록 없음"
+                     f" · pane 으로 감 {c.get('go', 0)} · 데스크에 물음 {c.get('here', 0)} · 앱에서 답함 {c.get('pick', 0)} · 저절로 뜸 {up.get(d, [0, 0])[0]}, 그중 눌러 감 {up.get(d, [0, 0])[1]}" for d, c in sorted(days.items())) or "기록 없음"

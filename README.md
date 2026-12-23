@@ -131,7 +131,8 @@ picks another letter). Inside cmux, the 타임라인 button of the desk band or 
 `/timeline` in the desk, opens it. A new must-see row brings the window up once; while the user types, the
 Dock icon bounces instead and the window waits for a pause. The page's checkbox turns that off. The top rows are the standing
 agents of the roster (`~/.config/cmux/orch-roster.md`): the desk, the area leads and each role that keeps its own
-pane, also when that pane is gone. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
+pane, also when that pane is gone. Unfold a row to read its whole question and pick an answer: the pick is logged as
+the user's decision and reaches the desk as an `answer_picked` patrol row; the button to the desk sends `answer_here`. `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
 ends the server. When the app starts the server, cmux must accept commands from outside its panes
 (`socketControlMode`: `automation`).
 

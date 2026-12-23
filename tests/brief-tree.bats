@@ -219,6 +219,18 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   get -X POST -d "{\"ids\":[\"$id\"],\"raised\":true}" "$u/shown"; get -X POST -d "{\"panel\":\"cccc-panel\",\"ids\":[\"$id\"]}" "$u/go"
   get -X POST -d '{"on":false}' "$u/auto"
   sig2=$(get "$u/signal"); data2=$(get "$u/data")
+  # An answer picked in the app and "answer at the desk" reach the desk as patrol rows; the record stays until it is passed on.
+  patrol() { BRIEF_DESK_DIR="$HOME/desk" python3 "$BRIEF" patrol --read; }   # the desk itself may read its document
+  patrol >/dev/null
+  printf '## A. Tools\n### Scope\n- Covers: `%s`\n### Decision log\n' "$HOME" > "$HOME/.config/cmux/orch-areas.md"
+  BRIEF_DESK_DIR="$HOME/desk" python3 "$BRIEF" ask "이름을 바꿀까요?" --option "바꾼다" --option "그대로" --recommendation "그대로" --no-session --due "$(date +%F)"
+  free=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["items"][-1]["id"])' "$HOME/.local/share/cmux/decisions.json")
+  bad=$(get -X POST -d "{\"id\":\"$id\",\"answer\":\"maybe\"}" -w ' %{http_code}' "$u/pick")
+  picked=$(get -X POST -d "{\"id\":\"$id\",\"answer\":\"yes\"}" -w ' %{http_code}' "$u/pick")
+  again=$(get -X POST -d "{\"id\":\"$id\",\"answer\":\"no\"}" -w ' %{http_code}' "$u/pick")
+  here=$(get -X POST -d "{\"panel\":\"$DESK\",\"here\":\"$free\"}" -w ' %{http_code}' "$u/go")
+  woke=$(grep -c 'agent message .*patrol 1' "$STUB/calls" || true)
+  rows=$(patrol | grep '"ev":"answer_' || true)
   usage=$(python3 "$BRIEF" timeline --usage)
   run python3 "$BRIEF" timeline --stop
   sleep 0.3
@@ -236,7 +248,15 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$(echo "$sig1" | q '[r["title"] for r in d["new"]]')" = "['Tool worker']" ]
   [ "$(echo "$sig2" | q 'd["auto"], d["hot"], d["new"]')" = "False 2 []" ]
   [ "$(echo "$data2" | q 'd["auto"], d["fresh"]')" = "False ['$id']" ]
-  [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 2 · 저절로 뜸 1, 그중 눌러 감 1"* ]] || false
+  [ "$bad" = "그 선택지가 없습니다 400" ]
+  [ "$picked" = "ok 200" ]
+  [[ "$again" == "이미 답한 질문입니다"*" 400" ]] || false
+  echo "here=$here woke=$woke rows=$rows"
+  [ "$woke" -ge 2 ]
+  [ "$(echo "$rows" | sed -n 1p | q 'd["ev"], d["state"], d["id"], d["answer"], d["confirm"], d["question"]')" = "answer_picked idle $id yes True 승인을 게시할까요?" ]
+  [ "$(echo "$rows" | sed -n 2p | q 'd["ev"], d["id"], d["options"], d["recommendation"]')" = "answer_here $free ['바꾼다', '그대로'] 그대로" ]
+  grep -q '"picked"' "$HOME/.local/share/cmux/decisions.json"
+  [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 3 · 데스크에 물음 1 · 앱에서 답함 1 · 저절로 뜸 1, 그중 눌러 감 1"* ]] || false
 }
 
 @test "timeline: the Sessions panel has the button only when the app is there" {

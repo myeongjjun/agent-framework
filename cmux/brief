@@ -3255,12 +3255,14 @@ def _patrol(read, inp=None):
     if read:
         rc, plan, fx = recaps(ss), load_plan(), facts(ss, desk)
         num = {it["panel"]: n for n, it in enumerate(plan["items"], 1) if not it["done"]}
-        live = {x["panel"]: x for x in ss}
+        live = {x["panel"].lower(): x for x in ss}  # 결정 기록의 panel 은 소문자다
         out = []
         for ev in sorted(st["pending"].values(), key=lambda e: e["at"]):
-            x = live.get(ev["panel"], {})
+            x = live.get(ev["panel"].lower(), {})
             row = {"ev": ev["what"], "panel": ev["panel"], "title": ev["title"], "state": x.get("state", "closed"),
                    "todo": num.get(ev["panel"]), "recap": rc.get(ev["panel"].lower())}
+            if not ev["panel"]:
+                row["state"] = None  # 세션이 없는 줄
             if ev["what"] == "new":
                 row["cwd"] = x.get("cwd")
             if ev["what"] == "blocked":
@@ -3273,7 +3275,8 @@ def _patrol(read, inp=None):
                 row.update(check=ev.get("check"), verified=ev.get("verified"))
             elif x:
                 row.update(fx.get(ev["panel"].lower(), {}))
-            for key in ("id", "reason", "held", "record", "line", "diagnostic", "order"):
+            for key in ("id", "reason", "held", "record", "line", "diagnostic", "order", "question", "options", "recommendation",
+                        "card", "answer", "confirm", "logged"):
                 if key in ev:
                     row[key] = ev[key]
             out.append({k: v for k, v in row.items() if v is not None})
@@ -6991,6 +6994,8 @@ def shelf_cards():
                     card["state"] = m.group(1)
                     a = re.search(r"영역:\s*(\S+)", line)
                     card["area"] = a.group(1) if a else ""
+                elif line.startswith("- 지금까지:"):
+                    card["so_far"] = line.partition(":")[2].strip()
                 elif line.startswith("- 열린 질문"):
                     sec = "asks"
                 elif line.startswith("- 새로 시작용 브리프"):
@@ -7790,6 +7795,80 @@ def agent_definition(path):
         return ""
 
 
+def about_question(r, cards, titles):
+    """그 질문이 어느 일의 무엇에 대한 것인지 한 줄: 카드의 제목과 지금까지, 열린 세션이면 이름과 요약."""
+    c = cards.get(r.get("card"))
+    if c:
+        so_far = c.get("so_far", "")
+        return c["title"] + ("" if not so_far or so_far.startswith("(") else ": " + so_far)
+    return titles.get(r["panel"].lower()) or (r.get("source_text", "").partition(" — ")[2] if r.get("source_text") else "")
+
+
+ANSWERS = ("answer_here", "answer_picked")  # 사용자가 시간표 앱에서 누른 것
+
+
+def wake_desk():
+    """앱에서 누른 것을 데스크가 곧 읽게 순찰 알림을 보낸다. 순찰 전체를 돌지 않는다: 순찰은 데스크 문서(클라우드 폴더)를
+    읽고, 앱이 띄운 서버가 그것을 읽으면 앱 이름으로 권한 창이 뜬다. 줄은 데스크의 `brief patrol --read` 가 가져간다."""
+    with file_lock(PATROL + ".lock"):
+        try:
+            with open(PATROL) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            return False
+        desk = (desk_panel() or "").lower()
+        if not desk or st.get("desk") != desk:
+            return False
+        if cmux("agent", "message", desk, "--from", "orch-patrol", "--", "patrol 1").returncode:
+            return False
+        st["notified"] = time.time()
+        with open(PATROL + ".tmp", "w") as f:
+            json.dump(st, f, ensure_ascii=False)
+        os.replace(PATROL + ".tmp", PATROL)
+        return True
+
+
+def answer_event(ident, answer=None):
+    """시간표 앱의 '데스크에 답하기'(answer 없음)와 앱에서 고른 답을 순찰 줄로 남긴다. (오류 글이나 None, 기록) 을 낸다.
+    고른 답은 기록에 `picked` 로 붙고, 기록은 데스크가 전한 뒤 지울 때까지 남는다."""
+    cards = {c["name"]: c for c in shelf_cards()}
+    with decision_store() as state:
+        r = next((r for r in state["items"] if r["id"] == ident), None)
+        if not r:
+            return "이미 정리된 질문입니다", None
+        if r.get("picked"):
+            return "이미 답한 질문입니다. 바꾸려면 데스크에 말해 주세요", None
+        if answer is not None and answer not in r["options"]:
+            return "그 선택지가 없습니다", None
+        kind = ANSWERS[answer is not None]
+        if any(e["what"] == kind and e["id"] == ident for e in state["events"]):
+            return None, r  # 데스크가 아직 읽지 않은 같은 줄이 있다
+        if answer is not None:
+            r["picked"] = {"answer": answer, "at": time.time(), "confirm": timeline_module().outward(r)}
+        decision_event(state, kind, r)
+        ev = state["events"][-1]
+        ev.update({k: r[k] for k in ("question", "options", "recommendation") if r.get(k)})
+        if r.get("card") in cards:
+            ev["card"] = cards[r["card"]]["path"]
+        if answer is not None:
+            ev.update(answer=answer, confirm=r["picked"]["confirm"], logged=log_pick(r, answer, cards.get(r.get("card"))))
+        return None, dict(r)
+
+
+def log_pick(r, answer, card):
+    """앱에서 고른 답을 영역 Decision log 에 by:user 로(`brief decided`). 일의 폴더를 모르거나 그 폴더를 맡은 영역이
+    없으면 False: 데스크가 남긴다."""
+    s = last_seen(r["panel"]) if r["panel"] else {}
+    cwd = s.get("cwd") or ((card or {}).get("meta") or {}).get("cwd")
+    if not cwd:
+        return False
+    env = {**os.environ, "CMUX_PANEL_ID": r["panel"]}
+    done = subprocess.run([sys.executable, DECIDED, f"{r['question']} → {answer} (앱에서 고름)", "--ref",
+                           r.get("card") or s.get("title") or r["id"], "--cwd", cwd, "--asked"],
+                          env=env, capture_output=True, text=True, timeout=20)
+    return done.returncode == 0
+
+
 def timeline_data(reader):
     """시간표 한 장의 자료. 기다리는 대상은 tree_data 의 판정, 질문은 결정 기록에서 가져온다."""
     tl, now = timeline_module(), time.time()
@@ -7843,7 +7922,10 @@ def timeline_data(reader):
             continue
         if r.get("closed", True) and r.get("session") not in live:
             closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r)})
-    asks = [r for r in decision_view()["decisions"] if r["panel"].lower() != desk.lower() or not desk]
+    cards = {c["name"]: c for c in shelf_cards()}
+    titles = {x["panel"].lower(): x["title"] + (": " + rc[x["panel"].lower()] if rc.get(x["panel"].lower()) else "") for x in ss}
+    asks = [{**r, "about": about_question(r, cards, titles)} for r in decision_view()["decisions"]
+            if r["panel"].lower() != desk.lower() or not desk]
     return tl.build(now, rows, asks, list(closed.values()), reader.events, desk, roles, panes, calls)
 
 
@@ -7854,6 +7936,7 @@ def timeline_serve(port):
     from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
     global READ_DESK_DOC
     READ_DESK_DOC = False
+    os.environ.pop("CMUX_PANEL_ID", None)  # 데스크 pane 에서 떴어도 여기서 누른 것은 데스크가 한 일이 아니다
     os.chdir(HOME)  # 데스크 pane 에서 띄우면 지금 폴더가 클라우드 폴더일 수 있다
     idle = float(os.environ.get("BRIEF_TIMELINE_IDLE", "43200"))
     try:
@@ -7868,7 +7951,8 @@ def timeline_serve(port):
         sig = {"auto": True, "seen": None}  # seen 이 None 이면 처음: 지금 있는 줄은 새 신호가 아니다
     lock = threading.Lock()
     box = {"json": saved, "asked": time.time(), "signal": time.time(), "new": [], "hot": 0, "marked": {}}
-    wake, reader, code = threading.Event(), timeline_module().Reader(), timeline_code()
+    tl = timeline_module()
+    wake, reader, code = threading.Event(), tl.Reader(), timeline_code()
 
     def save_signal():
         with open(TIMELINE_SIGNAL + ".tmp", "w") as f:
@@ -7878,11 +7962,12 @@ def timeline_serve(port):
     def signals(data):
         """먼저 볼 것에 처음 나타난 줄. 앱이 보여 줬다고 알리기 전까지 남는다. 사라진 줄은 신호에서 빠진다."""
         with lock:
-            hot = [(i, r) for r in data["wait"] for i in r["ids"]]
+            first = tl.must_see(data)
+            hot = [(i, r) for r in first for i in r["ids"]]
             if sig["seen"] is None:
                 sig["seen"] = [i for i, _ in hot]
                 save_signal()
-            box["hot"] = sum(r["level"] < 2 for r in data["wait"])
+            box["hot"] = len(first)
             box["new"] = [{"id": i, "title": r["title"], "why": r["why"]} for i, r in hot if i not in sig["seen"]]
 
     def changed():
@@ -7917,6 +8002,15 @@ def timeline_serve(port):
         os.makedirs(os.path.dirname(TIMELINE_USAGE), exist_ok=True)
         with open(TIMELINE_USAGE, "a", encoding="utf-8") as f:
             f.write(json.dumps({"at": time.time(), "what": what, **more}) + "\n")
+
+    def told(ident, answer=None):
+        """누른 것을 남기고 데스크를 깨운다: (오류 글이나 None, 데스크를 깨웠는지)."""
+        try:
+            err = answer_event(ident, answer)[0]
+            return err, not err and wake_desk()
+        except (Exception, SystemExit) as e:
+            print(f"timeline: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            return "남기지 못했습니다. 데스크에 직접 말해 주세요", False
 
     class H(BaseHTTPRequestHandler):
         def ours(self):
@@ -7989,9 +8083,24 @@ def timeline_serve(port):
                 if ids and req.get("raised") is True:
                     note("raise", ids=ids)
                 return self.reply(b"ok")
+            if self.path == "/pick":
+                ident, answer = req.get("id"), req.get("answer")
+                if not isinstance(ident, str) or not isinstance(answer, str):
+                    return self.reply("질문이나 답이 없습니다".encode(), 400)
+                err = told(ident, answer)[0]
+                if not err:
+                    note("pick", ids=[ident])
+                return self.reply((err or "ok").encode(), 400 if err else 200)
             if self.path != "/go":
                 return self.reply(b"not found", 404)
             panel = req.get("panel")
+            if isinstance(req.get("here"), str):  # 데스크에 답하기: 무엇을 물을지 데스크가 먼저 안다
+                err, awake = told(req["here"])
+                if err:
+                    return self.reply(err.encode(), 400)
+                note("here", ids=[req["here"]])
+                if not awake:
+                    return self.reply("데스크를 깨우지 못했습니다. 질문은 데스크의 다음 순찰에 전해집니다".encode(), 400)
             err = go_panel(panel) if isinstance(panel, str) else "panel 없음"
             note("go" if not err else "go_failed", panel=str(panel)[:64], ids=ids)
             self.reply((err or "ok").encode(), 400 if err else 200)

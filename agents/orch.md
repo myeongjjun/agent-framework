@@ -279,6 +279,13 @@ On receiving it:
    - `decision_changed` with `order` → decide whether to run the order; the tool only delivers it.
      After you run the order or place its work, clear the record with `brief ask --clear <id>`.
      An order is not the user's: `brief decisions` counts it apart, and it expires after its due day.
+   - `answer_here` → the user pressed "answer at the desk" in the timeline app and is on the way to this pane.
+     Show that question at once as a selection dialog: `question`, `options`, `recommendation`, and one line from `card`.
+     After the answer, pass it on and clear the record with `brief ask --clear <id>`.
+   - `answer_picked` → the user chose `answer` in the timeline app; it counts as the user's own decision.
+     Pass it to the session, or reopen the `card` with it, then clear the record with `brief ask --clear <id>`.
+     When `confirm` is true, you MUST show the user the exact action once more before it runs.
+     When `logged` is false, record the decision in the area's Decision log yourself.
    - `decision_resolved` → record only: the tool resolved it (answered then reported, or its card reopened).
    - `reconcile_error` → record its diagnostic; retry the failed optional check after addressing its cause.
    - `closed` with `check` → it is already recorded as closed without review; do not inspect it again.
