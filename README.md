@@ -78,7 +78,8 @@ Agents start other sessions through `sib spawn`; Codex uses `--codex`.
 existing workspace, and `--new-workspace` opens a dedicated one. `--worktree`
 isolates edits for parallel workers. `--effort <level>` sets either runner's
 reasoning effort; without it, the runner's configuration decides. For Codex, a
-level the model does not list in `models_cache.json` is refused before a pane opens.
+level the model does not list in `models_cache.json` is refused before a pane opens;
+a model that is not in the cache is checked against the levels of all cached models.
 `--read <dir>` (repeatable) declares a folder the task only reads; the start
 directory stays its one write folder. Claude gets `--add-dir <dir>`, so reading
 needs no permission prompt. sib adds only a folder Claude already trusts, or one

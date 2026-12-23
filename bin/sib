@@ -55,7 +55,9 @@
 #                         Without it the agent's own config decides.
 #                         Codex: a level the model does not list in Codex's
 #                         models_cache.json is refused; a model that is not in
-#                         the cache (or no cache) is checked by a fixed list.
+#                         the cache is checked against the levels of all cached
+#                         models. No cache, or a model sib cannot name (a config
+#                         profile picks it): a fixed list.
 #     --agent <name>      claude only: run with that agent definition
 #                         (`claude --agent <name>`, e.g. the desk: orch).
 #                         Codex has no agent definitions: put the role in the brief.
@@ -427,8 +429,9 @@ default_branch() {
   else echo HEAD; fi
 }
 # The levels Codex's own model cache lists for model $1 (empty: the model in
-# config.toml), as "<model>: <level> ...". Nothing when that is not known: no
-# cache, no jq, a model the cache lacks, or a config whose profile may pick it.
+# config.toml), as "<model>: <level> ...". For a model the cache lacks: the
+# levels of all cached models together. Nothing when that is not known: no
+# cache, no jq, or a config whose profile may pick the model.
 codex_model_efforts() {
   local m="$1" home="${CODEX_HOME:-$HOME/.codex}" top
   [[ -f "${home}/models_cache.json" ]] && command -v jq >/dev/null 2>&1 || return 0
@@ -438,9 +441,12 @@ codex_model_efforts() {
     m="$(sed -n "s/^[[:space:]]*model[[:space:]]*=[[:space:]]*[\"']\([^\"']*\)[\"'].*/\1/p" <<<"${top}")"
   fi
   [[ -n "${m}" ]] || return 0
-  jq -r --arg m "${m}" 'first(.models[] | select(.slug == $m))
-    | [.supported_reasoning_levels[].effort] | select(length > 0)
-    | "\($m): \(join(" "))"' "${home}/models_cache.json" 2>/dev/null || true
+  jq -r --arg m "${m}" '[.models[] | select(.slug == $m)][:1] as $hit
+    | (if $hit == [] then .models else $hit end)
+    | reduce (.[].supported_reasoning_levels[]?.effort) as $l ([]; if index([$l]) then . else . + [$l] end)
+    | select(length > 0)
+    | "\($m)\(if $hit == [] then " (not in models_cache.json; levels of all cached models)" else "" end): \(join(" "))"' \
+    "${home}/models_cache.json" 2>/dev/null || true
 }
 # Refuse effort $1 when Codex model $2 (empty: the config's) does not take it.
 # The first turn would fail on it, after the pane looked started.

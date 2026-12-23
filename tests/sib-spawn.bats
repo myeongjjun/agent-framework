@@ -781,11 +781,25 @@ JSON
   ! grep -qE "new-split|new-workspace|exec codex" "$CMUX_STUB_LOG" || false
 }
 
-@test "codex --effort keeps the fixed list when the model's levels are not known" {
+@test "codex --effort: a model the cache lacks is checked against the levels of all cached models" {
   codex_cache
-  # a model the cache lacks
-  run "$SIB" spawn f-new --codex --model gpt-new --effort persistent --workdir "$WORKDIR" --no-report
+  # ultra is in the fixed list, but no cached model lists it
+  run "$SIB" spawn u-bad --codex --model gpt-new --effort ultra --workdir "$WORKDIR" --no-report
+  echo "exit code: $status"; echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"gpt-new (not in models_cache.json; levels of all cached models) must be one of: low high persistent (got: ultra)"* ]] || false
+  ! grep -qE "new-split|new-workspace|exec codex" "$CMUX_STUB_LOG" || false
+  # one cached model lists it
+  run "$SIB" spawn u-ok --codex --model gpt-new --effort persistent --workdir "$WORKDIR" --no-report
   [ "$status" -eq 0 ]
+  # the config's model is the one the cache lacks
+  echo 'model = "gpt-new"' > "$CODEX_HOME/config.toml"
+  run "$SIB" spawn u-conf --codex --effort ultra --workdir "$WORKDIR" --no-report
+  [ "$status" -ne 0 ]
+}
+
+@test "codex --effort keeps the fixed list when no cache or no model name is known" {
+  codex_cache
   # a profile in the config may pick another model
   printf 'profile = "p"\nmodel = "gpt-small"\n' > "$CODEX_HOME/config.toml"
   run "$SIB" spawn f-prof --codex --effort persistent --workdir "$WORKDIR" --no-report
