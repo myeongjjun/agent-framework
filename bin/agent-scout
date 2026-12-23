@@ -42,7 +42,10 @@ yes. The seats, the scan window, the schedule and the measure judge live in ~/.c
                                                    the verdict numbers of docs/agent-hr-design.md 5.4: uses, ok, corrected,
                                                    repeat, asked, each with its source, and the roster verdict line (5.3/5.5).
                                                    --judge asks the judge what only a judge can tell; --write adds the line
-                                                   (refused while counts are provisional)
+                                                   (refused while counts are provisional).
+                                                   A role whose card's done_when names a .jsonl record stands in its own
+                                                   pane: counted from that record and the desk's placements (design
+                                                   5.4.2), no verdict proposed, --write refused (exit 3)
   agent-scout measure desk|lead[:A] [--since D] [--until D] [--write --by user] [--json]
                                                    the same contract for the standing roles (design 12): desk from
                                                    `brief audit` and desk-eval, the area lead from its Decision log.
@@ -1946,6 +1949,7 @@ def role_record(role):
     reeval = day(r"재평가 모델: ([^|\s]+)") or reeval_model(card)
     return {"line": line, "card": card_path, "state": st or "수습", "start": day(r"시작 (\d\d-\d\d)"),
             "verdict": day(r"판정 (\d\d-\d\d)"), "reeval": reeval, "done_when": card.get("done_when", ""),
+            "record": record_path(card.get("done_when", "")), "contract": card.get("contract", ""),
             "evidence": card.get("evidence", ""), "quotes": [l[2:] for l in sec.get("evidence quotes", []) if l.startswith("- ")],
             "lines": lines}
 
@@ -2051,8 +2055,132 @@ def measure(role, since, until, kinds, rec):
               "called_sessions": [s["tokens"] for s in sessions if s["called"]],
               "peer_sessions": [s["tokens"] for s in peers if s["agent"] != role]}
     return {"calls": calls, "unmatched": unmatched, "repeat_items": repeat_items, "target": sorted(target), "tokens": tokens,
+            "pane_sessions": pane,
             "asked": sum(s["asks"] for s in sessions if s["called"]) + len(asked_desk), "asked_desk": asked_desk,
             "asked_peer": round(sum(s["asks"] for s in peers) / len(peers), 2) if peers else None, "peers": len(peers)}
+
+
+# ---------------------------------------------------------------- standing pane roles (design 5.4.2)
+# A role that runs as its own pane (`sib spawn --agent <role>`) is never called, so Agent/Task/Skill calls read 0.
+# Its card's done_when names the record it keeps (a .jsonl path); that record and the desk's placements are counted.
+
+def record_path(done_when):
+    """the .jsonl record a card's done_when names: such a role stands in its own pane. None for a called role."""
+    m = re.search(r"(?:~|/)[\w./~-]*\.jsonl\b", done_when)
+    return os.path.expanduser(m.group(0)) if m else None
+
+
+def record_day(r):
+    v = next((r[k] for k in ("time", "at", "ts") if r.get(k)), None)
+    try:
+        return dt.date.fromtimestamp(v) if isinstance(v, (int, float)) else local_day(v)
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def measure_pane(role, path, since, until, rec, m):
+    """the counts of a standing pane role: days and lines of its own record, the sum of each field in it (a list
+    counts its items), the notes that became placed work, and the desk's use lines."""
+    rows, bad, refs = [], 0, set()
+    try:
+        for l in open(path, errors="replace"):
+            if not l.strip():
+                continue
+            try:
+                r = json.loads(l)
+                d = record_day(r)
+            except (ValueError, AttributeError):
+                d = None
+            if d is None:
+                bad += 1
+            elif since <= d <= until:
+                rows.append((d, r))
+        missing = False
+    except OSError:
+        missing = True
+    sums = {}
+    for _, r in rows:
+        for k, v in r.items():
+            if k in ("time", "at", "ts") or isinstance(v, bool) or not isinstance(v, (int, float, list)):
+                continue
+            sums[k] = sums.get(k, 0) + (len(v) if isinstance(v, list) else v)
+    for f in [path] + glob.glob(os.path.join(os.path.dirname(path), "*.md")):  # the item numbers the role wrote down
+        try:
+            refs |= set(re.findall(r"#(\d+)\b", open(f, errors="replace").read()))
+        except OSError:
+            pass
+    # placed: a desk `place` line or a brief that names the role and one of its items on the same line. The role's name
+    # alone is not enough: work about the role itself names it too.
+    named = re.compile(r"(?<![\w-])" + re.escape(role) + r"(?![\w-])")
+    placed = {}
+
+    def take(text, where):
+        if named.search(text):
+            for n in set(re.findall(r"#(\d+)\b", text)) & refs:
+                if where not in placed.setdefault(n, []):
+                    placed[n].append(where)
+
+    try:
+        for l in open(AREAS, errors="replace"):
+            if re.match(r"^- \d\d-\d\d \d\d:\d\d \| place \|", l) and since <= year_day(l[2:7], until) <= until:
+                w = re.search(r"\| ref:([^\s|]+)", l)
+                take(l, w.group(1) if w else l[2:13])
+    except OSError:
+        pass
+    for f in sorted(glob.glob(os.path.join(BRIEFS, "*.md"))):
+        try:
+            if since <= dt.date.fromtimestamp(os.path.getmtime(f)) <= until:
+                for l in open(f, errors="replace"):
+                    take(l, os.path.basename(f)[:-3])
+        except OSError:
+            continue
+    uses = [r for d, _, r in use_lines(role, rec["lines"]) if since <= year_day(d, until) <= until]
+    return {"path": path, "missing": missing, "lines": len(rows), "unread": bad, "sums": sums,
+            "days": {d.isoformat(): sum(x == d for x, _ in rows) for d in sorted({d for d, _ in rows})},
+            "placed": dict(sorted(placed.items(), key=lambda x: int(x[0]))),
+            "ok": uses.count("ok"), "miss": uses.count("miss"), "corrected": uses.count("corrected"),
+            "correction_turns": [t[:160] for s in m["pane_sessions"] for t in s["corrections"]],
+            "asked": sum(s["asks"] for s in m["pane_sessions"]),
+            "tokens": {k: sum(u[k] for u in m["tokens"]["pane"]) for k in TOKEN_KINDS}}
+
+
+def report_pane(role, rec, m, since, until, args):
+    """print a standing pane role's counts. The card's contract decides and the user judges: no verdict is proposed."""
+    p = measure_pane(role, rec["record"], since, until, rec, m)
+    n = {"uses": len(p["days"]), "record_lines": p["lines"], "placed": len(p["placed"]), "ok": p["ok"],
+         "judged": p["ok"] + p["miss"], "corrected": p["corrected"], "asked": p["asked"]}
+    result = "판정 대기 (카드 contract 로 사용자가 판정)"
+    line = (f"- {mmdd(today())} | {role} | verdict | 창 {mmdd(since)}..{mmdd(until)} · uses {n['uses']}일 (기록 {p['lines']}줄) · "
+            f"placed {n['placed']} · ok {n['ok']}/{n['judged']} · corrected {n['corrected']} · asked {n['asked']} | {result} | by:user")
+    if "--json" in args:
+        print(json.dumps({"role": role, "window": [since.isoformat(), until.isoformat()], "counts": n, "result": result,
+                          "by": "user", "line": line, "record": p, "contract": rec["contract"],
+                          "tokens": token_report(m)[0]}, ensure_ascii=False, indent=1))
+    else:
+        print(f"{role} · {rec['state']} · 창 {since}..{until} · 상시 pane 역할 (부르는 호출이 없어 자기 기록으로 셈)")
+        print(f"  uses       {n['uses']:<6} 기록이 있는 날 수 (하루가 한 번). 기록 {p['path']} 의 {p['lines']}줄: "
+              + (", ".join(f"{d[5:]} {c}" for d, c in p["days"].items()) or "없음")
+              + (" — 기록 파일을 읽지 못함" if p["missing"] else "")
+              + (f" — 시각을 읽지 못한 {p['unread']}줄은 세지 않음" if p["unread"] else ""))
+        print("  record     " + (" · ".join(f"{k} {v}" for k, v in p["sums"].items()) or "-")
+              + "  (같은 기록의 칸별 합, 목록은 개수. 역할이 스스로 적은 값)")
+        print(f"  placed     {n['placed']:<6} 배치된 일이 된 노트의 출처 번호 수: 역할 이름과 역할 기록의 #번호가 한 줄에 있는 Decision log `place` 줄·"
+              f"브리프({BRIEFS}). 같은 번호의 노트 여럿은 1"
+              + "".join(f"\n               #{k} → {', '.join(v)}" for k, v in p["placed"].items()))
+        print(f"  ok         {n['ok']}/{n['judged']:<4} 명부 use 줄 (데스크가 `agent-scout log {role} ok|miss` 로 남긴 날)")
+        print(f"  corrected  {n['corrected']:<6} 명부 `use … corrected` 줄. pane 의 사용자 턴 중 CORRECTION 에 걸린 후보 "
+              f"{len(p['correction_turns'])}건은 세지 않고 보임" + "".join(f"\n               ? {t}" for t in p["correction_turns"]))
+        print(f"  asked      {n['asked']:<6} pane 세션 {len(m['pane_sessions'])}개의 AskUserQuestion (`brief ask` 는 위 record 에 역할이 적은 만큼만)")
+        t, days = p["tokens"], max(n["uses"], 1)
+        print("  tokens     창 합 " + " · ".join(f"{k} {t[k]:,}" for k in TOKEN_KINDS)
+              + f" / 하루 " + " · ".join(f"{k} {t[k] // days:,}" for k in TOKEN_KINDS) + " (pane 세션 기록 usage, 참고)")
+        print("  세지 못함  기록이 없는 것: 새어 나간 사적 정보, 동료의 정정과 불평, 사용자가 쓸모 있다고 한 노트")
+        print(f"  contract   {rec['contract'] or '-'}")
+        print(f"\n{line}")
+    if "--write" in args:
+        print(f"not written: the verdict of {role} is the user's, by the card's contract; the tool only counts", file=sys.stderr)
+        return 3
+    return 0
 
 
 def token_report(m):
@@ -2193,6 +2321,8 @@ def cmd_measure(args):
     if not until:  # the verdict window: probation 7 days, contract 14 days; never past today
         until = min(now, since + dt.timedelta(days=(7 if rec["state"] in ("수습", "probation") else 14)))
     m = measure(role, since, until, kinds, rec)
+    if rec["record"]:
+        return report_pane(role, rec, m, since, until, args)
     graded, judge_error = {}, None
     if "--judge" in args:
         try:

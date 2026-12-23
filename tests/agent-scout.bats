@@ -437,6 +437,72 @@ assert cwd=="/w" and u=={"fresh_in":200,"cached_in":800,"out":20}, u
   [[ "$output" == *"| 해체 (연장 뒤에도 uses < 3) | by:user"* ]]
 }
 
+pane_fixture() {  # a standing pane role: its card names its record; one of its two noted items became placed work
+  calls_fixture
+  mkdir -p "$T/rec"
+  sed -i.bak "s#ok when the user keeps the scope#A day is one use; every visit has its line in \`$T/rec/visits.jsonl\`#; s#re-evaluation model: opus#Keep: 3 placed notes a week#" "$T/l2/rsc.md"
+  cat >"$T/rec/visits.jsonl" <<'EOF2'
+{"time":"2037-11-20 09:00:00","posts":[{"re":1}],"notes":9}
+{"time":"2037-11-24 09:00:00","health":"ok","posts":[{"re":41},{"re":42}],"notes":2}
+{"time":"2037-11-24 10:00:00","health":"ok","posts":[],"notes":0}
+{"time":"2037-11-25 09:00:00","health":"ok","posts":[{"re":43}],"notes":1}
+not json
+EOF2
+  printf '## x\n- who: a, #41\n## y\n- who: b, #42\n## z\n- who: c, #43\n' >"$T/rec/insights.md"
+  # placed: #41 by a place line and its brief, #43 by a brief alone. Not placed: work about the role, another
+  # role's name, a number the role never noted, an answer line, a line before the window
+  {
+    echo '- 11-24 09:30 | place | by:desk | rsc 의 노트(#41)를 배치 | ref:fix-41 | via:table'
+    echo '- 11-24 09:31 | place | by:desk | rsc 정의의 오타를 고치는 세션 배치 | ref:fix-rsc'
+    echo '- 11-24 09:32 | place | by:desk | other-rsc 의 노트(#42)를 배치 | ref:other'
+    echo '- 11-24 09:33 | place | by:desk | rsc 의 노트(#99)를 배치 | ref:unknown'
+    echo '- 11-24 09:34 | answer | by:desk | rsc 의 노트(#42)는 보류 | ref:held'
+    echo '- 11-20 09:34 | place | by:desk | rsc 의 노트(#42)를 배치 | ref:early'
+  } >>"$AGENT_SCOUT_AREAS"
+  echo 'Source: post #41, handed over by rsc' >"$T/briefs/fix-41.md"
+  echo 'small fixes: (rsc, #43)' >"$T/briefs/batch.md"
+  touch -t 203711251000 "$T/briefs/fix-41.md" "$T/briefs/batch.md"
+  rm "$T/claude/p2/cccccccc-0000.jsonl"
+  cat >"$T/claude/p2/ffffffff-0000.jsonl" <<'EOF2'
+{"type":"user","agentSetting":"rsc","timestamp":"2037-11-24T01:00:00Z","cwd":"/home/u/survey","message":{"content":"stand"}}
+{"type":"assistant","agentSetting":"rsc","timestamp":"2037-11-24T01:00:10Z","requestId":"p1","message":{"id":"pm1","model":"claude-x","usage":{"input_tokens":7,"cache_creation_input_tokens":3,"cache_read_input_tokens":500,"output_tokens":20},"content":[]}}
+{"type":"user","agentSetting":"rsc","timestamp":"2037-11-24T02:00:00Z","cwd":"/home/u/survey","message":{"content":"아니 그 글은 틀렸어"}}
+EOF2
+  touch -t 203711250300 "$T/claude/p2/ffffffff-0000.jsonl"
+}
+
+@test "measure: a standing pane role is counted from the record its card names, not from calls" {
+  pane_fixture
+  run "$AS" measure rsc --since 2037-11-24 --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c '
+import json,sys
+d=json.load(sys.stdin); n=d["counts"]; r=d["record"]
+assert n["uses"]==2 and n["record_lines"]==3 and r["unread"]==1, (n, r)      # days; the line before the window is out
+assert r["days"]=={"2037-11-24":2,"2037-11-25":1}, r["days"]
+assert r["sums"]=={"posts":3,"notes":3}, r["sums"]
+assert r["placed"]=={"41":["fix-41"],"43":["batch"]} and n["placed"]==2, r["placed"]
+assert n["ok"]==1 and n["judged"]==1 and n["corrected"]==0, n                # roster use lines, the voided one out
+assert r["correction_turns"]==["아니 그 글은 틀렸어"], r                       # shown, not counted
+assert r["tokens"]=={"fresh_in":10,"cached_in":500,"out":20}, r["tokens"]
+assert d["by"]=="user" and "연장" not in d["result"] and "해체" not in d["result"], d["result"]
+'
+}
+
+@test "measure: a pane role gets no proposed verdict; the card's contract is shown and --write is refused" {
+  pane_fixture
+  run "$AS" measure rsc --since 2037-11-24 --write
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"contract   Keep: 3 placed notes a week"* ]] || false
+  [[ "$output" == *"uses 2일 (기록 3줄) · placed 2 · ok 1/1 · corrected 0 · asked 0 | 판정 대기"* ]] || false
+  [[ "$output" == *"not written: the verdict of rsc is the user's"* ]] || false
+  ! grep -q "| rsc | verdict |" "$AGENT_SCOUT_ROSTER" || false
+  rm "$T/rec/visits.jsonl"
+  run "$AS" measure rsc --since 2037-11-24
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uses       0 "*"기록 파일을 읽지 못함"* ]] || false
+}
+
 @test "usage errors exit 2" {
   run "$AS" new
   [ "$status" -eq 2 ]

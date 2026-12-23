@@ -87,6 +87,8 @@ You MUST pass `--user-approved` only for a role the user said yes to after readi
   failure, stop fixing and ask the form again.
 - On a verdict day, run `agent-scout measure <role> --judge --write` once per role
   (docs/agent-hr-design.md 5.3-5.5). A wrong roster line MUST be cancelled with a `void` line, never edited.
+- A role that stands in its own pane is counted from the `.jsonl` record its card's `done_when` names (design 5.4.2).
+  The user judges it by the card's `contract`; `measure --write` refuses.
 - The desk and the area lead have contracts too: `agent-scout measure desk|lead:A`. Their verdict line is the user's.
 - You MUST NOT pass `--by user` unless the user said the verdict in this pane.
 
