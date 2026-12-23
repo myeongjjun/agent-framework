@@ -87,7 +87,8 @@ desk_spawn() {
   echo "[$(date '+%F %T')] sib spawn $desk_slug${MORNING_BRIEF_HANDOVER:+ (handover: $MORNING_BRIEF_HANDOVER)}"
   # BRIEF_DESK_REMOTE (local.env): every desk, morning or handover, starts with Remote Control on
   # under that one name, so a phone finds today's desk by name. Unset: no Remote Control.
-  "$SIB" spawn "$desk_slug" --agent orch --plugin-dir "$MOD" --new-workspace --name "$desk_title" \
+  # --allow-dialog: 신뢰하지 않은 폴더라도 데스크 pane 은 연다. 데스크가 없으면 알려 줄 곳이 없고, 이 pane 은 사용자가 본다.
+  "$SIB" spawn "$desk_slug" --allow-dialog --agent orch --plugin-dir "$MOD" --new-workspace --name "$desk_title" \
     ${BRIEF_DESK_REMOTE:+--remote-control "$BRIEF_DESK_REMOTE"} \
     --workdir "$BRIEF_CWD" --no-report -- "$(cat "$PROMPT")" \
     || { rc=$?; echo "[$(date '+%F %T')] [morning-brief] sib spawn $desk_slug failed (exit $rc)"; }

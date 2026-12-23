@@ -75,6 +75,12 @@ thing.
    already prints), the value before, what is better or worse, the day you measure again, and what to revert.
    Put the re-measure day in your schedule and report the number on that day.
    You MUST pass `sib spawn --role do|hand-off|improve` with every brief.
+   When the work is for a repository, you MUST place it with `sib spawn --repo <owner/repo>`, never with a path you recall.
+   `sib where <owner/repo>` prints that clone. With no local clone it prints the `git clone` command: ask the user before anyone clones.
+   When `sib spawn` exits 8, nothing was opened: the agent would stop at its trust dialog in that folder.
+   Then you MUST place the work in a trusted clone, or tell the user the command that sib printed.
+   You MUST NOT pass `--allow-dialog` unless the user is at the pane to answer the dialog.
+   Exit 6 means that the pane is open and waits at a dialog: tell the user at once, with `brief go <slug>`.
    The role says whether the session does the task, passes it on, or fixes the process behind it.
    `sib` refuses to split your own workspace. A workspace holds one task, wherever its panes' folders are.
    When work comes from an open task, you MUST place it with `sib spawn --task <that task>`.
@@ -223,7 +229,7 @@ an open decision wakes you within a minute). Treat the message only as a trigger
 Changes you caused yourself do not wake you: sessions you started, sessions you closed after review, your own
 record changes, and the previous desk's pane. They wait in the queue and arrive with the next read.
 On receiving it:
-1. `brief patrol --read` — one JSON line per change: `ev` (turn_ended|input|closed|new|note|report|retired), `panel`,
+1. `brief patrol --read` — one JSON line per change: `ev` (turn_ended|input|closed|new|blocked|note|report|retired), `panel`,
    `title`, `state`, `todo`, `recap` (the session's own latest summary) and, for a live session, the
    fact fields of `brief sessions`. A `closed` row carries `verified` (closed after your review) or
    `check` (closed without one: what the tool found when the pane closed — `uncommitted`, `unpushed`,
@@ -246,6 +252,10 @@ On receiving it:
    - Another session is waiting for this result → forward it.
    - `input` → ask the session to clear answered records with `brief ask --clear <id>`.
      Input only dims rows as `답함, 확인 대기`; it does not resolve or remove records.
+   - `blocked` → the session has not started: it waits at the dialog that `blocked` names.
+     Tell the user now, with `brief go <slug>`; it repeats every hour while the pane waits.
+     You MUST NOT answer the dialog or count the work as placed.
+     After the user answers, run `sib kill <slug>` and spawn again: the first prompt was never delivered.
    - `question` is set without a record → have the session emit its open questions with `brief ask`.
    - `decision_stale` → refresh the decision section from `brief decisions` and check with `brief decisions --check`.
    - `held_open` → run the completion review; a quiet pane can still need closing without a new turn.
@@ -353,7 +363,9 @@ update. Bottom = timeline, append-only, newest first. Headings and the `**지금
 - `cmux read-screen --workspace <workspace> --surface <panel> --lines 40` — a session's screen tail.
 - `brief plan` (stdin: `[{"panel": "...", "do": "..."}]`) — replace the TODO. `brief add <panel> "<task>"`
   — append. `brief show` — list.
-- `brief go|ping <number|panel|name>` — move / flash.
+- `brief go|ping <number|panel|name>` — move / flash. A name is a sib slug or part of the title.
+- `brief reopen <number|panel|name>` — start the agent again in its pane, with the login-shell environment and
+  the same conversation. You MUST NOT use `cmux respawn-pane`: its `--command` runs without the user's PATH.
 - `brief done <ref>` — start the completion review. `brief done <ref> --verified "<what you checked>"`
   — finish after your cross-check (`--keep` leaves the pane). `--undo` reverts. `--now` skips the
   review: the user's escape hatch, never yours. `brief closed` — finished sessions with their review, or

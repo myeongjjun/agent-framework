@@ -290,3 +290,125 @@ assert r["kinds"]["patrol"]["calls"] == 1
 assert abs(r["kinds"]["morning"]["cost"] - 16.04) < 0.01, r["kinds"]["morning"]
 EOF
 }
+
+# --- a pane that waits at a start screen ---------------------------------------
+# cmux knows no agent there (no hook has run yet), so the pane was in no list at all.
+
+stuck_pane() {
+  export BRIEF_SIB="$HOME/bin/sib"
+  cat > "$BRIEF_SIB" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = blocked ] || exit 0
+echo "$*" >> "$STUB/blocked-args"
+[ ! -e "$STUB/blocked-fails" ] || { echo "sib: boom" >&2; exit 1; }
+[ ! -e "$STUB/stuck" ] || printf 'BBBB-PANEL@W1\ttrust dialog\n'
+EOF
+  chmod +x "$BRIEF_SIB"; touch "$STUB/stuck"
+  python3 - "$STUB/current.json" "$HOME" <<'EOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+d["items"].append({"label": "TICKET-1", "cwd": sys.argv[2] + "/old", "agents": [], "projections": [{"panel_id": "BBBB-PANEL", "workspace_id": "W1"}]})
+json.dump(d, open(sys.argv[1], "w"))
+EOF
+  printf 'slug=review-x\nsurface=surface:5\nworkspace=workspace:1\n' > "$BRIEF_SIB_STATE/review-x.env"
+  echo '{"surfaces":[{"ref":"surface:5","id":"BBBB-PANEL"}]}' > "$STUB/surfaces.json"
+}
+
+@test "patrol: a pane at a trust dialog wakes the desk and reads as blocked with its slug, once an hour" {
+  seed '{}'
+  stuck_pane
+  run python3 "$BRIEF" patrol
+  [ "$status" -eq 0 ]
+  woke
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"blocked"'*'"title":"TICKET-1","state":"blocked"'*'"blocked":"trust dialog"'*'"slug":"review-x"'* ]] || false
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" != *'"ev":"blocked"'* ]] || false
+  python3 - "$HOME/.cache/cmux/brief-patrol.json" <<'EOF'
+import json, sys
+st = json.load(open(sys.argv[1])); st["blocked"]["BBBB-PANEL"]["told"] -= 3601; json.dump(st, open(sys.argv[1], "w"))
+EOF
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" == *'"ev":"blocked"'* ]] || false
+  rm "$STUB/stuck"
+  run python3 "$BRIEF" patrol --read
+  [[ "$output" != *'"ev":"blocked"'* ]]
+}
+
+@test "sessions: a pane at a trust dialog is listed as blocked, not idle or missing" {
+  stuck_pane
+  run python3 "$BRIEF" sessions
+  [ "$status" -eq 0 ]
+  python3 - "$output" <<'EOF'
+import json, sys
+x = next(x for x in json.loads(sys.argv[1]) if x["panel"] == "BBBB-PANEL")
+assert (x["state"], x["blocked"], x["slug"]) == ("blocked", "trust dialog", "review-x"), x
+EOF
+}
+
+@test "patrol: a failed look at the panes is said, not passed off as no blocked pane" {
+  seed '{}'
+  stuck_pane; touch "$STUB/blocked-fails"
+  run python3 "$BRIEF" patrol --read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"ev":"reconcile_error"'*'sib: boom'* ]]
+}
+
+@test "patrol: a pane that already has a conversation is never read for a dialog" {
+  seed '{}'
+  stuck_pane
+  mkdir -p "$HOME/.claude/projects/p"; echo '{}' > "$HOME/.claude/projects/p/sid-a.jsonl"
+  run python3 "$BRIEF" patrol
+  grep -q "BBBB-PANEL@W1" "$STUB/blocked-args"
+  ! grep -q "$A" "$STUB/blocked-args"
+}
+
+@test "go: a sib slug finds its pane, before a title that contains it and while the pane is blocked" {
+  stuck_pane
+  sed -i.bak 's/"label": "Task A"/"label": "about review-x"/' "$STUB/current.json"
+  run python3 "$BRIEF" go review-x
+  [ "$status" -eq 0 ]
+  grep -q '\[focus-panel\] \[--panel\] \[BBBB-PANEL\]' "$STUB/calls"
+  rm "$BRIEF_SIB_STATE/review-x.env"
+  run python3 "$BRIEF" go review-x
+  [ "$output" = "이동: about review-x" ]
+}
+
+reopen_setup() {
+  stuck_pane; rm "$STUB/stuck"; export BRIEF_START_WAIT=0
+  mkdir -p "$HOME/.claude/projects/p"; echo '{}' > "$HOME/.claude/projects/p/sid-a.jsonl"
+}
+
+@test "reopen: respawns the pane without a command (the login shell), then resumes the conversation there" {
+  reopen_setup
+  python3 - "$BRIEF_CMUX" <<'EOF'
+import sys
+s = open(sys.argv[1]).read().split("case ")[0]
+open(sys.argv[1], "w").write(s + """case "$1 $2" in
+  "current --json") cat "$STUB/current.json" ;;
+  read-screen*) printf '❯ \\n─────────\\n' ;;
+esac
+""")
+EOF
+  run python3 "$BRIEF" reopen "Task A"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "다시 띄움: Task A"* ]] || false
+  grep -qxF "cmux [respawn-pane] [--surface] [$A] [--workspace] [W1]" "$STUB/calls"
+  grep -qF "[cd $HOME && exec claude --resume sid-a]" "$STUB/calls"
+}
+
+@test "reopen: a working session, a pane without a conversation and an unconfirmed start are not passed off as done" {
+  reopen_setup
+  run python3 "$BRIEF" reopen "Task A"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"입력 칸을 확인하지 못했습니다"* ]] || false
+  : > "$STUB/calls"
+  run python3 "$BRIEF" reopen BBBB-PANEL
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"대화 기록이 없습니다"* ]] || false
+  current working
+  run python3 "$BRIEF" reopen "Task A"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"일하는 중"* ]] || false
+  ! grep -q respawn-pane "$STUB/calls"
+}

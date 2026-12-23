@@ -48,6 +48,13 @@ setup() {
   export SIB_AGENT_DIR="$BATS_TEST_TMPDIR/agents" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
   # No Codex config or model cache from the machine.
   export CODEX_HOME="$BATS_TEST_TMPDIR/codex-home"
+  # A Claude config that trusts the test's folder: sib refuses a start where
+  # the agent would stop at its trust dialog.
+  export CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/claude-config"
+  mkdir -p "$CLAUDE_CONFIG_DIR"
+  printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$(pwd -P)" > "$CLAUDE_CONFIG_DIR/.claude.json"
+  # Never the machine's own clone roots.
+  export SIB_CLONE_ROOTS_FILE="$BATS_TEST_TMPDIR/clone-roots"
 }
 
 # An agent definition that pins model $2, and a `claude -p` stub that logs
@@ -847,7 +854,9 @@ read_setup() {
   unset CLAUDE_CONFIG_DIR CODEX_HOME SIB_TRUST_FILE
   mkdir -p "$HOME/trusted/ref one" "$HOME/trusted/ref2" "$HOME/trusted-not" "$HOME/listed/a" "$HOME/new" "$XDG_CONFIG_HOME/sib"
   HOME_P="$(cd "$HOME" && pwd -P)"
-  jq -n --arg d "$HOME_P/trusted" '{projects:{($d):{hasTrustDialogAccepted:true}}}' > "$HOME/.claude.json"
+  # The start dir is trusted too: only the --read folders differ in trust.
+  jq -n --arg d "$HOME_P/trusted" --arg w "$(cd "$WORKDIR" && pwd -P)" \
+    '{projects:{($d):{hasTrustDialogAccepted:true},($w):{hasTrustDialogAccepted:true}}}' > "$HOME/.claude.json"
   printf '~/listed/*\n' > "$XDG_CONFIG_HOME/sib/trusted-dirs"
 }
 
@@ -981,17 +990,22 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   [[ "$output" == *"pre-trusted"* ]]
 }
 
-@test "a workdir outside the allowlist is left untrusted" {
+@test "a workdir outside the allowlist is left untrusted and refused before a pane opens" {
   trust_setup
-  run "$SIB" spawn tr-no --workdir "$HOME/other"
-  [ "$status" -eq 0 ]
+  run "$SIB" spawn tr-no --new-workspace --workdir "$HOME/other" -- "do the thing"
+  [ "$status" -eq 8 ]
+  [[ "$output" == *"Claude does not trust "*"/other yet"* ]] || false
+  [[ "$output" == *"only the user may answer it"*"nothing was opened"* ]] || false
+  [[ "$output" != *booted* ]] || false
+  ! grep -qE "new-workspace|new-pane|new-split|cmux send" "$CMUX_STUB_LOG" || false
+  [ ! -e "$STATE/tr-no.env" ]
   ! trusted "$(cd "$HOME/other" && pwd -P)"
 }
 
 @test "'*' in the allowlist does not cross a path segment" {
   trust_setup
   run "$SIB" spawn tr-deep --workdir "$HOME/work/proj/deep"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 8 ]
   ! trusted "$(cd "$HOME/work/proj/deep" && pwd -P)"
 }
 
@@ -1064,7 +1078,7 @@ trusted() { jq -e --arg d "$1" '.projects[$d].hasTrustDialogAccepted == true' "$
   trust_setup
   export CMUX_STUB_SCREEN="Do you trust the files in this folder?
 ❯ 1. Yes, I trust this folder"
-  run "$SIB" spawn tr-stuck --workdir "$HOME/other" -- "do the thing"
+  run "$SIB" spawn tr-stuck --allow-dialog --workdir "$HOME/other" -- "do the thing"
   [ "$status" -eq 6 ]
   [[ "$output" == *"trust-folder dialog"* ]] || false
   ! grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG"
@@ -1084,7 +1098,7 @@ This session hasn't worked here before. Is this a directory you created or one y
   Yes, add it
 
 enter to confirm · esc to exit"
-  run "$SIB" spawn tr-added --workdir "$HOME/other" -- "do the thing"
+  run "$SIB" spawn tr-added --allow-dialog --workdir "$HOME/other" -- "do the thing"
   [ "$status" -eq 6 ]
   [[ "$output" == *"Claude's added-folder trust dialog"* ]] || false
   ! grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG" || false
@@ -1897,4 +1911,171 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"sib: spawn: unexpected failure (exit "*"): git worktree add -b "* ]] || false
   [[ "$output" != *"at line"* ]] || false
+}
+
+# --- the start check: would the agent stop at its trust dialog? ----------------
+# Rules read off Claude Code 2.1.357 and Codex 0.179.0 running in each case.
+
+claude_trusts() { printf '{"projects":{"%s":{"hasTrustDialogAccepted":true}}}\n' "$1" > "$HOME/.claude.json"; }
+new_repo() {  # $1 dir, $2 origin url
+  git init -q "$1"
+  git -C "$1" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m init
+  [ -z "${2:-}" ] || git -C "$1" remote add origin "$2"
+}
+
+@test "check claude: a trusted parent covers a folder; trust of the home folder covers nothing below it" {
+  trust_setup
+  home="$(cd "$HOME" && pwd -P)"
+  claude_trusts "$home/other"; mkdir -p "$HOME/other/deep"
+  run "$SIB" check "$HOME/other/deep"
+  [ "$status" -eq 0 ]
+  claude_trusts "$home"
+  run "$SIB" check "$HOME/other"
+  [ "$status" -eq 8 ]
+  echo '{"projects":{}}' > "$HOME/.claude.json"
+  run "$SIB" check "$HOME"
+  [ "$status" -eq 8 ]
+  [[ "$output" == *"never saves trust for the home folder"* ]] || false
+  run "$SIB" check "$HOME/gone"
+  [ "$status" -eq 8 ]
+  [[ "$output" == *"no such folder"* ]]
+}
+
+@test "check: a linked worktree outside a trusted repository starts without a dialog, for both agents" {
+  trust_setup
+  new_repo "$HOME/repo"; git -C "$HOME/repo" worktree add -q --detach "$HOME/other/wt"
+  repo="$(cd "$HOME/repo" && pwd -P)"
+  claude_trusts "$repo"
+  mkdir -p "$HOME/.codex"; printf '[projects."%s"]\ntrust_level = "trusted"\n' "$repo" > "$HOME/.codex/config.toml"
+  run "$SIB" check "$HOME/other/wt"
+  [ "$status" -eq 0 ]
+  run "$SIB" check --codex "$HOME/other/wt"
+  [ "$status" -eq 0 ]
+}
+
+@test "check codex: asks in an untrusted repository and where marked untrusted; not in a plain folder" {
+  trust_setup
+  mkdir -p "$HOME/.codex"; echo 'model = "m"' > "$HOME/.codex/config.toml"
+  new_repo "$HOME/other/repo"
+  other="$(cd "$HOME/other" && pwd -P)"
+  run "$SIB" check --codex "$HOME/other"
+  [ "$status" -eq 0 ]
+  run "$SIB" check --codex "$HOME/other/repo"
+  [ "$status" -eq 8 ]
+  # a trusted parent folder does not cover a repository below it
+  printf '[projects."%s"]\ntrust_level = "trusted"\n' "$other" > "$HOME/.codex/config.toml"
+  run "$SIB" check --codex "$HOME/other/repo"
+  [ "$status" -eq 8 ]
+  printf '[projects."%s"] # x\ntrust_level = "untrusted" # no\n' "$other" > "$HOME/.codex/config.toml"
+  run "$SIB" check --codex "$HOME/other"
+  [ "$status" -eq 8 ]
+  [[ "$output" == *"marked untrusted"* ]]
+}
+
+@test "check: a config that cannot be read is not a reason to refuse, and nothing is written" {
+  trust_setup
+  rm "$HOME/.claude.json"
+  run "$SIB" check "$HOME/other"
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/.claude.json" ]
+  echo 'not json' > "$HOME/.claude.json"
+  run "$SIB" check "$HOME/other"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.claude.json")" = "not json" ]
+}
+
+@test "a refused --worktree spawn leaves no worktree and no branch" {
+  trust_setup
+  new_repo "$HOME/other/repo"; cd "$HOME/other/repo"
+  run "$SIB" spawn wt-no --worktree --role do -- "task"
+  [ "$status" -eq 8 ]
+  [ "$(git worktree list | wc -l | tr -d ' ')" = 1 ]
+  ! git show-ref --verify --quiet refs/heads/sib/wt-no
+}
+
+@test "the start check covers a project MCP approval and the restricted Codex screen on screen" {
+  export CMUX_STUB_SCREEN=$'New MCP server found in this project: x\n\n❯ Continue without using this MCP server\n\nenter to confirm · esc to reject'
+  run "$SIB" spawn mcp-stuck --workdir "$WORKDIR" -- "do the thing"
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"MCP approval dialog"* ]] || false
+  ! grep -q "cmux send .*do the thing" "$CMUX_STUB_LOG" || false
+  export CMUX_STUB_SCREEN=$'Opening will not change saved trust.\n\n› 1. Open restricted\n  2. Back'
+  run "$SIB" blocked surface:5@workspace:6
+  [ "$output" = $'surface:5@workspace:6\ttrust dialog' ]
+}
+
+@test "blocked: names a pane at a trust dialog, stays silent for an input box or a mere mention" {
+  export CMUX_STUB_SCREEN=$' Do you trust this folder?\n\n ❯ No, exit\n   Yes, I trust this folder'
+  run "$SIB" blocked surface:5@workspace:6 surface:7@workspace:8
+  [ "$status" -eq 0 ]
+  [ "$output" = $'surface:5@workspace:6\ttrust dialog\nsurface:7@workspace:8\ttrust dialog' ]
+  export CMUX_STUB_SCREEN=$'Yes, I trust this folder is what it says'
+  run "$SIB" blocked surface:5@workspace:6
+  [ -z "$output" ]
+  unset CMUX_STUB_SCREEN
+  run "$SIB" blocked surface:5@workspace:6
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# --- where: which local clone holds a repository -------------------------------
+
+clones() {
+  R="$BATS_TEST_TMPDIR/r"; mkdir -p "$R/old" "$R/work/deploy" "$R/other"
+  new_repo "$R/old/proxy" git@git.example.com:Acme/proxy.git
+  new_repo "$R/work/proxy" ssh://git@git.example.com:2222/acme/proxy.git
+  new_repo "$R/work/deploy/apps" https://git.example.com/ops/apps
+  new_repo "$R/other/proxy" https://git.example.com/someone/proxy.git
+  git -C "$R/work/proxy" worktree add -q --detach "$R/work/a-proxy-wt"
+  printf '# my clones\n%s\n%s acme ops\n%s\n' "$R/old" "$R/work" "$R/other" > "$SIB_CLONE_ROOTS_FILE"
+}
+
+@test "where: the root that lists the owner wins, whatever form names the repository" {
+  clones
+  for ref in acme/proxy Acme/Proxy#139 https://git.example.com/acme/proxy/pull/139 git@git.example.com:acme/proxy.git; do
+    [ "$("$SIB" where "$ref" 2>/dev/null)" = "$R/work/proxy" ]
+  done
+  run "$SIB" where acme/proxy
+  [[ "$output" == *"also a clone, not used: $R/old/proxy"* ]] || false
+  [[ "$output" != *a-proxy-wt* ]] || false            # a linked worktree is not a clone
+  [ "$("$SIB" where apps)" = "$R/work/deploy/apps" ]
+  [ "$("$SIB" where --all acme/proxy 2>/dev/null)" = "$R/work/proxy"$'\n'"$R/old/proxy" ]
+  printf '%s\n%s\n' "$R/old" "$R/work" > "$SIB_CLONE_ROOTS_FILE"   # no owners: the file's order
+  [ "$("$SIB" where acme/proxy 2>/dev/null)" = "$R/old/proxy" ]
+}
+
+@test "where: a clone whose origin is the repository beats a fork that names it upstream" {
+  clones
+  new_repo "$R/work/aaa" git@git.example.com:me/proxy.git
+  git -C "$R/work/aaa" remote add upstream git@git.example.com:acme/proxy.git
+  [ "$("$SIB" where --all acme/proxy 2>/dev/null | head -1)" = "$R/work/proxy" ]
+  [ "$("$SIB" where --all acme/proxy 2>/dev/null | tail -1)" = "$R/work/aaa" ]
+}
+
+@test "where: a bare name of several repositories is refused; a missing one gets its clone command" {
+  clones
+  run "$SIB" where proxy
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"names several repositories"*"acme/proxy"*"someone/proxy"* ]] || false
+  run "$SIB" where ops/missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"git clone https://git.example.com/ops/missing.git $R/work/missing"* ]] || false
+  [ ! -e "$R/work/missing" ]
+  rm "$SIB_CLONE_ROOTS_FILE"
+  run "$SIB" where acme/proxy
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$SIB_CLONE_ROOTS_FILE"* ]]
+}
+
+@test "--repo starts in the winning clone; a missing clone opens nothing" {
+  clones
+  run "$SIB" spawn by-repo --repo acme/proxy#139
+  [ "$status" -eq 0 ]
+  grep -qx "workdir=$R/work/proxy" "$STATE/by-repo.env"
+  : > "$CMUX_STUB_LOG"
+  run "$SIB" spawn by-repo2 --repo ops/missing
+  [ "$status" -eq 1 ]
+  ! grep -qE "new-pane|new-split|cmux send" "$CMUX_STUB_LOG" || false
+  run "$SIB" spawn by-repo3 --repo acme/proxy --workdir "$WORKDIR"
+  [ "$status" -eq 1 ]
 }

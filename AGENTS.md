@@ -84,6 +84,7 @@ override what an upper layer installs.
 | `~/.claude/agents/{orch,scout-pstack,scout-replay}.md` | agent definitions (copied): the desk and the two agent-scout seats (propose, replay) |
 | `~/.config/cmux/`, `~/.local/bin/brief` | cmux session desk (orch, Sessions panel, morning brief); `~/.config/cmux/` files are symlinks, `brief` is a copy of the committed `cmux/brief` (an edit reaches the desk after commit + install) |
 | `~/.local/share/cmux/orch/` | desk documents seeded once from `cmux/seeds/` (local git, no remote), linked into `~/.config/cmux/` |
+| `~/.config/sib/clone-roots` | not installed, written per machine: `<root> [<owner>...]` lines that `sib where` and `sib spawn --repo` search for the clone of a repository |
 | `~/.config/sib/trusted-dirs` | appended patterns for unattended agent-scout and office-art pane folders |
 | `~/.cmuxterm/automations.json` | L1 rules, merged by id |
 | `~/.claude/.framework-owned`, `~/.claude/.framework-checksums` | install bookkeeping: copied targets L1 owns, source snapshot for `verify.sh` |

@@ -90,6 +90,19 @@ reads the disk and its `--add-dir` grants write. The brief gets a
 write-protected. `/dispatch` turns a brief's `Reads: <dir> [<dir> ...]` line
 into these flags.
 
+`sib spawn` checks the start folder before it opens anything. When the agent would
+stop at its folder-trust dialog there, it exits 8 and prints what the user can do;
+`sib check [--codex] <dir>` asks the same question without a spawn. sib never answers
+a dialog. `--allow-dialog` opens the pane anyway, for a user who is at it. A pane that
+still ends up at a start screen (trust, MCP approval, login) gives exit 6, and
+`brief patrol` tells the desk about it as a `blocked` row.
+
+`sib spawn --repo <owner/repo>` starts in the local clone of a repository, and
+`sib where <owner/repo | URL>` prints it. The clones are looked up in the folders
+listed in `~/.config/sib/clone-roots`, one `<root> [<owner>...]` per line (yours to
+write; not in this repo). The root that lists the owner wins, then the order of the
+file. For a repository with no clone it prints the `git clone` command and runs nothing.
+
 The desk's workspace is never split: a default spawn from it uses a matching
 workdir workspace or a new workspace, and an explicit desk workspace is refused.
 Every spawned brief inherits `## Language` / `- Reply language:` from the local

@@ -35,7 +35,16 @@ case "$1 $2" in
   *) : ;;
 esac
 EOF
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$STUB/sib-args"\necho "✓ sib x (claude) → workspace:7 surface:3"\n' > "$BRIEF_SIB"
+  # sib stub: `check` refuses with $STUB/check, `blocked` prints $STUB/blocked, a spawn records its arguments.
+  cat > "$BRIEF_SIB" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+  check) echo "$*" >> "$STUB/checked"; [ ! -e "$STUB/check" ] || { cat "$STUB/check" >&2; exit 8; } ;;
+  blocked) [ ! -e "$STUB/blocked" ] || printf '%s\t%s\n' "$2" "$(cat "$STUB/blocked")" ;;
+  *) printf "%s\n" "$@" > "$STUB/sib-args"; echo "✓ sib x (claude) → workspace:7 surface:3" ;;
+esac
+EOF
+  export BRIEF_START_WAIT=0
   # `open -b <app>` brings cmux to the front after a move; the stub only records it.
   printf '#!/usr/bin/env bash\necho "open $*" >> "$STUB/calls"\n' > "$HOME/bin/open"
   export PATH="$HOME/bin:$PATH"
@@ -189,7 +198,7 @@ PY
 
 @test "shelf open: a whole card name picks that card even when another card's name contains it" {
   mkdir -p "$SHELF"
-  printf '# One\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  One.\n' > "$SHELF/231114-talk.md"
+  printf '<!-- shelf: {"cwd": "~/work"} -->\n# One\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  One.\n' > "$SHELF/231114-talk.md"
   printf '# Two\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  Two.\n' > "$SHELF/231114-talk-2.md"
   no_sessions
   run python3 "$BRIEF" shelf open 231114-talk
@@ -438,4 +447,51 @@ running: none" >/dev/null
   [[ "$output" == "선반에 올림: $SHELF/"* ]] || false
   [ "$(printf '%s\n' "$stderr" | grep -c '경고: 질문 제목이 지시어로')" -eq 1 ]
   grep -q '이 판정을 Comment로 게시할까요?' "$SHELF"/*.md
+}
+
+@test "shelf open: a folder the agent would not start in opens nothing and says what the user must do" {
+  shelve --state parked
+  no_sessions
+  echo "sib: Claude does not trust /x yet." > "$STUB/check"
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"카드를 열지 않았습니다"*"Claude does not trust /x yet."* ]] || false
+  grep -qx "check $HOME/work" "$STUB/checked"
+  ! grep -q "new-workspace" "$STUB/calls" || false
+  [ ! -e "$STUB/sib-args" ]
+  grep -q '^- 상태: parked' "$SHELF"/*.md
+}
+
+@test "shelf open: a removed folder never falls back to home; --workdir starts from the restart brief there" {
+  shelve
+  no_sessions
+  rmdir "$HOME/work"; mkdir "$HOME/else"
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"폴더가 없습니다: $HOME/work"*"brief shelf open 1 --workdir"* ]] || false
+  ! grep -q "new-workspace" "$STUB/calls" || false
+  run python3 "$BRIEF" shelf open 1 --workdir "$HOME/else"
+  [ "$status" -eq 0 ]
+  grep -qx "$HOME/else" "$STUB/sib-args"
+  [[ "$output" == *"대신 ~/else 에서 새로 시작용 브리프로"* ]]
+}
+
+@test "shelf open: the card of a removed sib worktree starts in its repository" {
+  mkdir -p "$SHELF" "$HOME/repo"
+  printf '<!-- shelf: {"session": "sid-a", "cwd": "~/repo/.sib/worktrees/gone"} -->\n# Gone\n- 상태: open · 올린 날: 11-14\n- 새로 시작용 브리프:\n  Go on.\n' > "$SHELF/231114-gone.md"
+  no_sessions
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 0 ]
+  grep -qx "$HOME/repo" "$STUB/sib-args"
+  ! grep -q -- "--resume" "$STUB/calls" || false
+}
+
+@test "shelf open: a resumed pane that stops at a dialog is reported, and the card stays parked" {
+  shelve --state parked
+  no_sessions
+  echo "trust dialog" > "$STUB/blocked"
+  run python3 "$BRIEF" shelf open 1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"시작 화면에 멈췄습니다(trust dialog)"* ]] || false
+  grep -q '^- 상태: parked' "$SHELF"/*.md
 }

@@ -35,9 +35,14 @@
 #
 # Subcommands:
 #   sib spawn <slug> [--codex] [--model <m>] [--kind <k>] [--effort <level>] [--yolo] [--base <branch>] [--worktree | --shared]
-#             [--workdir <path>] [--workspace <id|ref> | --new-workspace] [--task <name>]
+#             [--workdir <path> | --repo <repo>] [--workspace <id|ref> | --new-workspace] [--task <name>]
 #             [--agent <name>] [--plugin-dir <dir>] [--name <title>]
-#             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [-- <prompt...>]
+#             [--read <dir>]... [--no-report] [--root] [--role do|hand-off|improve] [--allow-dialog] [-- <prompt...>]
+#     --repo <repo>       start in the local clone of <repo> (`sib where` picks it).
+#     --allow-dialog      open the pane although the agent will stop at its
+#                         trust dialog there: only when the user is at the
+#                         pane to answer it. Without it such a start is
+#                         refused before anything is created (exit 8).
 #     --read <dir>        a folder the task only reads (repeatable; the start
 #                         dir stays its one write folder). Claude gets
 #                         `--add-dir <dir>`, so reading it needs no permission
@@ -87,7 +92,20 @@
 #   sib prune         (state of panes that are gone; a clean own worktree goes, its branch stays; prints `pruned <slug>` / `kept <slug> <dirty worktree>`)
 #   sib send <slug> [--queue] <text...>  (the spawner of a --worktree sibling always queues)
 #   sib kill <slug> [--keep-worktree]
+#   sib check [--codex] <dir>  (would the agent start in <dir> without a trust dialog? exit 0 yes, 8 no with what to do; writes nothing)
+#   sib where [--all] <repo>   (the local clone of <repo>: a URL, a PR URL, owner/repo[#n], or a bare name that fits one repository.
+#             stdout: the clone that wins; the others go to stderr. No clone: exit 1 and the `git clone` line, never run)
+#   sib blocked <surface>@<workspace>...  (which of these panes wait at a start screen: `<surface>@<workspace><TAB><screen>` lines)
 #   sib trusted <dir>  (exit 0 when <dir> is in the pre-trust allowlist; writes nothing)
+#
+# Clone roots: `sib where` and `--repo` look for clones in the folders listed in
+# $SIB_CLONE_ROOTS_FILE (default ~/.config/sib/clone-roots), one per line:
+#   <root> [<owner>...]      e.g.  ~/work acme widgets
+# The root itself and two levels below it are searched; a linked worktree is
+# not a clone. When several clones hold the repo, the first of these decides:
+# `origin` is the repo (not another remote) > a root that lists the owner >
+# the order of the file > the shallower path > a folder named like the repo.
+# A missing repo belongs in the root that lists its owner, else the first root.
 #
 # Model picker (opt-in): without --model, spawn asks the executable named on the
 # first line of $SIB_MODEL_PICKER_FILE (default ~/.config/sib/model-picker):
@@ -101,7 +119,9 @@
 # the session starts with --model default. SIB_MODEL_PROBE=0 turns it off.
 #
 # spawn exit codes: 5 prompt not delivered · 6 the pane waits at a start screen
-# (trust, update, hooks review) · 7 Codex rejected the model on the first turn.
+# (trust, update, hooks review, MCP approval) · 7 Codex rejected the model on the
+# first turn · 8 refused before a pane was opened: the agent would stop at its
+# trust dialog in that folder.
 #
 # Talk to a sibling by focusing its cmux pane and typing, or `sib send <slug> "..."`.
 # Trade-off vs zmx: no detached persistence — the agent lives only while its pane is open.
@@ -375,15 +395,175 @@ trust_allowlisted() {
   rm -f "${tmp}"
 }
 # Exit 0 when Claude already trusts the physical dir $1 or a parent of it
-# (hasTrustDialogAccepted in ~/.claude.json covers everything below). A
+# (hasTrustDialogAccepted in ~/.claude.json covers everything below, except
+# that a flag on the home folder covers only the home folder itself). A
 # `--add-dir` folder without that trust opens a trust dialog at start.
 claude_trusted() {
-  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+  local cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" home
   command -v jq >/dev/null 2>&1 && [[ -f "${cfg}" ]] || return 1
-  jq -e --arg d "$1" '[(.projects // {}) | to_entries[]
+  home="$(cd "${HOME}" 2>/dev/null && pwd -P)" || home="${HOME}"
+  jq -e --arg d "$1" --arg h "${home}" '[(.projects // {}) | to_entries[]
       | select(.value.hasTrustDialogAccepted == true) | .key as $k
-      | select($k == $d or ($d | startswith(($k | rtrimstr("/")) + "/")))]
+      | select($k == $d or ($k != $h and ($d | startswith(($k | rtrimstr("/")) + "/"))))]
       | length > 0' "${cfg}" >/dev/null 2>&1
+}
+# The main checkout of the git repository that holds dir $1; empty outside
+# git. Both agents take a linked worktree as part of it.
+main_checkout() {
+  local g; g="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  [[ "${g}" == */.git ]] && echo "${g%/.git}"
+  return 0
+}
+# The trust level config.toml records for exactly dir $1 (empty: none).
+codex_trust_level() {
+  awk -v h="[projects.\"$1\"]" '/^[[:space:]]*\[/ { t = $0; gsub(/^[[:space:]]+|[[:space:]]*(#.*)?$/, "", t); on = (t == h); next }
+    on && /^[[:space:]]*trust_level[[:space:]]*=/ { v = $0; sub(/^[^=]*=[[:space:]]*/, "", v); gsub(/["'"'"']|[[:space:]]*(#.*)?$/, "", v); print v; exit }' \
+    "${CODEX_HOME:-$HOME/.codex}/config.toml" 2>/dev/null || true
+}
+# Would agent $1 stop at its folder-trust dialog when it starts in the
+# physical dir $2? Prints why and exits 0 when it would. Exits 1 when it would
+# not, and also when that is not known (no config file, no jq): the boot check
+# still sees a real dialog, and a start that would work is never refused.
+# Read-only. The rules were read off the running agents (Claude Code 2.1.357,
+# Codex 0.179.0): Claude asks in every folder without trust; Codex asks in a
+# git repository without trust, and always where the level is "untrusted".
+start_blocker() {
+  local dir="$2" main cfg p lvl
+  main="$(main_checkout "${dir}")"
+  if [[ "$1" == claude ]]; then
+    cfg="${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json"
+    command -v jq >/dev/null 2>&1 && jq -e . "${cfg}" >/dev/null 2>&1 || return 1
+    trust_listed "${dir}" && return 1
+    claude_trusted "${dir}" && return 1
+    [[ -n "${main}" ]] && claude_trusted "${main}" && return 1
+    if [[ "${dir}" == "$(cd "${HOME}" && pwd -P)" ]]; then
+      echo "Claude never saves trust for the home folder, so it asks at every start there"
+    else echo "Claude does not trust ${dir} yet"; fi
+    return 0
+  fi
+  cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
+  # An inline `projects = {...}` table is not parsed here: not known.
+  [[ -f "${cfg}" ]] && ! grep -qE '^[[:space:]]*projects[[:space:]]*[.=]' "${cfg}" || return 1
+  for p in "${dir}" "$(git -C "${dir}" rev-parse --show-toplevel 2>/dev/null || true)" "${main}"; do
+    [[ -n "${p}" ]] || continue
+    lvl="$(codex_trust_level "${p}")"
+    [[ "${lvl}" == trusted ]] && return 1
+    [[ -n "${lvl}" ]] && { echo "Codex has ${p} marked ${lvl}, so it asks at every start there"; return 0; }
+  done
+  [[ -n "${main}" ]] || return 1
+  trust_listed "${dir}" && return 1
+  echo "Codex does not trust the repository ${main} yet"
+}
+# What the user can do about it, on stderr. $1 agent, $2 dir, $3 reason.
+explain_blocker() {
+  local r c
+  echo "sib: $3." >&2
+  echo "  A session there would wait at the trust dialog, and only the user may answer it. The user can:" >&2
+  [[ "$2" == "$(cd "${HOME}" && pwd -P)" ]] || echo "  - trust it once: open a pane, run  cd $(printf %q "$2") && $1  and accept the dialog" >&2
+  echo "  - or have the work start in a folder that is already trusted (--workdir <dir>, --repo <owner/repo>)" >&2
+  r="$(git -C "$2" remote get-url origin 2>/dev/null || true)"
+  if [[ -n "${r}" && -f "${SIB_CLONE_ROOTS_FILE}" ]]; then
+    while IFS= read -r c; do
+      [[ -n "${c}" && "${c}" != "$2" ]] || continue
+      start_blocker "$1" "${c}" >/dev/null || echo "    the same repository is at ${c}, where $1 starts without a dialog" >&2
+    done < <(find_clones "$(repo_key "${r}")")
+  fi
+}
+
+# --- which local clone holds a repository (see "Clone roots" in the header) ---
+SIB_CLONE_ROOTS_FILE="${SIB_CLONE_ROOTS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/sib/clone-roots}"
+# "host/owner/repo", "owner/repo" or "repo", lower-cased, from any way to name
+# a repository: a clone or web URL (also of a PR), git@host:owner/repo,
+# owner/repo, owner/repo#12.
+repo_key() {
+  local u="$1" scheme=0
+  u="${u%%#*}"; u="${u%%\?*}"
+  [[ "${u}" == *://* ]] && { scheme=1; u="${u#*://}"; }
+  u="${u#*@}"
+  if (( scheme )); then u="$(sed -E 's#^([^/:]+):[0-9]+/#\1/#' <<<"${u}")"; else u="${u/://}"; fi
+  u="${u%/}"
+  # A host has a dot in its first segment and at least two segments after it.
+  if [[ "${u%%/*}" == *.* && "${u}" == */*/* ]]; then u="$(cut -d/ -f1-3 <<<"${u}")"; else u="$(cut -d/ -f1-2 <<<"${u}")"; fi
+  tr '[:upper:]' '[:lower:]' <<<"${u%.git}"
+}
+# "<root><TAB><owner> <owner>..." per line of the roots file; ~ expanded.
+clone_roots() {
+  local line root owners
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%%#*}"
+    read -r root owners <<<"${line}" || true
+    [[ -n "${root}" ]] || continue
+    # shellcheck disable=SC2088  # matching a literal ~, not expanding one
+    [[ "${root}" == "~/"* ]] && root="${HOME}/${root#\~/}"
+    printf '%s\t%s\n' "${root%/}" "$(tr '[:upper:]' '[:lower:]' <<<"${owners}")"
+  done < "${SIB_CLONE_ROOTS_FILE}"
+}
+# "<remote name><TAB><url><TAB><clone dir>" for each remote of each clone
+# below root $1. One awk reads all .git/config files: a git call per clone
+# costs seconds. A linked worktree has no .git/config, so it is not listed.
+remotes_below() {
+  local f files=()
+  for f in "$1"/.git/config "$1"/*/.git/config "$1"/*/*/.git/config; do [[ -f "${f}" ]] && files+=("${f}"); done
+  (( ${#files[@]} )) || return 0
+  awk '/^[[:space:]]*\[/ { r = ""; if ($0 ~ /^[[:space:]]*\[remote "/) { r = $0; sub(/^[^"]*"/, "", r); sub(/".*/, "", r) } next }
+    r != "" && /^[[:space:]]*url[[:space:]]*=/ { u = $0; sub(/^[^=]*=[[:space:]]*/, "", u); d = FILENAME; sub(/\/\.git\/config$/, "", d); print r "\t" u "\t" d; r = "" }' \
+    "${files[@]}"
+}
+# The clones of repository key $1, the winner first: "<clone dir><TAB><key of its remote>".
+ranked_clones() {
+  local want="$1" root owners n=0 name url dir key owner rel depth
+  while IFS=$'\t' read -r root owners; do
+    n=$((n + 1))
+    while IFS=$'\t' read -r name url dir; do
+      # Cheap look first: repo_key starts processes, and most clones do not match.
+      [[ "$(basename "${url%/}" .git | tr '[:upper:]' '[:lower:]')" == "${want##*/}" ]] || continue
+      key="$(repo_key "${url}")"
+      [[ "${key}" == "${want}" || "${key}" == */"${want}" ]] || continue
+      owner="${key%/*}"; owner="${owner##*/}"; rel="${dir#"${root}"}"; depth="${rel//[^\/]/}"
+      printf '%d\t%d\t%d\t%d\t%d\t%s\t%s\n' "$([[ "${name}" == origin ]] && echo 0 || echo 1)" \
+        "$([[ " ${owners} " == *" ${owner} "* ]] && echo 0 || echo 1)" "${n}" "${#depth}" \
+        "$([[ "$(basename "${dir}" | tr '[:upper:]' '[:lower:]')" == "${key##*/}" ]] && echo 0 || echo 1)" "${dir}" "${key}"
+    done < <(remotes_below "${root}")
+  done < <(clone_roots) | sort -t$'\t' -k1,1n -k2,2n -k3,3n -k4,4n -k5,5n -k6,6 | cut -f6,7 | awk -F'\t' '!seen[$1]++'
+}
+find_clones() { ranked_clones "$1" | cut -f1; }
+# Where a repository with no local clone belongs, on stderr. $1: its key.
+explain_missing() {
+  local key="$1" owner="" repo="${1##*/}" root owners first="" home="" url="" r u d
+  [[ "${key}" == */* ]] && { owner="${key%/*}"; owner="${owner##*/}"; }
+  while IFS=$'\t' read -r root owners; do
+    [[ -n "${first}" ]] || first="${root}"
+    [[ -z "${home}" && -n "${owner}" && " ${owners} " == *" ${owner} "* ]] && home="${root}"
+    # The URL form of a clone with the same owner, with this repo's name.
+    if [[ -z "${url}" && -n "${owner}" ]]; then
+      while IFS=$'\t' read -r r u d; do
+        [[ "$(repo_key "${u}")" == *"${key%/*}"/* ]] && { url="${u%/*}/${repo}.git"; break; }
+      done < <(remotes_below "${root}")
+    fi
+  done < <(clone_roots)
+  if [[ -z "${url}" ]]; then
+    case "${key}" in */*/*) url="git@${key%%/*}:${key#*/}.git" ;; *) url="<url of ${key}>" ;; esac
+  fi
+  echo "sib: no local clone of ${key} in the roots of ${SIB_CLONE_ROOTS_FILE}" >&2
+  echo "  clone it first:  git clone ${url} $(printf %q "${home:-${first}}/${repo}")" >&2
+}
+# Prints the clone that wins for $1 (as the user named it) and names the
+# others on stderr. Ends sib when there is none, or no roots file.
+resolve_repo() {
+  local key all repos
+  key="$(repo_key "$1")"
+  [[ -n "${key}" && "${key}" != */ ]] || die "not a repository name: $1"
+  [[ -f "${SIB_CLONE_ROOTS_FILE}" ]] || die "no clone roots yet: list the folders that hold your clones in ${SIB_CLONE_ROOTS_FILE}, one per line: <root> [<owner>...]"
+  all="$(ranked_clones "${key}")"
+  [[ -n "${all}" ]] || { explain_missing "${key}"; exit 1; }
+  # A bare name may fit different repositories (charts): never pick one of them.
+  repos="$(cut -f2 <<<"${all}" | cut -d/ -f2- | sort -u)"
+  if [[ "${key}" != */* && "${repos}" == *$'\n'* ]]; then
+    die "'$1' names several repositories here: $(paste -sd' ' - <<<"${repos}"). Give owner/repo"
+  fi
+  all="$(cut -f1 <<<"${all}")"
+  sed -n '2,$s/^/  also a clone, not used: /p' <<<"${all}" >&2
+  head -1 <<<"${all}"
 }
 # Codex: a [projects."<dir>"] table with trust_level = "trusted" in config.toml.
 # An existing table for the dir is left alone (an explicit "untrusted" stays).
@@ -514,6 +694,47 @@ model_refused() {
     echo "ok $(date +%s)" > "${cache}"
   fi
 }
+# A start screen that blocks a pane until a human answers it: prints the name
+# of the one agent $1 shows on screen text $2, exit 1 when there is none.
+# Claude: the folder-trust dialog, also for an --add-dir folder, and the
+# first-run and project approvals. Codex: the folder-trust screen, the update
+# screen and the hooks-review screen. Each is an option list drawn with the
+# input box's own marker, and any key picks an option: Enter on the update
+# screen runs `brew upgrade` and ends the pane; on the hooks screen it may
+# trust hooks.
+start_screen() {
+  local scr="$2"
+  if [[ "$1" == "claude" ]]; then
+    # Case-insensitive; start_screen runs in $(...), so the shopt stays there.
+    shopt -s nocasematch
+    # The --add-dir dialog has its own text and puts its marker at an option.
+    [[ "${scr}" == *'Adding a new directory'* || "${scr}" == *'No, start without it'* ]] \
+      && { echo "added-folder trust dialog (an --add-dir folder Claude does not trust yet)"; return 0; }
+    [[ "${scr}" == *'trust this folder'* || "${scr}" == *'do you trust the files'* ]] \
+      && { echo trust; return 0; }
+    [[ "${scr}" == *'Choose the text style'* ]] && { echo "first-run screen (theme)"; return 0; }
+    [[ "${scr}" == *'Select login method'* ]] && { echo "login screen (Select login method)"; return 0; }
+    # Phrases a task may mention: only together with the dialog's key hints.
+    if [[ "${scr}" == *'enter to confirm'* ]]; then
+      [[ "${scr}" == *'new MCP server'*'found in this project'* ]] \
+        && { echo "MCP approval dialog (.mcp.json has a server nobody has accepted or rejected yet)"; return 0; }
+      [[ "${scr}" == *'external CLAUDE.md file imports'* ]] \
+        && { echo "CLAUDE.md imports dialog (Allow external CLAUDE.md file imports?)"; return 0; }
+      [[ "${scr}" == *'running in Bypass Permissions mode'* ]] \
+        && { echo "bypass-permissions warning"; return 0; }
+    fi
+  else
+    # An untrusted folder's screen offers "Open restricted" instead.
+    [[ "${scr}" == *'Trust this folder?'* || "${scr}" == *'Trust and continue'* \
+       || "${scr}" == *'Opening will not change saved trust'* ]] && { echo trust; return 0; }
+    [[ "${scr}" == *'Update available'* ]] \
+      && [[ "${scr}" == *'Update now'* || "${scr}" == *'Skip until next version'* ]] \
+      && { echo "update screen (Update available: Update now / Skip)"; return 0; }
+    [[ "${scr}" == *'Hooks need review'* || "${scr}" == *'Trust all and continue'* ]] \
+      && { echo "hooks-review screen (Hooks need review: Trust all / Continue without trusting)"; return 0; }
+  fi
+  return 1
+}
 usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d'; }
 
 cmd="${1:-}"; shift || true
@@ -537,7 +758,7 @@ spawn)
   agent="claude"; yolo=0
   base="HEAD"; base_set=0; do_worktree=0; shared=0; prompt=""
   workdir=""; target_ws=""; new_ws=0; report=1; model=""; effort=""; root=0; kind=""; role=""
-  agent_def=""; plugin_dir=""; ws_name=""; reads=(); task=""
+  agent_def=""; plugin_dir=""; ws_name=""; reads=(); task=""; repo_ref=""; allow_dialog=0
   while (($#)); do case "$1" in
     --codex)            agent="codex" ;;
     --model)            shift; model="${1:?--model needs a model name}" ;;
@@ -554,6 +775,8 @@ spawn)
     --worktree)         do_worktree=1 ;;
     --shared)           shared=1 ;;
     --workdir|--cwd)    shift; workdir="${1:?--workdir needs a path}" ;;
+    --repo)             shift; repo_ref="${1:?--repo needs a repository (owner/repo or a URL)}" ;;
+    --allow-dialog)     allow_dialog=1 ;;
     --workspace)        shift; target_ws="${1:?--workspace needs an id|ref}" ;;
     --new-workspace)    new_ws=1 ;;
     --report)           report=1 ;;   # default; kept for older callers
@@ -565,6 +788,8 @@ spawn)
   esac; shift || true; done
   [[ -n "${target_ws}" ]] && (( new_ws )) && die "--workspace and --new-workspace are mutually exclusive"
   (( do_worktree && shared )) && die "--worktree and --shared are mutually exclusive"
+  [[ -n "${repo_ref}" && -n "${workdir}" ]] && die "--repo and --workdir are mutually exclusive"
+  [[ -n "${repo_ref}" ]] && (( do_worktree )) && die "--repo names the start dir; do not combine it with --worktree"
   [[ -n "${ws_name}" ]] && (( ! new_ws )) && die "--name titles a new workspace; use it with --new-workspace"
   [[ -z "${task}" || "${task}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--task must be a plain name (letters, digits, . _ -): ${task}"
   # Every placement but --new-workspace splits a pane of the caller's
@@ -719,17 +944,35 @@ ${prompt}"
   # adopt W's cwd so the pane and the agent's directory agree. (Without this,
   # the pane lands in W but the agent starts in the caller's PWD.)
   start_dir="${PWD}"
-  if [[ -n "${workdir}" ]]; then
+  if [[ -n "${repo_ref}" ]]; then
+    start_dir="$(resolve_repo "${repo_ref}")" || exit $?
+    echo "  repo ${repo_ref}: ${start_dir}" >&2
+  elif [[ -n "${workdir}" ]]; then
     start_dir="${workdir}"
   elif [[ -n "${target_ws}" ]] && (( ! do_worktree )); then
     ws_cwd="$(workspace_cwd "${target_ws}")"
     [[ -n "${ws_cwd}" ]] && start_dir="${ws_cwd}"
   fi
+  # Would the agent stop at its trust dialog in $1? Then nothing is created:
+  # a pane that waits there works on nothing, and only the user may answer it
+  # (12-22: a review sat at that dialog for a day). Runs before any worktree
+  # or pane exists. A new worktree of a trusted repository needs no trust.
+  refuse_blocked() {
+    local d why
+    (( ! allow_dialog )) || return 0
+    d="$(cd "$1" && pwd -P)"
+    why="$(start_blocker "${agent}" "${d}")" || return 0
+    explain_blocker "${agent}" "${d}" "${why}"
+    echo "  nothing was opened. With the user at the pane to answer the dialog: --allow-dialog" >&2
+    exit 8
+  }
   if (( do_worktree )); then
     git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not in a git repo (--worktree requires one)"
     repo="$(basename "$(git rev-parse --show-toplevel)")"
     wt="${WT_ROOT}/${repo}-${slug}"
     [[ -e "${wt}" ]] && die "worktree exists: ${wt}"
+    # The new worktree's own path may be on the allowlist though the repo is not.
+    trust_listed "$(cd "${WT_ROOT}" && pwd -P)/${repo}-${slug}" || refuse_blocked "${PWD}"
     git worktree add -b "sib/${slug}" "${wt}" "${base}" >/dev/null
     start_dir="${wt}"
   fi
@@ -752,6 +995,11 @@ ${prompt}"
         isolated_from="$(state_get "${g}" slug)"; break
       done
     fi
+  fi
+  if [[ -n "${isolated_from}" ]]; then
+    refuse_blocked "${my_top}"
+  elif (( ! do_worktree )); then
+    refuse_blocked "${start_dir}"
   fi
   if [[ -n "${isolated_from}" ]]; then
     git -C "${my_top}" show-ref --verify --quiet "refs/heads/sib/${slug}" \
@@ -1010,38 +1258,13 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
       [[ $'\n'"${scr}" == *$'\n'"${ready_marker}"* && "${scr}" == *'──────────'* ]]
     fi
   }
-  # A start screen that blocks the pane until a human answers it. Prints its
-  # name. Claude: the folder-trust dialog, also for an --add-dir folder. Codex: the folder-trust screen, the
-  # update screen and the hooks-review screen. Each is an option list drawn with the input box's
-  # own marker, and any key picks an option: Enter on the update screen runs
-  # `brew upgrade` and ends the pane; on the hooks screen it may trust hooks.
-  start_screen() {
-    local scr="$1"
-    if [[ "${agent}" == "claude" ]]; then
-      # Case-insensitive; start_screen runs in $(...), so the shopt stays there.
-      shopt -s nocasematch
-      # The --add-dir dialog has its own text and puts its marker at an option.
-      [[ "${scr}" == *'Adding a new directory'* || "${scr}" == *'No, start without it'* ]] \
-        && { echo "added-folder trust dialog (an --add-dir folder Claude does not trust yet)"; return 0; }
-      [[ "${scr}" == *'trust this folder'* || "${scr}" == *'do you trust the files'* ]] \
-        && { echo trust; return 0; }
-    else
-      [[ "${scr}" == *'Trust this folder?'* || "${scr}" == *'Trust and continue'* ]] && { echo trust; return 0; }
-      [[ "${scr}" == *'Update available'* ]] \
-        && [[ "${scr}" == *'Update now'* || "${scr}" == *'Skip until next version'* ]] \
-        && { echo "update screen (Update available: Update now / Skip)"; return 0; }
-      [[ "${scr}" == *'Hooks need review'* || "${scr}" == *'Trust all and continue'* ]] \
-        && { echo "hooks-review screen (Hooks need review: Trust all / Continue without trusting)"; return 0; }
-    fi
-    return 1
-  }
   booted=0; trust_blocked=0; blocked_by=""
   # SIB_BOOT_POLLS: tests lower it (a stubbed screen changes only on sends).
   for i in $(seq 1 "${SIB_BOOT_POLLS:-70}"); do
     if scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)"; then
       # Start screens first: their option list starts with the input marker and
       # may sit under a rule line, so it can look like the input box.
-      if blocked_by="$(start_screen "${scr}")"; then
+      if blocked_by="$(start_screen "${agent}" "${scr}")"; then
         [[ "${blocked_by}" == trust ]] && trust_blocked=1
         break
       fi
@@ -1114,7 +1337,7 @@ Folders (from sib): write in ${start_dir} (your cwd); read only ${read_dirs[*]}.
   # A start screen drawn after the input box (Codex's update or hooks screen)
   # made the delivery fail: name it, as at boot, not as a missing prompt.
   if [[ -n "${delivery}" ]] && scr="$(cmux read-screen --surface "${surface}" --workspace "${ws}" --lines 60 2>/dev/null)" \
-     && blocked_by="$(start_screen "${scr}")"; then
+     && blocked_by="$(start_screen "${agent}" "${scr}")"; then
     echo "✗ sib '${slug}' (${agent}) → ${ws} ${surface} — waiting at $([[ ${agent} == codex ]] && echo "Codex's ${blocked_by}" || echo "Claude's trust-folder dialog"), drawn after the input box" >&2
     echo "  prompt ${delivery}" >&2
     echo "  answer it in the pane (user decision) — the pane stays open; then: sib send ${slug} \"...\"" >&2
@@ -1230,6 +1453,38 @@ kill)
   fi
   rm -f "$f"
   echo "✓ killed ${slug}"
+  ;;
+
+check)
+  # Read-only: would the agent start in <dir> without a trust dialog?
+  agent=claude; [[ "${1:-}" == --codex ]] && { agent=codex; shift; }
+  d="${1:?sib check [--codex] <dir>}"
+  [[ -d "${d}" ]] || { echo "sib: no such folder: ${d}" >&2; exit 8; }
+  d="$(cd "${d}" && pwd -P)"
+  if why="$(start_blocker "${agent}" "${d}")"; then explain_blocker "${agent}" "${d}" "${why}"; exit 8; fi
+  echo "ok: ${agent} starts in ${d} without a trust dialog"
+  ;;
+
+where)
+  all=0; [[ "${1:-}" == --all ]] && { all=1; shift; }
+  ref="${1:?sib where [--all] <repo>}"
+  hit="$(resolve_repo "${ref}")" || exit $?
+  if (( all )); then find_clones "$(repo_key "${ref}")"; else echo "${hit}"; fi
+  ;;
+
+blocked)
+  # Which of the given panes wait at a start screen. The caller picks the
+  # panes (`brief` passes those with no conversation yet): a working session
+  # may show the same words in its own output. An option line must be on the
+  # screen too.
+  for t in "$@"; do
+    scr="$(cmux read-screen --surface "${t%%@*}" --workspace "${t#*@}" --lines 60 2>/dev/null)" || continue
+    grep -qE '^[[:space:]]*(❯|›)[[:space:]]*[^[:space:]]' <<<"${scr}" || continue
+    if name="$(start_screen claude "${scr}")" || name="$(start_screen codex "${scr}")"; then
+      [[ "${name}" == trust ]] && name="trust dialog"
+      printf '%s\t%s\n' "${t}" "${name}"
+    fi
+  done
   ;;
 
 trusted)

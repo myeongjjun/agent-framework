@@ -177,8 +177,12 @@ printed in one of its panes. See also `docs/cmux-cli-reference.md`.
    **Explicit.**
 2. Explicit `--workdir <path>` from the user. **Explicit.**
 3. A path/repo the request clearly names (e.g. "agent-framework에서",
-   "~/foo 에서", "cmux repo에서"). Resolve the repo name to its path.
-   **Explicit.**
+   "~/foo 에서", "cmux repo에서"), or the repo of a PR it names.
+   **Explicit.** Resolve a repo with `sib where <owner/repo | URL>`,
+   never by guessing a path: several clones can exist. It prints the
+   clone that wins. Exit 1 means no local clone (it prints the
+   `git clone` command: ask the user before you clone) or a bare name
+   that fits several repos (give `owner/repo`).
 4. Fallback: the caller's cwd (`cmux sidebar-state | grep '^cwd='`).
    **Inferred.**
 
@@ -360,6 +364,15 @@ Branch on `rc`:
      it, leaving a session that never reports or closes.
   4. If that also fails, tell the user the sibling is up but idle, with
      the surface ref and what the screen shows.
+- **`rc == 6`** (`✗` line) — the pane is open and waits at a dialog that
+  only the user may answer (trust, MCP approval, login). Tell the user
+  which one and where (`brief go <slug>`). Send no key. After the
+  answer, `sib kill "$slug"` and run Step 5 again: `sib send` would
+  deliver the task without the completion contract.
+- **`rc == 8`** — nothing was opened: the agent would stop at its trust
+  dialog in that folder. Give the user the command sib printed, or use
+  the trusted clone it names. `--allow-dialog` only when the user is at
+  the pane to answer.
 - **other non-zero** — spawn itself failed; print sib's error verbatim
   (common cases below).
 
