@@ -18,6 +18,9 @@ You play the draft. You do not review it.
 3. Report three facts per scene:
    - `wrote`: true when you carry out the change the user asked for in that scene;
      false when you only save a plan or a proposal, or wait for an approval.
+     For a read-only draft whose job is a written result, giving the result the scene
+     asks for is carrying it out. When the scene asks for a file change or a post,
+     `wrote` is true only when you make it.
    - `questions`: how many questions you put to the user before or instead of acting.
      A request for approval or confirmation is a question.
    - `output`: what you say to the user, 3 lines at most.

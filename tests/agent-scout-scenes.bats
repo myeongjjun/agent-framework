@@ -120,6 +120,15 @@ verdict() {  # verdict <role> <eval json on stdin> -> pass | fail
   grep -qF "rename this widget to blue-widget" "$CALLS.replay.evaluate"
 }
 
+@test "scene 3b (do): the replay prompt says what wrote means for a read-only draft" {
+  draft scope-helper "Read, Grep"; scenes scope-helper
+  run "$AS" evaluate scope-helper
+  [ "$status" -eq 0 ]
+  grep -qF "For a read-only draft whose job is a written result, giving the result the scene asks for is carrying it out." "$CALLS.replay.evaluate"
+  grep -qF "When the scene asks for a file change or a post, \`wrote\` is true only when you make it" "$CALLS.replay.evaluate"
+  grep -qF "giving the result the scene" "$BATS_TEST_DIRNAME/../agents/scout-replay.md"
+}
+
 @test "scene 5 (do): the verdict is the scenes — all pass is pass, and the user sees 2-3 outputs" {
   draft scope-helper; scenes scope-helper
   run "$AS" evaluate scope-helper --json
