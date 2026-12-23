@@ -179,32 +179,60 @@ def signal_id(q: dict) -> str:
     return q.get("id") or hashlib.sha256(f"{q.get('panel')}\0{q['question']}".encode()).hexdigest()[:12]
 
 
-def next_verdict(field: str, today: date) -> str:
-    """The roster's `판정 MM-DD`, or the next one of `판정 MM-DD부터 N일마다(월)`, as MM-DD with a word when it is past."""
-    m = re.match(r"판정 (\d\d)-(\d\d)(?:부터 (\d+)일마다(?:\((.)\))?)?", field)
-    if not m:
-        return ""
+def roster_date(text: str, today: date) -> date | None:
+    """The roster's `MM-DD`; it writes no year, so the one that puts the day within half a year of today."""
+    if not re.fullmatch(r"\d\d-\d\d", text):
+        return None
     try:
-        day = date(today.year, int(m[1]), int(m[2]))
+        day = date(today.year, int(text[:2]), int(text[3:]))
     except ValueError:
+        return None
+    off = (day - today).days
+    return day.replace(year=today.year + (off < -183) - (off > 183)) if abs(off) > 183 else day
+
+
+def verdict_log(roster: str, today: date) -> dict[str, list[date]]:
+    """name -> the days on which the user judged it (`- MM-DD | name | verdict | ...` in `## Log`)."""
+    out: dict[str, list[date]] = {}
+    section = ""
+    for line in roster.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        f = [x.strip() for x in line[2:].split("|")]
+        if section == "Log" and line.startswith("- ") and len(f) > 2 and f[2] == "verdict" and (day := roster_date(f[0], today)):
+            out.setdefault(f[1], []).append(day)
+    return out
+
+
+def verdict_due(field: str, judged: list[date], today: date) -> tuple[date | None, bool]:
+    """(day, open): the roster's `판정 MM-DD` or the round of `판정 MM-DD부터 N일마다` that counts now.
+
+    A round that came and has no verdict stays open until the next round comes; the next date never hides it. This is the
+    one rule for `brief evals` and the timeline. A judged round gives the next one, or None when there is none."""
+    m = re.match(r"판정 (\d\d-\d\d)(?:부터 (\d+)일마다)?", field)
+    day = roster_date(m[1], today) if m else None
+    if not day:
+        return None, False
+    every = timedelta(days=int(m[2] or 0))
+    while every and day + every <= today:
+        day += every
+    if day <= today and any(v >= day for v in judged):
+        return (day + every if every else None), False
+    return day, day <= today
+
+
+def verdict_text(field: str, judged: list[date], today: date) -> str:
+    day, late = verdict_due(field, judged, today)
+    if not day:
         return ""
-    if (day - today).days > 180:  # the roster writes no year
-        day = day.replace(year=today.year - 1)
-    elif (today - day).days > 180 and not m[3]:
-        day = day.replace(year=today.year + 1)
-    if m[3]:
-        if m[4] and m[4] in "월화수목금토일":
-            day += timedelta(days=("월화수목금토일".index(m[4]) - day.weekday()) % 7)
-        while day < today:
-            day += timedelta(days=max(1, int(m[3])))
-    return day.strftime("%m-%d") + (" 지남" if day < today else "")
+    return day.strftime("%m-%d") + f"부터 밀림 ({(today - day).days}일째)" if day < today else "오늘" if late else day.strftime("%m-%d")
 
 
-def standing_roles(roster: str, definition) -> list[dict]:
+def standing_roles(roster: str, definition, today: date | None = None) -> list[dict]:
     """The roles that always stand: the roster's `## Standing` lines, and each role in `## Roles` whose definition names
     the .jsonl record it keeps (it lives in its own pane; `agent-scout measure` uses the same rule).
     definition(path) gives the text of an agent definition, or an empty string."""
-    out, section = [], ""
+    out, section, judged = [], "", verdict_log(roster, today or date.today())
     for line in roster.splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
@@ -219,7 +247,7 @@ def standing_roles(roster: str, definition) -> list[dict]:
             if not done or not re.search(r"(?:~|/)[\w./~-]*\.jsonl\b", done[1]):
                 continue
         out.append({"role": f[0], "kind": "lead" if f[0].startswith("lead:") else "desk" if f[0] == "desk" else "pane",
-                    "status": named["상태"], "verdict": next((x for x in f if x.startswith("판정 ")), "")})
+                    "status": named["상태"], "verdict": next((x for x in f if x.startswith("판정 ")), ""), "judged": judged.get(f[0], [])})
     return out
 
 
@@ -231,7 +259,7 @@ def agent_rows(now: float, start: float, roles: list[dict], panes: dict[str, dic
     """
     out, today = [], datetime.fromtimestamp(now).date()
     for r in roles:
-        row = {"role": r["role"], "status": r["status"], "verdict": next_verdict(r["verdict"], today), "panel": "", "asks": 0,
+        row = {"role": r["role"], "status": r["status"], "verdict": verdict_text(r["verdict"], r.get("judged") or [], today), "panel": "", "asks": 0,
                "at": 0, "text": "", "seg": [], "title": r["role"], "ids": [], "asks": [], "more": 0}
         if r["kind"] == "lead":
             mine = [c for c in calls if str(c.get("area") or "").startswith(r["role"][5:] + ".")]

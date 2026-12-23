@@ -5942,21 +5942,6 @@ TREE_POPUP = os.path.join(HOME, ".cache/cmux/brief-tree-popup.json")  # `brief t
 OFFICE = os.path.join(SRC_DIR, "office")  # 사무실 화면(index.html)
 HR = os.path.join(HOME, ".local/share/cmux/hr")  # agent-scout 의 초안(agents/)
 ROSTER_MD = os.path.join(HOME, ".config/cmux/orch-roster.md")
-def _mmdd_date(mmdd, today):
-    """명부의 MM-DD 를 날짜로: 오늘에서 반년 안쪽이 되도록 해를 고른다."""
-    m, d = (int(x) for x in mmdd.split("-"))
-    y = today.year
-    try:
-        cand = datetime.date(y, m, d)
-    except ValueError:
-        return None
-    if (cand - today).days > 183:
-        cand = cand.replace(year=y - 1)
-    elif (today - cand).days > 183:
-        cand = cand.replace(year=y + 1)
-    return cand
-
-
 def evals(roster=None, today=None):
     """명부(orch-roster.md)에서 평가 상태: 판정일이 지났는데 그 뒤 verdict 줄이 없는 것(밀림),
     7일 안에 판정일이 오는 것, 교체선이 'N일 <지표> ≤ a 유지 · b~c 수정 · ≥ d' 꼴인 것의 구간.
@@ -5967,7 +5952,8 @@ def evals(roster=None, today=None):
         text = open(roster).read()
     except OSError:
         return None
-    members, verdicts, sec = [], {}, ""
+    tl = timeline_module()
+    members, verdicts, sec = [], tl.verdict_log(text, today), ""
     for ln in text.splitlines():
         if ln.startswith("## "):
             sec = ln[3:].strip()
@@ -5975,31 +5961,19 @@ def evals(roster=None, today=None):
         if not ln.startswith("- "):
             continue
         f = [x.strip() for x in ln[2:].split("|")]
-        if sec == "Log" and len(f) > 2 and f[2] == "verdict":
-            d = _mmdd_date(f[0], today) if re.fullmatch(r"\d\d-\d\d", f[0]) else None
-            if d:
-                verdicts.setdefault(f[1], []).append(d)
-        elif sec in ("Roles", "Standing") and f and f[0]:
+        if sec in ("Roles", "Standing") and f and f[0]:
             members.append(f)
     out = {"members": len(members), "overdue": [], "soon": [], "gauges": []}
     for f in members:
         name = f[0]
         cells = {x.split(":", 1)[0].strip(): x.split(":", 1)[1].strip() for x in f if ":" in x}
         first = next((x for x in f if x.startswith("판정 ")), "")
-        m = re.match(r"판정 (\d\d-\d\d)(?:부터 (\d+)일마다)?", first)
-        due = None
-        if m:
-            due = _mmdd_date(m.group(1), today)
-            every = int(m.group(2)) if m.group(2) else 0
-            if due and every:
-                while due + datetime.timedelta(days=every) <= today:
-                    due += datetime.timedelta(days=every)
+        due, late = tl.verdict_due(first, verdicts.get(name, []), today)
         if due:
-            judged = any(v >= due for v in verdicts.get(name, []))
             row = {"name": name, "due": due.strftime("%m-%d"), "status": cells.get("상태", "")}
-            if due <= today and not judged:
+            if late:
                 out["overdue"].append(row)
-            elif today < due <= today + datetime.timedelta(days=7):
+            elif due <= today + datetime.timedelta(days=7):
                 out["soon"].append(row)
         line = cells.get("교체선", "")
         g = re.search(r"(\d+)일\s*(.+?)\s*(?:\([^)]*\))?\s*≤\s*(\d+)\s*유지\s*·\s*(\d+)\s*~\s*(\d+)\s*수정\s*·\s*≥\s*(\d+)", line)

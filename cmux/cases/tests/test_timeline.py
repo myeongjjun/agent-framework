@@ -101,12 +101,13 @@ ROSTER = """## Roles
 - lead:A | brief lead | L1 | A | 상태: 시험 2단계 | 판정 11-10부터 14일마다
 ## Log
 - 11-20 | greeter | use | ok
+- 11-17 | desk | verdict | keep
 """
 
 
 def test_standing_roles_come_from_the_roster_and_a_missing_one_is_a_row() -> None:
     cards = {"/x/greeter.md": "| done_when | every visit has a line in `~/log/visits.jsonl` |", "/x/checker.md": "| done_when | ok |"}
-    roles = tl.standing_roles(ROSTER, lambda p: cards.get(p, ""))
+    roles = tl.standing_roles(ROSTER, lambda p: cards.get(p, ""), datetime(2037, 11, 23).date())
     assert [(r["role"], r["kind"]) for r in roles] == [("greeter", "pane"), ("desk", "desk"), ("lead:A", "lead")]
     desk = {"panel": "D", "title": "Desk", "state": "working", "path": "d", "recap": "placing work"}
     calls = [{"at": NOON - 90000, "area": "A. Tools", "verdict": "escalate", "question": "old"},
@@ -115,15 +116,25 @@ def test_standing_roles_come_from_the_roster_and_a_missing_one_is_a_row() -> Non
     d = tl.build(NOON, [], [], [], lambda path, since: [(NOON - 300, "a"), (NOON - 200, "a")], "D", roles, {"desk": desk}, calls)
     greeter, desk_row, lead = d["agents"]
     assert (greeter["alive"], greeter["verdict"]) == ("off", "11-30")
-    assert (desk_row["alive"], desk_row["panel"], desk_row["verdict"], desk_row["at"]) == ("work", "D", "11-23", NOON - 200)
-    assert (lead["alive"], lead["at"], lead["verdict"]) == ("call", NOON - 60, "11-24")
+    assert (desk_row["alive"], desk_row["panel"], desk_row["verdict"], desk_row["at"]) == ("work", "D", "11-24", NOON - 200)
+    assert (lead["alive"], lead["at"], lead["verdict"]) == ("call", NOON - 60, "11-10부터 밀림 (13일째)")
     assert lead["text"].startswith("오늘 1번 부름, 0번은 나에게 넘김") and lead["text"].endswith("new")
     assert lead["seg"] == [[round(NOON - 80), round(NOON - 60), "work"]]
 
 
-def test_a_verdict_date_that_passed_says_so() -> None:
-    assert tl.next_verdict("판정 11-20", datetime(2037, 11, 23).date()) == "11-20 지남"
-    assert tl.next_verdict("판정 01-05", datetime(2037, 12, 23).date()) == "01-05"
+def test_an_overdue_verdict_stays_with_its_date_until_someone_judges() -> None:
+    day = datetime(2037, 11, 23).date()
+    said = lambda field, *judged: tl.verdict_text(field, [datetime(2037, *d).date() for d in judged], day)
+    assert said("판정 11-20") == "11-20부터 밀림 (3일째)"
+    assert said("판정 11-20", (11, 21)) == ""  # judged once, nothing more to come
+    assert said("판정 11-01부터 7일마다") == "11-22부터 밀림 (1일째)"  # the next round does not hide the open one
+    assert said("판정 11-01부터 7일마다", (11, 15)) == "11-22부터 밀림 (1일째)"
+    assert said("판정 11-01부터 7일마다", (11, 22)) == "11-29"
+    assert said("판정 11-23") == "오늘"
+    assert said("판정 11-30") == "11-30"
+    assert said("계약") == ""
+    assert tl.verdict_text("판정 01-05", [], datetime(2037, 12, 23).date()) == "01-05"
+    assert tl.verdict_text("판정 12-20", [], datetime(2038, 1, 3).date()) == "12-20부터 밀림 (14일째)"
 
 
 def ask(**more: object) -> dict:

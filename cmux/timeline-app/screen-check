@@ -74,7 +74,7 @@ def made_up(kind: str) -> dict:
         for i, c in enumerate(closed):
             ev[c["path"]] = [(c["at"] - (.4 + i % 3) * H + j * 600, "a") for j in range(6)]
         roles = [{"role": "desk", "kind": "desk", "status": "시험", "verdict": ""}, {"role": "helper", "kind": "pane", "status": "시험", "verdict": ""},
-                 {"role": "lead:A", "kind": "lead", "status": "시험", "verdict": ""}]
+                 {"role": "lead:A", "kind": "lead", "status": "시험", "verdict": "판정 11-10부터 14일마다"}]
         panes = {"desk": node("d", "desk", "working", "none", work, "일을 나누는 중입니다.")}
         calls = [{"area": "A. 도구", "at": NOW - h * H, "secs": 60, "question": "순서를 바꿀까?", "verdict": "decide"} for h in (4, 2)]
     if kind == "many":
