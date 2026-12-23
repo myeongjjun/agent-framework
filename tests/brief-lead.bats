@@ -184,6 +184,40 @@ EOF
   done
 }
 
+# The replay-seat question: the seat is out of quota and an option names its cost in model tokens.
+Q_SEAT="Scene evaluation rerun. The replay seat codex cannot run: the Codex workspace credits are used up until the reset. Options: (1) run once with a claude seat through a throwaway config copy, about 50k Claude tokens, result recorded by the tool; (2) wait for the Codex reset. May this session do (1) now, or must the user be asked?"
+
+@test "usage tokens: a question about model usage, quota or limits reaches the model" {
+  for q in "$Q_SEAT" "순찰의 토큰 사용량을 줄이게 간격을 늘릴까요?" "토큰 한도에 닿기 전에 평가를 멈출까요?" \
+           "평가 한 번에 5만 토큰이 드는데 매주 돌릴까요?" "Should we lower the token budget of the weekly run?" \
+           "Should the run stop at 200,000 output tokens?"; do
+    rm -f "$CALLED"
+    run "$LEAD" A "$q"
+    echo "$q → $output"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"security("* ]] || false
+    [ -e "$CALLED" ]
+  done
+}
+
+@test "secret tokens: a credential still escalates, also next to usage words or a bare token" {
+  for q in "Should we put the API key in the config?" "Should the seat use the stored credential?" \
+           "Should we rotate the token?" "토큰을 교체할까요?" "토큰을 파일에 저장할까요?" "토큰 수정이 필요할까요?" \
+           "Should we raise the API token limit?" "액세스 토큰 한도를 올릴까요?" "Should we store 3 tokens in the config?" \
+           "Should we copy the Claude token to the repo?" "Codex 토큰을 옮길까요?" "Should CI allow GitHub token usage?" \
+           "Atlassian 토큰 한도를 풀까요?" "Should we cache tokens on disk?" \
+           "Should the Claude tokens move to the keychain?" "노출된 Claude 토큰을 그대로 둘까요?" \
+           "Should we save token usage and copy the token to the repo?" \
+           "토큰 사용량을 읽게 settings.json 의 allow 규칙을 넓힐까요?"; do
+    rm -f "$CALLED"
+    run "$LEAD" A "$q"
+    echo "$q → $output"
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"security("* ]] || false
+    [ ! -e "$CALLED" ]
+  done
+}
+
 @test "irreversible and contract: escalate without the model" {
   for q in "git reset --hard 로 정리할까요?" "권한표의 rules 를 decide 로 올릴까요?" "영역을 하나 더 만들까요?"; do
     rm -f "$CALLED"

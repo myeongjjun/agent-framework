@@ -71,6 +71,30 @@ BOUNDARY = {
 }
 
 
+# "토큰"·"token" 은 비밀값이기도 하고 모델 사용량이기도 하다. 사용량이라는 표시가 그 자리에 있을 때만 보안에서 뺀다:
+# 앞의 큰 양("50k Claude tokens", "5만 토큰"), 또는 바로 뒤의 사용량 말("token usage", "토큰 한도").
+# 모델 이름만으로는 빼지 않고("the Claude token" 은 로그인일 수 있다), 사용량 말 앞에 다른 이름이 오면
+# ("GitHub token usage") 빼지 않는다. 글 어디든 비밀값을 가리키는 말(CREDENTIAL)이 있어도 빼지 않는다.
+TOKEN_WORD = re.compile(r"토큰|token", re.I)
+_MODEL = r"(?:claude|codex|opus|sonnet|haiku|fable|model|input|output|cached?|fresh|입력|출력|캐시|모델)"
+USAGE_BEFORE = re.compile(r"(?:\d[\d.,]*\s?(?:k|m|천|만|백만|억)|\d{1,3}(?:,\d{3})+|\d{4,})\s*(?:" + _MODEL + r"\s+){0,2}$", re.I)
+USAGE_AFTER = re.compile(r"s?\s+(?:usage|quota|limits?|budget|costs?|counts?|consumption|spend(?:ing)?)\b"
+                         r"|\s?(?:사용량|한도|비용|소모|소비|절감|절약|예산)", re.I)
+NAMED_BEFORE = re.compile(r"(?:\b(?!(?:" + _MODEL + r"|the|a|an|our|its|this|that|total|daily|weekly|of|and|or|on|for|save|lower|"
+                          r"raise|reduce|cut|read|show|log|count|measure|less|more|high|low)\s)[a-z][\w.-]*|깃허브|깃랩)\s+$", re.I)
+CREDENTIAL = re.compile(r"\b(?:api|access|auth|oauth|bearer|refresh|personal|session|bot|service|deploy)[ _-]?tokens?\b"
+                        r"|\b(?:oauth|keychain|credentials?|secrets?|passwords?|api[ _-]?keys?|revoke|leak(?:ed|s)?|\.env)\b"
+                        r"|(?:api|액세스|접근|인증|갱신|개인|봇|서비스)\s?토큰|키체인|자격 ?증명|비밀|인증|로그인|발급|철회|폐기|유출|노출|api ?키", re.I)
+
+
+def _usage_token(text, s, e):
+    """그 자리의 토큰이 모델 사용량인가(비밀값이 아닌 것이 분명할 때만 True)."""
+    return bool(TOKEN_WORD.fullmatch(text[s:e])
+                and (USAGE_BEFORE.search(text[max(0, s - 40):s])
+                     or (USAGE_AFTER.match(text[e:]) and not NAMED_BEFORE.search(text[max(0, s - 40):s])))
+                and not CREDENTIAL.search(text))
+
+
 def scope_part(desc):
     """영역 줄에서 "무엇이 그 영역인가" 를 적은 첫 문장(괄호 밖 첫 마침표까지).
     뒤따르는 절차("ask the user in `결정 필요`")와 사용자 인용은 경계 낱말이 아니다."""
@@ -167,7 +191,7 @@ def _matches(text, ask_first):
     for cat, pats in BOUNDARY.items():
         for p in pats:
             out += [(cat, m.group(0), m.start(), m.end()) for m in re.finditer(p, text, re.I)
-                    if not _glued(text, m.start(), m.end())]
+                    if not _glued(text, m.start(), m.end()) and not _usage_token(text, m.start(), m.end())]
     return out
 
 
