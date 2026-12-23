@@ -7997,9 +7997,11 @@ def save_days():
         return []
     os.makedirs(TIMELINE_DAYS, exist_ok=True)
     have = {r["day"]: r for r in saved_days()}
+    tl = timeline_module()
+    basis = daily.basis(tl.WORK_GAP, tl.USER_GAP, tl.AGENT_GAP)
     today, d, want = daily.day_of(now), datetime.date.fromisoformat(min(per_day)), []
     while d.isoformat() < today:
-        if (have.get(d.isoformat()) or {}).get("v", 0) < daily.VERSION:
+        if (have.get(d.isoformat()) or {}).get("basis") != basis:
             want.append(d.isoformat())
         d += datetime.timedelta(days=1)
     if not want:
@@ -8029,9 +8031,10 @@ def save_days():
         rec.update(saved_at=int(now), backfilled=now - b > 2 * 86400, answers=day >= first_answer, closed=per_day.get(day, 0))
         rec["trust"] = daily.trust(rec, first_close, first_answer)
         old = have.get(day)
-        if old and rec["lost"] > old["lost"]:  # 대화 기록이 그사이 지워졌다: 온전했던 옛 값을 둔다
+        if old and rec["lost"] > old["lost"]:  # 대화 기록이 그사이 지워졌다: 옛 값을 두되 견주지는 않는다
             old.pop("desk_cost", None)
-            rec = {**old, "v": daily.VERSION}
+            rec = {**old, "solid": False, "trust": "옛 기준으로 센 날: 대화 기록이 지워져 다시 세지 못함"}
+        rec["basis"] = basis
         path = os.path.join(TIMELINE_DAYS, day + ".json")
         with open(path + ".tmp", "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False)
@@ -8254,7 +8257,7 @@ def timeline_serve(port):
             if path == "/days" or (path == "/data" and query.get("day")):  # 지난 날: 저장된 것만
                 days = saved_days()
                 if path == "/days":
-                    out = {"how": daily_module().HOW, "days": [{k: v for k, v in r.items() if k not in ("rows", "hours")} for r in days]}
+                    out = {"how": daily_module().HOW, "mine": daily_module().MINE, "days": [{k: v for k, v in r.items() if k not in ("rows", "hours")} for r in days]}
                 else:
                     out = next((r for r in days if r["day"] == query["day"][0]), None)
                     out = out and {**out, "compare": daily_module().compare(out, days)}
@@ -8373,7 +8376,7 @@ def timeline_cmd(argv):
         if today:
             print(today["headline"])
             print(daily_module().versus(today, today["compare"]) or "견줄 지난 날이 아직 모자람")
-        print(daily_module().table(recs) + "\n" + daily_module().HOW)
+        print(daily_module().table(recs) + "\n" + daily_module().HOW + "\n" + daily_module().MINE)
         return
     if a.usage:
         print(timeline_module().usage(TIMELINE_USAGE))

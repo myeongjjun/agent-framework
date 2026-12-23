@@ -1,6 +1,8 @@
 """The daily record of work, waiting and parallel sessions (cases.daily)."""
 from __future__ import annotations
 
+import pytest
+
 from cases import daily
 
 DAY = "2037-11-23"
@@ -40,6 +42,13 @@ def test_attention_is_the_stretches_of_input_not_the_length_of_the_day() -> None
     assert daily.attention([A, A + 300, A + 600, A + 5 * H]) == 600 + 2 * 120
 
 
+def test_the_standard_is_one_text_that_changes_with_any_part_of_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = daily.basis(900, 60, 300)
+    assert now == "3/600/120/120/7200/900/60/300"  # a new value here means: every saved day is counted again
+    monkeypatch.setattr(daily, "REACH", 300)
+    assert daily.basis(900, 60, 300) != now
+
+
 def test_a_pane_that_only_waits_is_not_work_in_flight() -> None:
     r = rec([s([A, A + 4 * H, "user"]), s([A, A + H, "work"], [A + H, A + 4 * H, "agent"])], [A, A + 4 * H])
     assert (r["active"], r["inflight"], r["use"], r["solid"]) == (1, 1, .25, False)
@@ -63,7 +72,7 @@ def test_a_day_without_the_user_is_all_zero_and_an_answer_is_timed() -> None:
 
 
 def day(n: int, leverage: float, inflight: float = 4, use: float = .2, **more: object) -> dict:
-    return {"day": f"2037-11-{n:02}", "from": 0, "to": 8 * H, "leverage": leverage, "inflight": inflight, "use": use,
+    return {"day": f"2037-11-{n:02}", "from": 0, "to": 8 * H, "leverage": leverage, "inflight": inflight, "use": use, "output": 5,
             "solid": True, "answers": True, **more}
 
 
@@ -80,7 +89,7 @@ def test_compare_judges_each_number_against_the_usual_one() -> None:
     assert daily.compare(day(9, 9, solid=False), past) is None  # a day with little work is not judged
     assert daily.compare(day(9, 2), [*past, day(6, 40, solid=False)])["leverage"]["usual"] == 1.5  # nor does it set the usual
     line = daily.versus(day(9, 2, 6, .3), daily.compare(day(9, 2, 6, .3), past))
-    assert line == "평소와 견주면: 레버리지 2.0배 (평소 1.5배, 좋아짐), 일감이 걸린 세션 6.0개 (평소 4.0개, 좋아짐), 가동률 30% (평소 20%, 좋아짐) · 잘된 날의 레버리지 1.5배"
+    assert line == "평소와 견주면: 레버리지 2.0배 (평소 1.5배, 좋아짐), 내 1시간에 끝낸 일 5.0개 (평소 5.0개, 비슷함), 벌여 놓은 일 6.0개 (평소 4.0개, 좋아짐), 그중 일하는 비율 30% (평소 20%, 좋아짐) · 잘된 날의 레버리지 1.5배"
 
 
 def test_a_fall_in_use_is_no_verdict_when_the_old_days_read_high() -> None:

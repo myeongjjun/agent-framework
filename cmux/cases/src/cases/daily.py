@@ -12,9 +12,14 @@ from datetime import date, datetime, timedelta
 KINDS = ("work", "user", "agent", "open")
 HOW = "일한 시간은 대화 기록의 줄 사이가 15분 이하인 구간의 합(모델 턴과 도구 실행 포함). 15분 넘게 조용한 명령은 빠짐"
 MIN = 60
-VERSION = 2  # of the record: a saved day of an earlier version is counted again while its transcripts are there
+# The one standard every day is counted by. It is written into each record (`basis`); when any part changes, `brief`
+# counts the saved days again, so that days are never compared across two standards.
+VERSION = 3  # raise it when the way of counting changes and no number below does
+REACH = 600  # two inputs at most this far apart belong to one stretch of the user's time
+TAIL = 120  # added to each stretch: reading and thinking around the first and the last input
 ACTIVE = 120  # a session had work that day from this many seconds on; an idle pane that only waits is not a lost chance
 SOLID = 2 * 3600  # with less work in a day its ratios say nothing
+MINE = f"내가 쓴 시간은 입력으로 어림: {REACH // 60}분 안에 이어진 입력을 한 구간으로 보고, 구간마다 {TAIL // 60}분을 더해 합함"
 
 
 def day_of(t: float) -> str:
@@ -56,12 +61,17 @@ def total(seg: list[list], kind: str) -> float:
     return sum(b - a for a, b, k in seg if k == kind)
 
 
+def basis(*gaps: int) -> str:
+    """The standard as text; `gaps` are the limits by which the silences of a transcript were sorted."""
+    return "/".join(map(str, (VERSION, REACH, TAIL, ACTIVE, SOLID, *gaps)))
+
+
 def attention(hums: list[float]) -> float:
-    """The time the user gave: stretches of input with at most 10 minutes between two inputs, and 2 minutes for each stretch."""
+    """The time the user gave: stretches of input with at most REACH between two inputs, and TAIL for each stretch."""
     out, first, last = 0.0, None, None
     for t in sorted(hums):
-        if last is None or t - last > 600:
-            out += (last - first if last is not None else 0) + 120
+        if last is None or t - last > REACH:
+            out += (last - first if last is not None else 0) + TAIL
             first = t
         last = t
     return out + (last - first if last is not None else 0)
@@ -113,9 +123,10 @@ def record(day: str, end: float, sessions: list[dict], standing: list[dict], hum
     waits = [y - x for r in here for x, y, k in r if k == "user"]
     took = [d["answered"] - d["raised"] for d in decisions if start <= (d["answered"] or 0) < end]
     return {
-        "v": VERSION, "attention": round(mine), "leverage": round(load["work"] / mine, 2) if mine else 0,
+        "attention": round(mine), "leverage": round(load["work"] / mine, 2) if mine else 0,
         "active": len(busy_rows), "load": {k: round(v / span, 2) if span else 0 for k, v in load.items()},
         "inflight": round(tied / span, 2) if span else 0, "use": round(load["work"] / tied, 3) if tied else 0,
+        "output": round(done / mine * 3600, 1) if mine else 0,
         "solid": load["work"] >= SOLID, "clock": clock(lv["work"], la["user"], la["agent"]), "done": done, "clean": clean,
         "day": day, "from": round(a), "to": round(b), "sum": sums, "share": {k: round(v / every, 3) if every else 0 for k, v in sums.items()},
         "wait_share": round(sums["user"] / busy, 3) if busy else 0,
@@ -158,12 +169,13 @@ def dur(s: float) -> str:
 
 def headline(rec: dict, word: str = "오늘") -> str:
     return (f"{word} 레버리지 {rec['leverage']:.1f}배: 내가 쓴 {dur(rec['attention'])}에 에이전트가 {dur(rec['load']['work'] * (rec['to'] - rec['from']))} 일함 = "
-            f"일감이 걸린 세션 평균 {rec['inflight']:.1f}개 × 가동률 {rec['use'] * 100:.0f}% ÷ 내가 쓴 시간의 비중"
+            f"벌여 놓은 일 평균 {rec['inflight']:.1f}개 × 그중 일하는 비율 {rec['use'] * 100:.0f}% ÷ 내가 쓴 시간의 비중"
             + ("" if rec["solid"] else " (일한 시간이 2시간 미만이라 비율은 참고만)"))
 
 
 METRICS = (  # key, the day's value, how far off counts as a change. More is better in all of them.
     ("leverage", lambda r: r["leverage"], .3),
+    ("output", lambda r: r["output"], 1.5),
     ("inflight", lambda r: r["inflight"], 1),
     ("use", lambda r: r["use"], .05),
 )
@@ -195,19 +207,19 @@ def versus(rec: dict, usual: dict | None) -> str:
     if not usual:
         return ""
     word = {"good": "좋아짐", "bad": "나빠짐", "same": "비슷함", "unsure": "비교 어려움"}
-    text = {"leverage": ("레버리지", lambda v: f"{v:.1f}배"), "inflight": ("일감이 걸린 세션", lambda v: f"{v:.1f}개"), "use": ("가동률", lambda v: f"{v * 100:.0f}%")}
+    text = {"leverage": ("레버리지", lambda v: f"{v:.1f}배"), "output": ("내 1시간에 끝낸 일", lambda v: f"{v:.1f}개"), "inflight": ("벌여 놓은 일", lambda v: f"{v:.1f}개"), "use": ("그중 일하는 비율", lambda v: f"{v * 100:.0f}%")}
     return "평소와 견주면: " + ", ".join(f"{text[k][0]} {text[k][1](value(rec))} (평소 {text[k][1](usual[k]['usual'])}, {word[usual[k]['verdict']]})"
                                      for k, value, _ in METRICS) + f" · 잘된 날의 레버리지 {usual['good']:.1f}배"
 
 
 def table(recs: list[dict]) -> str:
     """The trend as text, one line per day with work in it, the newest last."""
-    out = ["날짜   레버리지  내 시간   일함  일한 세션  걸린 일감  가동률 | 함께 일함  하나만  나를 기다리며 모두 멈춤 | 끝난 일(질문 없이)"]
+    out = ["날짜   레버리지  내 시간   일함  일한 세션  벌여 놓은 일  그중 일하는 비율 | 함께 일함  하나만  나를 기다리며 모두 멈춤 | 끝낸 일(질문 없이)  내 1시간에"]
     for r in recs:
         if not r["sessions"] or r["to"] <= r["from"] or "leverage" not in r:
             continue
         c = r["clock"]
         out.append(f"{r['day'][5:]}  {r['leverage']:5.1f}배  {r['attention'] / 3600:5.1f}h  {r['sum']['work'] / 3600:5.1f}h  {r['active']:7d}  {r['inflight']:8.1f}  {r['use'] * 100:5.0f}%"
-                   f" | {c['many'] / 3600:7.1f}h  {c['one'] / 3600:5.1f}h  {c['user'] / 3600:15.1f}h        | {r['done']:4d} ({r['clean']})"
+                   f" | {c['many'] / 3600:7.1f}h  {c['one'] / 3600:5.1f}h  {c['user'] / 3600:15.1f}h        | {r['done']:4d} ({r['clean']})  {r['output']:5.1f}"
                    + ("" if r["solid"] else "  일이 적은 날") + (f"  * {r['trust']}" if r.get("trust") else ""))
     return "\n".join(out)
