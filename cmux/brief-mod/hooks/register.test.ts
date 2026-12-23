@@ -100,7 +100,7 @@ test('the band: now, the worst metric, and the next decision with a/b keys; chip
   expect((await ui.find({ type: 'Text', text: /^5차 판을/ }))?.props.wrap).toBe('wrap')
   // The letter keys fire only while the band holds the focus (ctrl+x tab or a click), never from
   // the prompt, so the band says how to press them; /go N works from the prompt.
-  expect((await ui.find({ type: 'Text', text: /^키:/ }))?.text).toBe('키: ctrl+x tab 뒤 a·b·c·g·n (Esc 로 프롬프트) · 프롬프트에서는 /go 1')
+  expect((await ui.find({ type: 'Text', text: /^키:/ }))?.text).toBe('키: ctrl+x tab 뒤 a·b·c·g·n·t (Esc 로 프롬프트) · 프롬프트에서는 /go 1')
 
   await ui.press({ key: 'band-opt-1' } as any)
   expect(calls.find(c => c[0] === 'fill')).toEqual(['fill', '1번 5차 판을 배포할지 → b. 배포 보류'])
