@@ -8234,7 +8234,7 @@ def timeline_serve(port):
                     out = {"how": daily_module().HOW, "days": [{k: v for k, v in r.items() if k not in ("rows", "hours")} for r in days]}
                 else:
                     out = next((r for r in days if r["day"] == query["day"][0]), None)
-                    out = out and {**out, "headline": daily_module().headline(out, out["day"][5:] + " 에")}
+                    out = out and {**out, "compare": daily_module().compare(out, days)}
                 return self.reply(json.dumps(out, ensure_ascii=False).encode(), 200 if out else 404, "application/json; charset=utf-8")
             if path not in ("/", "/data"):
                 return self.reply(b"not found", 404)
@@ -8348,8 +8348,8 @@ def timeline_cmd(argv):
             print(json.dumps([{k: v for k, v in r.items() if k != "rows"} for r in recs], ensure_ascii=False))
             return
         if today:
-            c = today["compare"]
-            print(today["headline"] + (f" · 지난 {c['days']}일보다 {c['word']}" if c else ""))
+            print(today["headline"])
+            print(daily_module().versus(today, today["compare"]) or "견줄 지난 날이 아직 모자람")
         print(daily_module().table(recs) + "\n" + daily_module().HOW)
         return
     if a.usage:

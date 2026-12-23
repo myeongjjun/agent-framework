@@ -131,20 +131,41 @@ def headline(rec: dict, word: str = "오늘") -> str:
             f"(일하거나 기다린 시간의 {rec['wait_share'] * 100:.0f}%), 평균 동시 작업 {rec['parallel']['mean']:.1f}")
 
 
-def compare(rec: dict, before: list[dict]) -> dict | None:
-    """Against the median of up to 7 earlier days on which the user was there for 3 hours or more.
+METRICS = (  # key, the day's value, higher is better, how far off counts as a change
+    ("wait_share", lambda r: r["wait_share"], False, lambda now, usual: abs(now - usual) > .03),
+    ("parallel", lambda r: r["parallel"]["mean"], True, lambda now, usual: abs(now - usual) > .2),
+    ("answer", lambda r: r["blocked"]["median"], False, lambda now, usual: abs(now - usual) > 300 and max(now, usual) > 1.5 * min(now, usual)),
+)
 
-    The share of waiting is compared only with days that know when a decision was answered (`answers`): without it,
-    waiting for an answer through the desk counts as waiting for the desk, and an old day looks better than it was."""
+
+def compare(rec: dict, before: list[dict]) -> dict | None:
+    """Per metric the usual value and the verdict (good, bad, same) against it.
+
+    Usual is the median of up to 7 earlier days on which the user was there for 3 hours or more. A day that does not
+    know when a decision was answered (`answers`) counts waiting through the desk as waiting for the desk, so its share
+    of waiting reads low: with fewer than 3 days that know, the usual share is rough and a rise is no verdict."""
     past = [r for r in before if r["day"] < rec["day"] and r["to"] - r["from"] >= 3 * 3600]
-    par, share = [r["parallel"]["mean"] for r in past[-7:]], [r["wait_share"] for r in past if r.get("answers")][-7:]
-    if len(par) < 3:
+    if len(past) < 3:
         return None
-    up = rec["parallel"]["mean"] - statistics.median(par)
-    more = rec["wait_share"] - statistics.median(share) if len(share) >= 3 else 0
-    good, bad = (up > .2) + (more < -.03), (up < -.2) + (more > .03)
-    return {"days": len(par), "parallel": round(statistics.median(par), 2), "wait_share": round(statistics.median(share), 3) if len(share) >= 3 else None,
-            "word": "엇갈림" if good and bad else "좋아짐" if good else "나빠짐" if bad else "비슷함"}
+    out = {}
+    for key, value, up, differs in METRICS:
+        known = [r for r in past if r.get("answers")] if key == "wait_share" else past
+        rough = len(known) < 3
+        days = (past if rough else known)[-7:]
+        now, usual = value(rec), statistics.median(map(value, days))
+        verdict = "same" if not differs(now, usual) else "good" if (now > usual) == up else "bad"
+        out[key] = {"usual": round(usual, 3), "days": len(days), "verdict": "unsure" if rough and verdict == "bad" else verdict}
+    return out
+
+
+def versus(rec: dict, usual: dict | None) -> str:
+    """The comparison as one line of text."""
+    if not usual:
+        return ""
+    word = {"good": "좋아짐", "bad": "나빠짐", "same": "비슷함", "unsure": "비교 어려움"}
+    text = {"wait_share": ("사용자를 기다린 비율", lambda v: f"{v * 100:.0f}%"), "parallel": ("평균 동시 작업", lambda v: f"{v:.1f}"), "answer": ("답까지", dur)}
+    return "평소와 견주면: " + ", ".join(f"{text[k][0]} {text[k][1](value(rec))} (평소 {text[k][1](usual[k]['usual'])}, {word[usual[k]['verdict']]})"
+                                     for k, value, *_ in METRICS)
 
 
 def table(recs: list[dict]) -> str:
