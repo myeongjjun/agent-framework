@@ -369,6 +369,9 @@ When a promotion touches a definition under evaluation, the caller MUST pass `--
 If the evaluation passed, the caller MUST still pass `--no-deploy` until the user approves deployment.
 The flag skips the target repository's post-merge hooks for that promotion.
 `agent-promote.sh` also skips them on its own when a changed `agents/<name>.md` has an `evaluate` line in the agent roster, and says so; `--deploy` overrides that only after the scenes pass and the user's OK.
+The hold lasts through later promotions: while a definition with an `evaluate` line differs from its copy in `~/.claude/agents/`, they skip the hooks too.
+`--deploy` does not lift the hold on a definition that its own branch does not change. The hold ends when the approved definition is deployed.
+A definition without an `evaluate` line has no such hold: `--no-deploy` covers one promotion, and the next one can deploy it.
 The caller MUST wait for a passing evaluation and the user's OK before deploying the evaluated definition.
 
 When one worker is clearly best (synthesis chose its diff wholesale):
