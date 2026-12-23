@@ -14,6 +14,7 @@ setup() {
   # A fresh, low 5-hour figure: the tests never read this machine's own usage file (absent on CI).
   unset AGENT_SCOUT_STOP_PCT; export AGENT_SCOUT_USAGE_FILE="$T/token-usage.jsonl"
   printf '{"t": %s, "label": "Session", "used": 10}\n' "$(date +%s)" >"$AGENT_SCOUT_USAGE_FILE"
+  export AGENT_SCOUT_CODEX="$T/no-codex"   # never ask this machine's own Codex account for its limit
   export AGENT_SCOUT_POLL_SCALE=0   # stub panes answer during the spawn: pane polls need no real wait
   mkdir -p "$T/agents" "$T/skills" "$T/claude/p1" "$T/codex" "$T/briefs" "$T/desk"
   cat >"$AGENT_SCOUT_CONFIG" <<'EOF'
@@ -651,6 +652,19 @@ codex_models() {
     ! grep -q -- "--model" "$T/sib-args" || false
     [ "$(echo "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["model"])')" = default ]
   done
+}
+
+@test "trial: --codex at the Codex account limit is refused before any pane, naming the limit" {
+  panes_stub
+  mkdir -p "$T/hr/agents"; printf -- '---\nname: survey-helper\n---\nYou help with surveys.\n' >"$T/hr/agents/survey-helper.md"
+  export AGENT_SCOUT_CODEX="$T/bin/codex"
+  printf '#!/bin/sh\necho %s\nsleep 5\n' \
+    "'{\"id\":2,\"result\":{\"rateLimits\":{\"rateLimitReachedType\":\"workspace_member_usage_limit_reached\"}}}'" >"$AGENT_SCOUT_CODEX"
+  chmod +x "$AGENT_SCOUT_CODEX"
+  PATH="$T/bin:$PATH" run "$AS" trial survey-helper --task t --codex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Codex limit reached (workspace_member_usage_limit_reached)"* ]] || false
+  [ ! -e "$T/sib-args" ] || ! grep -q '^spawn' "$T/sib-args"
 }
 
 @test "trial: no answer before the timeout leaves the pane open for the desk (exit 1)" {

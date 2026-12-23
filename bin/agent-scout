@@ -66,6 +66,7 @@ Test overrides: AGENT_SCOUT_CONFIG, AGENT_SCOUT_ROSTER, AGENT_SCOUT_HR, AGENT_SC
 AGENT_SCOUT_CLAUDE_DIR, AGENT_SCOUT_CODEX_DIR, AGENT_SCOUT_BRIEFS, AGENT_SCOUT_DESK, AGENT_SCOUT_AREAS,
 AGENT_SCOUT_LOCAL (ask-first areas), AGENT_SCOUT_ASKED, AGENT_SCOUT_BRIEF (the `brief` command), AGENT_SCOUT_DESK_EVAL,
 AGENT_SCOUT_BOARD, AGENT_SCOUT_SKILLS, AGENT_SCOUT_TODAY (YYYY-MM-DD), AGENT_SCOUT_CODEX_MODELS (Codex model cache),
+AGENT_SCOUT_CODEX (the `codex` command asked for the account limit),
 AGENT_SCOUT_CMD (runs instead of the seat's runner; gets SCOUT_NAME and SCOUT_ROUND = propose|evaluate|measure,
 prompt on stdin).
 """
@@ -535,11 +536,73 @@ def limit_check(who):
                            f"Run it again after the 5-hour reset")
 
 
+def codex_limits():
+    """the account's `rateLimits` from `codex app-server` (account/rateLimits/read, the login the pane would use),
+    or None when it cannot be read. AGENT_SCOUT_CODEX replaces the `codex` command."""
+    import select
+    try:
+        p = subprocess.Popen([E("AGENT_SCOUT_CODEX") or "codex", "app-server"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return None
+    try:
+        for m in ({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "agent-scout", "version": "0"}}},
+                  {"method": "initialized"}, {"id": 2, "method": "account/rateLimits/read"}):
+            p.stdin.write(json.dumps(m).encode() + b"\n")
+        p.stdin.flush()
+        end, buf = time.time() + 20, b""
+        while select.select([p.stdout], [], [], max(0, end - time.time()))[0]:
+            chunk = os.read(p.stdout.fileno(), 65536)  # not readline: a buffered second line would hide from select
+            if not chunk:
+                return None
+            *lines, buf = (buf + chunk).split(b"\n")
+            for line in lines:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("id") == 2:
+                    rl = (d.get("result") or {}).get("rateLimits")
+                    return rl if isinstance(rl, dict) else None
+        return None
+    except (OSError, AttributeError):
+        return None
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def codex_limit_check(who):
+    """a Codex pane starts only when the account is not at a limit: at one, the pane's input box never takes the
+    prompt and sib can only say "prompt text did not fully appear". An unreadable limit does not stop the pane
+    (sib still reports a spawn that fails). Skipped by AGENT_SCOUT_STOP_PCT=off, and for a fake seat
+    (AGENT_SCOUT_CMD) unless AGENT_SCOUT_CODEX is set. Raises RuntimeError like limit_check."""
+    if (E("AGENT_SCOUT_STOP_PCT") or "").strip().lower() == "off" or (E("AGENT_SCOUT_CMD") and not E("AGENT_SCOUT_CODEX")):
+        return
+    rl = codex_limits()
+    if rl is None:
+        print(f"{who}: Codex limit unknown (`codex app-server` gave no rateLimits); starting anyway", file=sys.stderr)
+        return
+    reached = rl.get("rateLimitReachedType") or ("spend control" if rl.get("spendControlReached") else None)
+    if not reached:
+        return
+    own = rl.get("individualLimit") or {}
+    used = f", {float(own['used']):g}/{float(own['limit']):g} {own.get('unit') or 'units'} used" \
+        if own.get("used") and own.get("limit") else ""
+    windows = [w for w in (rl.get("primary"), rl.get("secondary")) if w and (w.get("usedPercent") or 0) >= 100]
+    resets = [w["resetsAt"] for w in ([own] if used else windows) if w.get("resetsAt")]
+    when = f", resets {dt.datetime.fromtimestamp(max(resets)).astimezone():%Y-%m-%d %H:%M %Z}" if resets else ""
+    raise RuntimeError(f"{who}: Codex limit reached ({reached}{used}{when}); no pane started. "
+                       f"Run it again after the reset, or use a claude seat")
+
+
 def run_model(who, runner, agent, model, rnd, prompt, ks=None):
     """one call, the same way for every model: a cmux pane started by `sib spawn` (`--codex` for runner
     codex, `--model` when set). The pane reads a task file and writes its JSON answer to a file.
     No headless path (`claude -p`, `codex exec`): one control path for every agent."""
     limit_check(who)
+    if runner == "codex":
+        codex_limit_check(who)
     key, schema = ks or KEYS[rnd]
     if E("AGENT_SCOUT_CMD"):
         env = dict(os.environ, SCOUT_NAME=who, SCOUT_ROUND=rnd)
@@ -778,14 +841,16 @@ def cmd_trial(args):
         die("trial needs a task: --task T or --task-file F", 2)
     if not os.environ.get("CMUX_WORKSPACE_ID"):
         die("trial calls run on a cmux pane via sib (run agent-scout inside cmux)")
+    runner = "codex" if "--codex" in args else "claude"
     try:
         limit_check("trial")
+        if runner == "codex":
+            codex_limit_check("trial")
     except RuntimeError as e:
         die(str(e))
     text = open(src).read()
     fm = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     m = re.search(r"^model:\s*(\S+)", fm.group(1), re.M) if fm else None
-    runner = "codex" if "--codex" in args else "claude"
     model = opt(args, "--model") or (m.group(1) if m and runner == "claude" else None)
     _, rule, _ = load_config()
     name = slug(os.path.splitext(os.path.basename(role))[0])

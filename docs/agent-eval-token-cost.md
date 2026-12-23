@@ -46,6 +46,8 @@ evaluations now costs one pane each.
    figure is older than 700 s, missing, or at `AGENT_SCOUT_STOP_PCT` (default 80) or above. The figure is the
    last `"label": "Session"` line of `~/.local/state/cmux/token-usage.jsonl` (`AGENT_SCOUT_USAGE_FILE`).
    `AGENT_SCOUT_STOP_PCT=off` skips the check. The step stops with exit 1 and records nothing.
+   A Codex seat (evaluate, trial `--codex`) also asks `codex app-server` for the account limit first. At a reached
+   limit it stops the same way and names the limit and its reset. An unreadable Codex limit does not stop it.
 
 What an evaluation measures does not change: the same scenes, the same seat and model, the same scene grading
 and verdict rule, the same record fields (`draft_sha256`, `scenes_sha256`, the scene table, the 2-3 outputs for

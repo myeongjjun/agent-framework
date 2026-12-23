@@ -13,7 +13,7 @@ setup() {
   export AGENT_SCOUT_CODEX_DIR="$T/codex" AGENT_SCOUT_BRIEFS="$T/briefs" AGENT_SCOUT_DESK="$T/desk"
   export AGENT_SCOUT_AREAS="$T/areas.md" AGENT_SCOUT_LOCAL="$T/local.md" AGENT_SCOUT_TODAY="2037-11-23"
   export AGENT_SCOUT_CMD="$T/fake-seat" CALLS="$T/calls" AGENT_SCOUT_ASKED="$T/asked.json" AGENT_SCOUT_POLL_SCALE=0
-  unset AGENT_SCOUT_USAGE_FILE AGENT_SCOUT_STOP_PCT
+  unset AGENT_SCOUT_USAGE_FILE AGENT_SCOUT_STOP_PCT AGENT_SCOUT_CODEX
   mkdir -p "$T/agents" "$T/skills" "$T/claude/p1" "$T/codex" "$T/briefs" "$T/desk" "$T/hr/scenes"
   : >"$CALLS"
   cat >"$AGENT_SCOUT_CONFIG" <<'EOF'
@@ -199,6 +199,61 @@ usage_line() {  # usage_line <percent> [age seconds]
   [ "$status" -eq 1 ]
   [[ "$output" == *"5-hour usage 40% >= 30%"* ]] || false
   ! grep -q '^propose propose$' "$CALLS" || false
+}
+
+codex_says() {  # codex_says <rateLimits JSON>: a fake `codex app-server` that answers the limit request with it
+  export AGENT_SCOUT_CODEX="$T/fake-codex"
+  printf '%s' "$1" >"$T/rate-limits"
+  cat >"$AGENT_SCOUT_CODEX" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = app-server ] || exit 9
+while read -r l; do
+  case "$l" in
+    *'"initialize"'*) echo '{"id":1,"result":{}}' ;;
+    *rateLimits/read*) echo "{\"id\":2,\"result\":{\"rateLimits\":$(cat "${0%/*}/rate-limits")}}" ;;
+  esac
+done
+EOF
+  chmod +x "$AGENT_SCOUT_CODEX"
+}
+
+CODEX_OUT='{"primary":null,"secondary":null,"individualLimit":{"unit":"credit","limit":"10000","used":"10000.0","resetsAt":2145916800},"spendControlReached":true,"rateLimitReachedType":"workspace_member_usage_limit_reached"}'
+
+@test "codex limit: a codex seat at the account limit does not start, and the message names the limit" {
+  draft; scenes
+  codex_says "$CODEX_OUT"
+  run "$AS" evaluate scope-helper
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Codex limit reached (workspace_member_usage_limit_reached, 10000/10000 credit used, resets 20"* ]] || false
+  [[ "$output" == *"no pane started"* ]] || false
+  [ "$(replay_calls)" = 0 ]
+  ! ls "$AGENT_SCOUT_HR"/eval-*.json 2>/dev/null || false
+}
+
+@test "codex limit: a full window names its reset; a claude seat and STOP_PCT=off do not ask Codex" {
+  draft; scenes
+  codex_says '{"primary":{"usedPercent":100,"resetsAt":2145916800},"secondary":{"usedPercent":4,"resetsAt":2146000000},"individualLimit":null,"rateLimitReachedType":"rate_limit_reached"}'
+  run "$AS" evaluate scope-helper
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Codex limit reached (rate_limit_reached, resets 20"* ]] || false
+  run "$AS" propose                                            # the propose seat runs on claude
+  [[ "$output" != *"Codex limit"* ]] || false
+  grep -q '^propose propose$' "$CALLS"
+  AGENT_SCOUT_STOP_PCT=off run "$AS" evaluate scope-helper
+  [ "$status" -eq 0 ]
+  [ "$(replay_calls)" = 1 ]
+}
+
+@test "codex limit: under the limit, or when Codex gives no figure, the seat starts" {
+  draft; scenes
+  codex_says '{"primary":{"usedPercent":40,"resetsAt":2145916800},"secondary":null,"rateLimitReachedType":null,"spendControlReached":false}'
+  run "$AS" evaluate scope-helper
+  [ "$status" -eq 0 ]
+  [ "$(replay_calls)" = 1 ]
+  AGENT_SCOUT_CODEX="$T/no-such-codex" run "$AS" evaluate scope-helper --fresh
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Codex limit unknown"* ]] || false
+  [ "$(replay_calls)" = 2 ]
 }
 
 @test "propose: the roster the seat reads keeps roles and hire/retire lines, not use or evaluate lines" {
