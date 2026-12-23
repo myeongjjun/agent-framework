@@ -424,7 +424,9 @@ siblings reported ready with their commits only on `sib/<slug>`, and the
 desk had to ask each one to merge):
 
 - the brief tells the sibling to run `cd <repo> && agent-promote.sh <slug>
-  --target <base> --yes` (local, no push) before it reports ready;
+  --target <base> --yes` (local, no push) before it reports ready; this
+  squashes to one commit, and `--no-ff` keeps separate commits when the
+  task asks for them;
 - when the merge refuses (uncommitted edits in the repo touch the same
   files, another branch is checked out, conflicts), the
   sibling reports not-ready with the reason and the branch;

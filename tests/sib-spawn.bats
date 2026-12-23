@@ -1711,6 +1711,8 @@ shared_tree_setup() {
   grep -q "cmux send .*completion contract.*Working tree (from sib): sib session 'other' already works in $TOP.*branch sib/second, cut from main" "$CMUX_STUB_LOG"
   # 12-18: the sibling merges its own work before it reports ready
   grep -q "Before you report ready, merge your own work into main yourself.*cd $TOP && agent-promote.sh second --target main --yes.*report not-ready" "$CMUX_STUB_LOG"
+  # the merge squashes; a task that wants one commit per item is told how to keep them
+  grep -q -- "squashes your commits into one.*separate commits.*add .--no-ff. to keep them" "$CMUX_STUB_LOG"
   # a repo that takes changes through pull requests delivers by the push instead
   grep -q "push your work to a PR branch instead of the local merge.*neither on main nor on a pushed remote branch" "$CMUX_STUB_LOG"
   [[ "$output" == *"own worktree: other shares $TOP"* ]]
