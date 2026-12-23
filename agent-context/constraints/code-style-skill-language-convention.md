@@ -28,7 +28,8 @@ req-lint --lang agents/*.md skills/*/SKILL.md   # also the CI job `req-lint`
 
 `req-lint --lang` flags Hangul in prose outside front matter, code,
 quoted text, glosses like **정체됨 (stale)**, and sections whose heading
-names output, examples or triggers.
+names output, examples, triggers or evidence quotes (the user's own words,
+kept verbatim in an agent definition).
 
 Manual review checklist:
 - [ ] Frontmatter trigger_phrases: Korean allowed
