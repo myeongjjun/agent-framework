@@ -105,6 +105,10 @@ failed spawns and timeouts remain failures even if an answer arrives later.
 traces. See [weekly cases](cmux/cases/README.md) for local configuration, selection,
 the three card depths, judgment counts, and uv test commands.
 
+`brief task` shows one task as one page, joined from the same traces: what the user
+decided, what was decided for the user, what nobody checked, and what waits for the
+user, with the evidence below. See [task pages](cmux/cases/TASKS.md).
+
 `cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
 `cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.
 `brief sessions` and `brief tree` show the sessions; `brief send` delivers work.

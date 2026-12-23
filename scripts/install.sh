@@ -485,6 +485,13 @@ if [[ -f "${CMUX_SRC}/morning-stale-uncommitted.sh" ]]; then
   link_file "${CMUX_SRC}/morning-stale-uncommitted.sh" \
     "${HOME}/.config/cmux/morning-brief.d/stale-uncommitted.sh" "cmux morning-brief.d/stale-uncommitted.sh"
 fi
+# Task records (`brief task`): keeps a local text copy of the user's words, briefs and reports before
+# the transcripts they come from expire. It tells the desk nothing.
+if [[ -f "${CMUX_SRC}/morning-task-copies.sh" ]]; then
+  run chmod +x "${CMUX_SRC}/morning-task-copies.sh"
+  link_file "${CMUX_SRC}/morning-task-copies.sh" \
+    "${HOME}/.config/cmux/morning-brief.d/task-copies.sh" "cmux morning-brief.d/task-copies.sh"
+fi
 # Outside material (bin/outside-material): a morning check that hands the desk one line about the
 # daily first-party list and the weekly topic search, and which run is due. The source list is a seed.
 if [[ -f "${CMUX_SRC}/morning-outside-material.sh" ]]; then

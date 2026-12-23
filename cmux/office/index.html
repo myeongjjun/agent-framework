@@ -30,9 +30,10 @@ canvas{display:block;position:fixed;inset:0}
  padding:7px 10px;font-size:12px;max-width:420px;pointer-events:none}
 #tip .m{color:var(--muted)}
 #toast{position:fixed;left:50%;top:56px;transform:translateX(-50%);display:none;background:#2a2520;color:#fffdf7;border-radius:999px;padding:5px 14px;font-weight:700;font-size:13px;box-shadow:0 3px 0 #000}
-#orgBtn{position:fixed;right:16px;bottom:14px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);
+#orgBtn,#taskBtn{position:fixed;right:16px;bottom:14px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;box-shadow:0 4px 0 var(--ink);
  padding:6px 12px;font:800 14px -apple-system,"Apple SD Gothic Neo",sans-serif;cursor:pointer;color:var(--ink)}
-#orgBtn:hover{background:#fff3d6}
+#orgBtn:hover,#taskBtn:hover{background:#fff3d6}
+#taskBtn{right:132px!important;text-decoration:none}
 #org{position:fixed;left:16px;right:16px;top:12px;bottom:66px;background:var(--paper);border:3px solid var(--ink);border-radius:14px;
  box-shadow:0 4px 0 var(--ink);display:none;flex-direction:column;z-index:6}
 #org header{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:2px dashed #d9ccb6}
@@ -64,7 +65,7 @@ canvas{display:block;position:fixed;inset:0}
 <canvas id="c"></canvas>
 <div class="top"><h1>🏢 에이전트 사무실</h1><span class="pill" id="clock">--:--:--</span><span class="pill" id="n">직원 0</span>
 <span class="pill g" id="w">⚙ 일하는 중 0</span><span class="pill r" id="u">! 나를 기다림 0</span><span class="pill a" id="d">? 데스크를 기다림 0</span></div>
-<div class="power" id="power"></div><div class="log" id="log"><b class="h">사무실 소식</b></div><div id="tip"></div><div id="toast"></div><button id="orgBtn" title="지금 일하는 에이전트 전체">🏢 조직도</button><div id="org"><header><b>🏢 에이전트 조직도</b><span class="m" style="font-size:12px;color:var(--muted)">칸을 누르면 계약·지표·현재 상황·시작/은퇴 근거·이력</span><button id="orgX">닫기</button></header><div class="body"><div id="orgTree">불러오는 중…</div><div id="orgSide"><div class="m">왼쪽에서 에이전트를 고르세요.</div></div></div></div><div class="off" id="off">서버 연결 끊김 — brief tree --popup 으로 다시 여세요</div>
+<div class="power" id="power"></div><div class="log" id="log"><b class="h">사무실 소식</b></div><div id="tip"></div><div id="toast"></div><a id="taskBtn" href="tasks" title="작업마다 의도 → 스펙 → 구현 → 머지 → 검증">📚 작업 기록</a><button id="orgBtn" title="지금 일하는 에이전트 전체">🏢 조직도</button><div id="org"><header><b>🏢 에이전트 조직도</b><span class="m" style="font-size:12px;color:var(--muted)">칸을 누르면 계약·지표·현재 상황·시작/은퇴 근거·이력</span><button id="orgX">닫기</button></header><div class="body"><div id="orgTree">불러오는 중…</div><div id="orgSide"><div class="m">왼쪽에서 에이전트를 고르세요.</div></div></div></div><div class="off" id="off">서버 연결 끊김 — brief tree --popup 으로 다시 여세요</div>
 <script>
 const cv=document.getElementById("c"), g=cv.getContext("2d"), tipEl=document.getElementById("tip");
 const INK="#2a2520",PAPER="#fffdf7",MUTED="#7a6f62",DESK="#b98a5e",DESKD="#8f6440",RED="#d6453d",GREEN="#2f9e5b",BLUE="#3a6fd8",AMBER="#e0a020",PURPLE="#7c4dcc";

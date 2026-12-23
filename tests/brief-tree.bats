@@ -164,6 +164,8 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   page=$(curl -s --noproxy '*' "127.0.0.1:$port/")
   art=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code} %{content_type}' "127.0.0.1:$port/art/claude-working.svg")
   escape=$(curl -s --noproxy '*' --path-as-is -o /dev/null -w '%{http_code}' "127.0.0.1:$port/art/../../brief")
+  tasks=$(curl -s --noproxy '*' "127.0.0.1:$port/tasks?days=1")
+  notask=$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' "127.0.0.1:$port/task/no-such-task")
   data=$(curl -s --noproxy '*' "127.0.0.1:$port/data")
   go=$(curl -s --noproxy '*' -X POST -d '{"panel":"aaaa-panel"}' -w ' %{http_code}' "127.0.0.1:$port/go")
   stranger=$(curl -s --noproxy '*' -X POST -d '{"panel":"ZZZZ"}' -w ' %{http_code}' "127.0.0.1:$port/go")
@@ -175,6 +177,8 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [[ "$page" == *"에이전트 사무실"* ]] || false
   [ "$art" = "200 image/svg+xml" ]
   [ "$escape" = "404" ]
+  [[ "$page" == *'href="tasks"'* && "$tasks" == *"작업 기록"* ]] || false
+  [ "$notask" = "404" ]
   [ "$(echo "$data" | q 'd["stats"]["sessions"]')" = "3" ]
   [ "$(echo "$data" | q 'd["stats"]["working"]')" = "1" ]
   [ "$(echo "$data" | q 'd["tree"]["areas"][1]["sessions"][0]["children"][0]["spawned_by"]["label"]')" = "/collab: Tool work" ]
