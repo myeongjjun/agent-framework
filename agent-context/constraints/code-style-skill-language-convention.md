@@ -26,10 +26,14 @@ This convention exists to prevent style drift: without it, agents default to Kor
 req-lint --lang agents/*.md skills/*/SKILL.md   # also the CI job `req-lint`
 ```
 
-`req-lint --lang` flags Hangul in prose outside front matter, code,
-quoted text, glosses like **정체됨 (stale)**, and sections whose heading
-names output, examples, triggers or evidence quotes (the user's own words,
-kept verbatim in an agent definition).
+`req-lint --lang` flags Hangul in prose, headings and table rows outside
+front matter, code, quoted text, glosses like **정체됨 (stale)**, and
+sections whose heading names output, examples, triggers or evidence quotes
+(the user's own words, kept verbatim in an agent definition).
+
+A repo with older Korean headings or table rows lists them in
+`.req-lint-lang-baseline` at its root, so only new or changed ones fail.
+`req-lint --lang --write-baseline FILE...` renews the entries of those files.
 
 Manual review checklist:
 - [ ] Frontmatter trigger_phrases: Korean allowed

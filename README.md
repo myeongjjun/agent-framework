@@ -45,7 +45,7 @@ change L1 behaviour, it goes back to L1 (not a local override).
 | `skills/pane-msg` | Resolve an existing pane and verify message delivery. |
 | [skills/](skills/README.md) | Complete skill inventory and required runtimes. |
 | `bin/sib` | cmux sibling-agent launcher; shares the working directory by default, with worktrees opt-in. |
-| `bin/req-lint` | Check English requirement sentences (RFC 2119 keyword + ASD-STE100 rules) from stdin or in Markdown, English-only agent prose (`--lang`), and that every constraint requirement ID traces to a test (`--trace`). Persona lints call it. |
+| `bin/req-lint` | Check English requirement sentences (RFC 2119 keyword + ASD-STE100 rules) from stdin or in Markdown, English-only agent prose, headings and table rows (`--lang`; a repo's older Korean headings and rows sit in its `.req-lint-lang-baseline`, written by `--lang --write-baseline`), and that every constraint requirement ID traces to a test (`--trace`). Persona lints call it. |
 | `bin/agent-promote.sh` | Squash-merge a sib worker branch (`sib/<slug>`) into the base branch with a risk scan. Backs `/collab` merges; `--no-deploy` skips the target repo's post-merge hooks, so deployment waits for approval. An agent definition under evaluation is held back the same way, through later promotions too, until it is deployed. |
 | `bin/agent-scout` | Weekly proposal, scene evaluation, trials, installation and role measurements. |
 | `bin/launchd-job` | Register per-user macOS launchd jobs under their own executable names; check for jobs still named after interpreters. |

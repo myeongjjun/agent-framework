@@ -10,15 +10,19 @@ A requirement sentence states one requirement with one RFC 2119 keyword:
 Usage:
   req-lint [--subject NAME] [--json]      # stdin: one requirement per line
   req-lint --md FILE... [--json]          # check keyword sentences in Markdown
-  req-lint --lang FILE... [--json]        # flag Korean prose in agent-facing Markdown
+  req-lint --lang FILE... [--json]        # flag Korean text in agent-facing Markdown
+  req-lint --lang --write-baseline FILE...  # accept today's Korean headings and rows
   req-lint --trace [ROOT] [--json]        # requirement IDs in constraints -> checks
 
 stdin mode treats every non-empty line as a requirement (a line without a
 keyword is an error). --md mode checks only the sentences that contain an
 uppercase keyword outside a code span; fenced code, front matter, headings
-and table rows are skipped. --lang mode flags prose blocks with Hangul
-outside code, quotes, glosses like **정체됨 (stale)** and sections whose
-heading names output, examples, triggers or evidence quotes. --trace mode reads
+and table rows are skipped. --lang mode flags prose blocks, headings and table
+rows with Hangul outside code, quotes, glosses like **정체됨 (stale)** and
+sections whose heading names output, examples, triggers or evidence quotes.
+A heading or table row listed in .req-lint-lang-baseline at the repo root
+passes, so only new or changed ones fail; prose has no baseline.
+--write-baseline renews the entries of the named files. --trace mode reads
 ROOT/agent-context/constraints/*.md: every requirement sentence there has its
 own list item that starts with a stable ID (**R<n>**), and every ID has a row
 in the file's "## Trace" table. A row names test files that contain the full
@@ -27,6 +31,7 @@ ID (<file-stem>.R<n>), or starts with "manual". Exit 1 when any rule fails, 2 on
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 MAX_WORDS = 20  # ASD-STE100 rule 5.1: procedural sentences, at most 20 words
@@ -82,11 +87,12 @@ GLOSS = re.compile(r"[\u3131-\u318e\uac00-\ud7a3][^()\n]*?\s?\([A-Za-z][^)]*\)")
 
 
 def md_blocks(path: Path):
-    """Yield (line, text, exempt) per prose block: a paragraph or a list item.
+    """Yield (line, text, exempt, kind) per block.
 
-    Front matter, fenced code, headings and table rows are skipped. `exempt` is
-    True inside a section whose heading names output, examples, triggers or
-    evidence quotes (the user's words verbatim, in agent definitions).
+    `kind` is "prose" (a paragraph or a list item), "heading" or "row" (a table
+    row). Front matter and fenced code are skipped. `exempt` is True inside a
+    section whose heading names output, examples, triggers or evidence quotes
+    (the user's words verbatim, in agent definitions).
     """
     lines = path.read_text(encoding="utf-8").splitlines()
     i, fence, block, start = 0, None, [], 0
@@ -96,7 +102,7 @@ def md_blocks(path: Path):
 
     def flush():
         if block:
-            yield start, " ".join(block), exempt_level is not None
+            yield start, " ".join(block), exempt_level is not None, "prose"
 
     for n in range(i, len(lines)):
         s = lines[n].strip()
@@ -119,7 +125,10 @@ def md_blocks(path: Path):
                     exempt_level = None
                 if exempt_level is None and EXEMPT_SECTION.search(h.group(2)):
                     exempt_level = level
+                yield n + 1, h.group(2), exempt_level is not None, "heading"
                 continue
+            if s.startswith("|"):
+                yield n + 1, s, exempt_level is not None, "row"
             if not s or s.startswith(("|", "<!--")):
                 continue
         if not block:
@@ -139,7 +148,9 @@ def split_sentences(text: str) -> list[str]:
 
 def md_sentences(path: Path):
     """Yield (line, sentence) for prose sentences in a Markdown file (IDs stripped)."""
-    for start, text, _ in md_blocks(path):
+    for start, text, _, kind in md_blocks(path):
+        if kind != "prose":
+            continue
         for s in split_sentences(REQ_ID.sub("", text)):
             yield start, s
 
@@ -151,7 +162,9 @@ def trace_errors(root: Path):
             continue
         rel, stem = path.relative_to(root), path.stem
         ids = {}
-        for start, text, _ in md_blocks(path):
+        for start, text, _, kind in md_blocks(path):
+            if kind != "prose":
+                continue
             m = REQ_ID.match(text)
             reqs = [s for s in split_sentences(REQ_ID.sub("", text)) if KEYWORD.search(mask(s))]
             if m and m.group(1) in ids:
@@ -192,18 +205,79 @@ def trace_errors(root: Path):
                         yield f"{rel}:{n}", f"{rid}: '{c}' does not mention {full}"
 
 
+BASELINE = ".req-lint-lang-baseline"
+BASELINE_HEAD = """\
+# Korean headings and table rows that `req-lint --lang` accepts: file<TAB>text.
+# Renew the entries of a file: req-lint --lang --write-baseline FILE...
+"""
+
+
 def lang_errors(path: Path):
-    """Yield (line, text) for prose blocks with Hangul outside the allowed places.
+    """Yield (line, text, kind) for blocks with Hangul outside the allowed places.
 
     Allowed: front matter, code, quoted text, Output/Example/Trigger/Evidence quotes sections,
     and a Korean term glossed in English, e.g. **정체됨 (stale)**.
     """
-    for start, text, exempt in md_blocks(path):
+    for start, text, exempt, kind in md_blocks(path):
         if exempt:
             continue
-        bare = GLOSS.sub("", QUOTED.sub("", CODE_SPAN.sub("", text)))
-        if HANGUL.search(bare):
-            yield start, text
+        bare = CODE_SPAN.sub("", text)
+        # Per cell: a quote or a gloss must not reach into the next cell.
+        cells = re.split(r"(?<!\\)\|", bare) if kind == "row" else [bare]
+        if any(HANGUL.search(GLOSS.sub("", QUOTED.sub("", c))) for c in cells):
+            yield start, text, kind
+
+
+def repo_root(path: Path) -> Path | None:
+    return next((d for d in path.resolve().parents if (d / ".git").exists()), None)
+
+
+def baseline_key(root: Path, path: Path, text: str) -> tuple[str, str]:
+    """Runs of spaces count as one, so realigning a table changes no key."""
+    return path.resolve().relative_to(root).as_posix(), " ".join(text.split())
+
+
+def read_baseline(root: Path) -> Counter:
+    f = root / BASELINE
+    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+    return Counter(tuple(x.split("\t", 1)) for x in lines if "\t" in x and not x.startswith("#"))
+
+
+def new_lang_errors(paths: list[Path]):
+    """Return ([(path, line, text)] outside the baseline, how many it covered)."""
+    left, new, covered = {}, [], 0
+    for path in dict.fromkeys(paths):
+        root = repo_root(path)
+        if root and root not in left:
+            left[root] = read_baseline(root)
+        for line, text, kind in lang_errors(path):
+            if root and kind != "prose":
+                key = baseline_key(root, path, text)
+                if left[root][key] > 0:
+                    left[root][key] -= 1
+                    covered += 1
+                    continue
+            new.append((path, line, text))
+    return new, covered
+
+
+def write_baseline(paths: list[Path]) -> None:
+    """Replace the entries of `paths`; keep other files' entries while the file exists."""
+    by_root = {}
+    for path in dict.fromkeys(paths):
+        root = repo_root(path)
+        if root is None:
+            raise ValueError(f"{path} is not in a git repository")
+        by_root.setdefault(root, []).append(path)
+    for root, files in by_root.items():
+        renewed = {baseline_key(root, p, "")[0] for p in files}
+        keep = [k for k in read_baseline(root).elements()
+                if k[0] not in renewed and (root / k[0]).is_file()]
+        new = [baseline_key(root, p, text) for p in files
+               for _, text, kind in lang_errors(p) if kind != "prose"]
+        body = "".join(f"{name}\t{text}\n" for name, text in sorted(keep + new))
+        (root / BASELINE).write_text(BASELINE_HEAD + body, encoding="utf-8")
+        print(f"{root / BASELINE}: {len(keep) + len(new)} entries")
 
 
 def main(argv: list[str]) -> int:
@@ -222,13 +296,24 @@ def main(argv: list[str]) -> int:
         findings += [{"loc": loc, "line": int(loc.rsplit(":", 1)[1]), "text": "", "error": e}
                      for loc, e in trace_errors(root)]
     elif argv and argv[0] == "--lang":
-        if len(argv) < 2:
+        write = "--write-baseline" in argv
+        paths = [Path(a) for a in argv[1:] if a != "--write-baseline"]
+        if not paths:
             print("req-lint: --lang needs at least one file", file=sys.stderr)
             return 2
-        for f in argv[1:]:
-            findings += [{"loc": f"{f}:{line}", "line": line, "text": text,
-                          "error": "write agent-facing prose in English (Hangul outside code, quotes, glosses, output/example/trigger/evidence-quotes sections)"}
-                         for line, text in lang_errors(Path(f))]
+        if write:
+            try:
+                write_baseline(paths)
+            except ValueError as e:
+                print(f"req-lint: {e}", file=sys.stderr)
+                return 2
+            return 0
+        new, covered = new_lang_errors(paths)
+        findings += [{"loc": f"{f}:{line}", "line": line, "text": text,
+                      "error": "write agent-facing text in English (Hangul outside code, quotes, glosses, output/example/trigger/evidence-quotes sections)"}
+                     for f, line, text in new]
+        if covered:
+            print(f"req-lint: {covered} heading(s) or table row(s) accepted by {BASELINE}", file=sys.stderr)
     elif argv and argv[0] == "--md":
         if len(argv) < 2:
             print("req-lint: --md needs at least one file", file=sys.stderr)
@@ -243,7 +328,7 @@ def main(argv: list[str]) -> int:
         if argv[:1] == ["--subject"] and len(argv) == 2:
             subject = argv[1]
         elif argv:
-            print("usage: req-lint [--subject NAME] [--json] | req-lint --md|--lang FILE... | req-lint --trace [ROOT]", file=sys.stderr)
+            print("usage: req-lint [--subject NAME] [--json] | req-lint --md FILE... | req-lint --lang [--write-baseline] FILE... | req-lint --trace [ROOT]", file=sys.stderr)
             return 2
         for n, text in enumerate(sys.stdin.read().splitlines(), 1):
             if text.strip():

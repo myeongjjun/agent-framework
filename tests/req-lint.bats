@@ -101,6 +101,75 @@ lint() {  # lint <stdin text> [args...]
   [[ "$output" == *"s.md:12:"* ]]
 }
 
+@test "code-style-skill-language-convention.R1 --lang flags a Korean heading and table row" {
+  printf '# T\n\n## 실행 절차\n\n| Layer | Role |\n|---|---|\n| L1 | 기본 도구 |\n| L2 | tools |\n' > "$T/s.md"
+  run python3 -I "$LINT" --lang "$T/s.md"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"s.md:3:"* ]] || false
+  [[ "$output" == *"s.md:7:"* ]] || false
+  [ "$(grep -c 's.md:' <<<"$output")" -eq 2 ]
+}
+
+@test "code-style-skill-language-convention.R1 --lang checks each cell: a gloss or quote does not reach the next one" {
+  printf '# T\n\n| 한국어 | tool (cli) |\n| "a | 한국어 | b" |\n' > "$T/s.md"
+  run python3 -I "$LINT" --lang "$T/s.md"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"s.md:3:"* ]] || false
+  [[ "$output" == *"s.md:4:"* ]]
+}
+
+@test "code-style-skill-language-convention.R2 --lang allows the same exempt Korean in headings and table rows" {
+  printf '# T\n\n## 정체됨 (stale)\n\n| `한글 | 코드` | "전달해" | 정체됨 (stale) |\n\n## Output\n\n### 완료\n\n| 키 | 값 |\n\n## 출력 형식\n\n```\n## 코드\n| 값 |\n```\n' > "$T/s.md"
+  run python3 -I "$LINT" --lang "$T/s.md"
+  [ "$status" -eq 0 ]
+}
+
+@test "--lang baseline passes listed headings and rows, fails new, changed and repeated ones, never covers prose" {
+  mkdir -p "$T/.git" "$T/docs"
+  printf '# T\n\n## 배경\n\n| 키 | 값 |\n' > "$T/docs/s.md"
+  run python3 -I "$LINT" --lang --write-baseline "$T/docs/s.md"
+  [ "$status" -eq 0 ]
+  # Moved down and realigned: still the same lines.
+  printf '# T\n\nText.\n\n## 배경\n\n| 키   | 값 |\n' > "$T/docs/s.md"
+  cd "$T/docs"
+  run python3 -I "$LINT" --lang s.md
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"2 heading(s) or table row(s) accepted"* ]] || false
+  printf '# T\n\n## 배경\n\n| 키 | 새 값 |\n\n## 배경\n\n### 결정\n\n본문이다.\n' > s.md
+  run python3 -I "$LINT" --lang s.md
+  [ "$status" -eq 1 ]
+  [[ "$output" != *"s.md:3:"* ]] || false
+  for n in 5 7 9 11; do [[ "$output" == *"s.md:$n:"* ]] || false; done
+  run python3 -I "$LINT" --lang --write-baseline s.md
+  run python3 -I "$LINT" --lang s.md
+  [ "$status" -eq 1 ]
+  [ "$(grep -c '^s.md:' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"s.md:11:"* ]]
+}
+
+@test "--write-baseline renews only the named files and drops deleted ones" {
+  mkdir -p "$T/.git"
+  for f in a b c; do printf '## 제목 %s\n' "$f" > "$T/$f.md"; done
+  python3 -I "$LINT" --lang --write-baseline "$T/a.md" "$T/b.md" "$T/c.md"
+  printf '## Title\n' > "$T/a.md"
+  rm "$T/c.md"
+  run python3 -I "$LINT" --lang --write-baseline "$T/a.md"
+  [ "$status" -eq 0 ]
+  [ "$(grep -v '^#' "$T/.req-lint-lang-baseline")" = "$(printf 'b.md\t제목 b')" ]
+}
+
+@test "--write-baseline outside a git repository is a usage error" {
+  printf '## 제목\n' > "$T/a.md"
+  run python3 -I "$LINT" --lang --write-baseline "$T/a.md"
+  [ "$status" -eq 2 ]
+}
+
+@test "--md still skips headings and table rows" {
+  printf '# claw SHALL x.\n\n| claw SHALL x. |\n' > "$T/a.md"
+  run python3 -I "$LINT" --md "$T/a.md"
+  [ "$status" -eq 0 ]
+}
+
 trace_fixture() {  # trace_fixture <constraint body> [check file content]
   mkdir -p "$T/agent-context/constraints" "$T/tests"
   printf '%b' "$1" > "$T/agent-context/constraints/x-rule.md"
