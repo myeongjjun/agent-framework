@@ -7810,6 +7810,11 @@ def about_question(r, cards, titles):
     return titles.get(r["panel"].lower()) or (r.get("source_text", "").partition(" — ")[2] if r.get("source_text") else "")
 
 
+def ask_first_words():
+    """로컬 프로파일의 먼저 묻는 영역(Ask-first)의 낱말. 이 낱말이 든 답은 앱에서 골라도 데스크가 한 번 더 보인다."""
+    return [w for a in load_areas() if a["kind"] == "ask" for w in a["words"]]
+
+
 ANSWERS = ("answer_here", "answer_picked")  # 사용자가 시간표 앱에서 누른 것
 
 
@@ -7850,7 +7855,8 @@ def answer_event(ident, answer=None):
         if any(e["what"] == kind and e["id"] == ident for e in state["events"]):
             return None, r  # 데스크가 아직 읽지 않은 같은 줄이 있다
         if answer is not None:
-            r["picked"] = {"answer": answer, "at": time.time(), "confirm": timeline_module().outward(r)}
+            r["picked"] = {"answer": answer, "at": time.time(), "confirm": timeline_module().outward(
+                {**r, "ask_first": ask_first_words(), "about": about_question(r, cards, {})})}
         decision_event(state, kind, r)
         ev = state["events"][-1]
         ev.update({k: r[k] for k in ("question", "options", "recommendation") if r.get(k)})
@@ -8087,7 +8093,8 @@ def timeline_data(reader):
                                                                    "cwd": r.get("cwd"), "panel": r.get("panel"), "session": r.get("session")})
     cards = {c["name"]: c for c in shelf_cards()}
     titles = {x["panel"].lower(): x["title"] + (": " + rc[x["panel"].lower()] if rc.get(x["panel"].lower()) else "") for x in ss}
-    asks = [{**r, "about": about_question(r, cards, titles)} for r in decision_view()["decisions"]
+    first = ask_first_words()
+    asks = [{**r, "about": about_question(r, cards, titles), "ask_first": first} for r in decision_view()["decisions"]
             if r["panel"].lower() != desk.lower() or not desk]
     data = tl.build(now, rows, asks, list(closed.values()), reader.events, desk, roles, panes, calls)
     daily = daily_module()

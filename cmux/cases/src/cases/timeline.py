@@ -45,8 +45,10 @@ _OUT = re.compile(
 
 
 def outward(q: dict) -> bool:
-    """The question or one of its options touches something outside this machine."""
-    return bool(_OUT.search(" ".join([q["question"], q.get("recommendation") or "", *(q.get("options") or [])])))
+    """The question or one of its options touches something outside this machine, or an area the user keeps for
+    themselves (`ask_first`: words of the local profile's Ask-first areas)."""
+    text = " ".join([q["question"], q.get("recommendation") or "", q.get("about") or "", *(q.get("options") or [])])
+    return bool(_OUT.search(text)) or any(w.lower() in text.lower() for w in q.get("ask_first") or [])
 
 
 def ask_view(q: dict) -> dict:

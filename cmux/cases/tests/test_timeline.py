@@ -136,7 +136,8 @@ def test_a_question_unfolds_whole_and_says_when_it_goes_outside() -> None:
                                       "about": "Folder work: names differ", "out": False}]
     assert d["wait"][0]["asks"][0]["out"] is True
     assert d["wait"][0]["seg"] == []  # no session: a bar would only repeat its age
-    assert tl.outward(ask(options=["prod 에서 실행", "나중에"])) is True
+    assert tl.outward(ask(options=["WidgetDB 에서 실행", "나중에"])) is False
+    assert tl.outward(ask(options=["WidgetDB 에서 실행", "나중에"], ask_first=["widgetdb"])) is True
 
 
 def test_an_answered_question_waits_for_the_desk_not_for_the_user() -> None:
