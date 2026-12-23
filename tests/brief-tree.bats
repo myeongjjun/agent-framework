@@ -192,6 +192,35 @@ x["label"]="Fresh session"; x["projections"][0]["panel_id"]="EEEE-PANEL"; d["ite
   [ "$(echo "$data" | q '[e["what"] for e in d["events"]]')" = "['msg']" ]
 }
 
+@test "timeline: one command opens the page; it lists waiting work, jumps to a pane, counts it, and refuses other sites" {
+  printf '#!/bin/sh\necho "$@" >> "%s/opened"\n' "$STUB" > "$HOME/bin/open"; chmod +x "$HOME/bin/open"   # no real browser or cmux
+  export BRIEF_TIMELINE_PORT; BRIEF_TIMELINE_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+  CMUX_PANEL_ID=$B python3 "$BRIEF" ask "prod 에 배포할까요?" --option yes --option no --recommendation yes
+  PATH="$HOME/bin:$PATH" CLAUDECODE=1 run python3 "$BRIEF" timeline --web 3>&-
+  [ "$status" -eq 0 ]
+  u="http://127.0.0.1:$BRIEF_TIMELINE_PORT"
+  grep -q "$u/" "$STUB/opened"
+  get() { curl -s --noproxy '*' "$@"; }
+  for i in $(seq 100); do data=$(get "$u/data"); [ "$data" != null ] && break; sleep 0.1; done
+  page=$(get "$u/"); go=$(get -X POST -d '{"panel":"aaaa-panel"}' "$u/go"); stranger=$(get -X POST -d '{"panel":"ZZZZ"}' -w ' %{http_code}' "$u/go")
+  other=$(get -X POST -H 'Origin: http://example.com' -d '{"panel":"aaaa-panel"}' -w ' %{http_code}' "$u/go")
+  rebind=$(get -H 'Host: example.com' -w ' %{http_code}' "$u/data")
+  get -X POST -d '{"what":"open"}' "$u/seen"   # the page the agent just opened: not the user's
+  usage=$(python3 "$BRIEF" timeline --usage)
+  run python3 "$BRIEF" timeline --stop
+  sleep 0.3
+  ! get "$u/alive" || false
+  [ "$(echo "$data" | q 'd["wait"][0]["title"], d["wait"][0]["level"]')" = "WidgetDB TTL check 0" ]
+  [ "$(echo "$data" | q '[r["title"] for r in d["work"]]')" = "['Tool work']" ]
+  [[ "$page" == *"오늘의 일"*'const FIRST={"now"'* ]] || false   # the last data comes inside the page
+  [ "$go" = "ok" ]
+  grep -q 'cmux focus-panel --panel AAAA-PANEL' "$STUB/calls"
+  [ "$stranger" = "열린 세션이 아님 400" ]
+  [ "$other" = "forbidden 403" ]
+  [ "$rebind" = "forbidden 403" ]
+  [[ "$usage" == *"열기 0 · 에이전트가 열어 줌 1 · 다시 봄 0 · pane 으로 감 1"* ]] || false
+}
+
 @test "tree: helper agents — a second agent in a pane, a background codex exec traced to its session, and one outside cmux" {
   run python3 - "$BRIEF" <<'PY'
 import importlib.machinery, types, json, sys

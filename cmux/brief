@@ -22,6 +22,13 @@
                           역할은 창이 Codex pane 하나에 그려 달라고 맡기고(sib, 하루 한 번), 검사를 통과한 SVG 를
                           ~/.local/share/cmux/office-art/ 에 올린 뒤 그 pane 을 닫는다. 끄기: BRIEF_OFFICE_ART=0.
   brief tree --serve [--port N]  --popup 이 띄우는 서버(127.0.0.1): / 는 화면, /data 는 계속 새로 만든 JSON.
+  brief timeline [--web]    전체 일의 시간표를 앱 창으로 연다: 나를 기다리는 것(먼저 볼 것이 맨 위), 일하는 것, 오늘 끝난 것.
+                            줄마다 그 pane 으로 가는 단추가 있고 저절로 새로 고친다. 서버(127.0.0.1)가 없으면 띄운다.
+                            앱은 ~/Applications/Brief Timeline.app 에 스스로 만든다(swiftc). Dock 아이콘에 먼저 볼 것의 수가 붙고,
+                            떠 있는 동안 ⌥⌘O 로 어디서나 켜고 끈다(글쇠: local.env 의 BRIEF_TIMELINE_KEY, 영문 한 글자).
+                            swiftc 가 없거나 --web 이면 브라우저로 연다.
+                            --stop 은 서버를 끄고, --usage 는 날마다 연 횟수와 pane 으로 간 횟수를 낸다.
+                            포트는 local.env 의 BRIEF_TIMELINE_PORT(기본 18765).
   brief decided "<정한 것>" [--said "<사용자의 말>"] [--kind K] [--area A] [--asked]
                             사용자가 이 pane 에서 직접 써서 정한 것을 그 영역의 Decision log 에 by:user 로 남긴다.
                             선택 창에서 고른 것은 `brief report` 가 대화 기록에서 꺼내 같은 곳에 남긴다(직접 쓴 답은
@@ -2372,7 +2379,6 @@ def ledger_read(name, peek=False, upto=None):
     - 원장이 새로 시작됐으면 맨 앞부터 다시 준다. 새로 시작은 파일 정체가 바뀜, 커서가 크기를 넘음, 커서 바로 앞의
       줄이 넘겼던 그 기록이 아님(길이·해시), 다음 기록의 seq 가 이어지지 않음으로 안다. 초 단위 시각에 기대지 않고,
       같은 파일을 같은 길이의 다른 기록으로 다시 써도 알아챈다."""
-    import hashlib
     digest = lambda raw: hashlib.sha1(raw).hexdigest()
     cur_path = os.path.join(LEDGER_CURSORS, name + ".json")
     with file_lock(os.path.join(LEDGER_CURSORS, name + ".lock")):  # 같은 구독자가 동시에 읽어도 한 건을 둘이 받지 않는다
@@ -7446,6 +7452,284 @@ def task_module():
     return task
 
 
+TIMELINE_STATE = os.path.join(HOME, ".cache/cmux/brief-timeline.json")  # 떠 있는 서버 {pid, url, code}
+TIMELINE_SAVED = os.path.join(HOME, ".cache/cmux/brief-timeline-data.json")  # 마지막 화면: 새 서버가 바로 보여 줄 것
+TIMELINE_USAGE = os.environ.get("BRIEF_TIMELINE_USAGE", os.path.join(HOME, ".local/share/cmux/timeline-usage.jsonl"))
+
+
+def timeline_module():
+    task_module()  # cases 를 불러올 수 있게 한다
+    from cases import timeline
+    return timeline
+
+
+def timeline_code():
+    """서버가 도는 코드의 지문. 설치로 코드가 바뀌면 `brief timeline` 이 옛 서버를 새것으로 바꾼다."""
+    h = hashlib.sha256()
+    for p in (os.path.realpath(__file__), timeline_module().__file__, os.path.join(OFFICE, "timeline.html")):
+        with open(p, "rb") as f:
+            h.update(f.read())
+    return h.hexdigest()[:16]
+
+
+def timeline_app():
+    """시간표 앱의 경로. 없거나 소스가 바뀌었으면 만든다. 만들 수 없으면 None(브라우저로 연다)."""
+    import plistlib
+    import shutil
+    app = os.environ.get("BRIEF_TIMELINE_APP", os.path.join(HOME, "Applications/Brief Timeline.app"))
+    src, swiftc = os.path.join(SRC_DIR, "timeline-app/main.swift"), shutil.which("swiftc")
+    if not app or not swiftc or not os.path.exists(src):
+        return None
+    letters = dict(zip("abcdefghijklmnopqrstuvwxyz", (0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1,
+                                                      17, 32, 9, 13, 7, 16, 6)))  # kVK_ANSI_*
+    exe = os.path.join(app, "Contents/MacOS/brief-timeline")
+    with open(src, "rb") as f:
+        source = f.read()
+    info = plistlib.dumps({
+        "CFBundleIdentifier": "local.brief.timeline", "CFBundleName": "Brief Timeline", "CFBundleDisplayName": "오늘의 일",
+        "CFBundleExecutable": "brief-timeline", "CFBundlePackageType": "APPL", "NSHighResolutionCapable": True,
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}, "SourceHash": hashlib.sha256(source).hexdigest(),
+        "HotKeyCode": letters.get(local_env("BRIEF_TIMELINE_KEY", "o").lower(), 31),
+        "BriefCommand": [sys.executable, installed_brief()],
+        "BriefEnvironment": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"}})
+    try:
+        with open(os.path.join(app, "Contents/Info.plist"), "rb") as f:
+            if f.read() == info and os.path.exists(exe):
+                return app
+    except OSError:
+        pass
+    new = app + ".new"
+    shutil.rmtree(new, ignore_errors=True)
+    os.makedirs(os.path.join(new, "Contents/MacOS"))
+    with open(os.path.join(new, "Contents/Info.plist"), "wb") as f:
+        f.write(info)
+    for cmd in ([swiftc, "-O", src, "-o", os.path.join(new, "Contents/MacOS/brief-timeline")],
+                ["codesign", "--force", "--sign", "-", "--identifier", "local.brief.timeline", new]):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode:
+            print(f"앱을 만들지 못해 브라우저로 엽니다: {(r.stderr or r.stdout).strip()[-300:]}", file=sys.stderr)
+            shutil.rmtree(new, ignore_errors=True)
+            return None
+    subprocess.run(["pkill", "-f", "^" + re.escape(exe)], capture_output=True)  # 떠 있는 옛 앱
+    shutil.rmtree(app, ignore_errors=True)
+    os.replace(new, app)
+    return app
+
+
+def installed_brief():
+    """앱이 부를 brief: 설치된 것이 시간표를 알면 그것(작업 폴더의 것은 사라질 수 있다), 아니면 이 파일."""
+    there = os.path.join(HOME, ".local/bin/brief")
+    try:
+        with open(there, encoding="utf-8") as f:
+            return there if "def timeline_app" in f.read() else os.path.realpath(__file__)
+    except OSError:
+        return os.path.realpath(__file__)
+
+
+def timeline_data(reader):
+    """시간표 한 장의 자료. 기다리는 대상은 tree_data 의 판정, 질문은 결정 기록에서 가져온다."""
+    tl, now = timeline_module(), time.time()
+    ss = sessions()
+    desk = desk_panel() or ""
+    fx = facts(ss, desk)
+    nodes = {}
+
+    def walk(ns):
+        for n in ns:
+            nodes[n["panel"].lower()] = n
+            walk(n["children"])
+    for a in tree_data(ss)["areas"]:
+        walk(a["sessions"])
+    rows = []
+    for x in ss:
+        n = nodes.get(x["panel"].lower())
+        if n:  # 데스크는 나무에 없다
+            f = fx.get(x["panel"].lower(), {})
+            rows.append({"panel": x["panel"], "title": x["title"], "agent": x["agent"], "state": x["state"],
+                         "who": n["waiting"]["who"], "question": f.get("question"), "recap": f.get("recap"),
+                         "path": transcript(x)})
+    live, closed = {x.get("session") for x in ss}, {}
+    since = tl.day_start(now)
+    try:
+        lines = open(CLOSED, encoding="utf-8").read().splitlines()
+    except OSError:
+        lines = []
+    for line in reversed(lines):
+        try:
+            r = json.loads(line)
+            if r["at"] < since:
+                break
+        except (ValueError, KeyError, TypeError):
+            continue
+        if r.get("closed", True) and r.get("session") not in live:
+            closed.setdefault(r.get("session") or r.get("panel"), {"title": r.get("title"), "at": r["at"], "path": transcript(r)})
+    asks = [r for r in decision_view()["decisions"] if r["panel"].lower() != desk.lower() or not desk]
+    return tl.build(now, rows, asks, list(closed.values()), reader.events, desk)
+
+
+def timeline_serve(port):
+    """시간표 서버(127.0.0.1). 보는 사람이 있을 때만 자료를 새로 만들고, 요청에는 마지막 자료를 바로 준다.
+    BRIEF_TIMELINE_IDLE 초(기본 12시간) 동안 아무도 보지 않으면 스스로 끝난다."""
+    import threading
+    from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+    idle = float(os.environ.get("BRIEF_TIMELINE_IDLE", "43200"))
+    try:
+        saved = open(TIMELINE_SAVED, "rb").read()
+        json.loads(saved)
+    except (OSError, ValueError):
+        saved = b"null"
+    box = {"json": saved, "asked": time.time()}
+    wake, reader, code = threading.Event(), timeline_module().Reader(), timeline_code()
+
+    def loop():
+        while True:
+            try:
+                box["json"] = json.dumps(timeline_data(reader), ensure_ascii=False).encode()
+                with open(TIMELINE_SAVED + ".tmp", "wb") as f:
+                    f.write(box["json"])
+                os.replace(TIMELINE_SAVED + ".tmp", TIMELINE_SAVED)
+            except (Exception, SystemExit) as e:  # 한 번 못 읽어도 지난 화면을 두고 산다(화면이 기준 시각을 보인다)
+                print(f"timeline: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            time.sleep(5)
+            while time.time() - box["asked"] > 20:  # 아무도 안 보면 쉰다
+                if time.time() - box["asked"] > idle:
+                    os._exit(0)
+                wake.clear()
+                wake.wait(60)
+
+    def note(what, **more):
+        os.makedirs(os.path.dirname(TIMELINE_USAGE), exist_ok=True)
+        with open(TIMELINE_USAGE, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.time(), "what": what, **more}) + "\n")
+
+    class H(BaseHTTPRequestHandler):
+        def ours(self):
+            """다른 웹 페이지가 이 서버를 읽거나 부르지 못하게 한다(질문 글이 들어 있다)."""
+            me = {f"127.0.0.1:{self.server.server_address[1]}", f"localhost:{self.server.server_address[1]}"}
+            origin = self.headers.get("Origin")
+            return self.headers.get("Host") in me and (not origin or origin.removeprefix("http://") in me)
+
+        def reply(self, body, status=200, ctype="text/plain; charset=utf-8"):
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if not self.ours():
+                return self.reply(b"forbidden", 403)
+            if path == "/alive":
+                return self.reply(code.encode())
+            if path not in ("/", "/data"):
+                return self.reply(b"not found", 404)
+            box["asked"] = time.time()
+            wake.set()
+            if path == "/data":
+                return self.reply(box["json"], ctype="application/json; charset=utf-8")
+            with open(os.path.join(OFFICE, "timeline.html"), "rb") as f:
+                page = f.read()
+            self.reply(page.replace(b"/*DATA*/null", box["json"].replace(b"<", b"\\u003c"), 1), ctype="text/html; charset=utf-8")
+
+        def do_POST(self):
+            if not self.ours():
+                return self.reply(b"forbidden", 403)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(min(n, 4096)) or b"{}")
+                req = req if isinstance(req, dict) else {}
+            except ValueError:
+                req = {}
+            if self.path == "/seen" and req.get("what") in ("open", "look"):
+                if req.get("by") == "agent":  # 에이전트가 열었다: 바로 뒤에 화면이 보내는 열림은 사용자의 것이 아니다
+                    box["agent"] = time.time()
+                    note("open", by="agent")
+                elif time.time() - box.get("agent", 0) > 15:
+                    note(req["what"], by="user")
+                return self.reply(b"ok")
+            if self.path != "/go":
+                return self.reply(b"not found", 404)
+            panel = req.get("panel")
+            err = go_panel(panel) if isinstance(panel, str) else "panel 없음"
+            note("go" if not err else "go_failed", panel=str(panel)[:64])
+            self.reply((err or "ok").encode(), 400 if err else 200)
+
+        def log_message(self, *a):
+            pass
+
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    except OSError:  # 그 포트를 다른 프로그램이 쓴다
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    os.makedirs(os.path.dirname(TIMELINE_STATE), exist_ok=True)
+    url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    with open(TIMELINE_STATE + ".tmp", "w") as f:
+        json.dump({"pid": os.getpid(), "url": url, "code": code}, f)
+    os.replace(TIMELINE_STATE + ".tmp", TIMELINE_STATE)
+    threading.Thread(target=loop, daemon=True).start()
+    print(url, flush=True)
+    srv.serve_forever()
+
+
+def timeline_cmd(argv):
+    import signal
+    import urllib.request
+    p = argparse.ArgumentParser(prog="brief timeline")
+    p.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--ensure", action="store_true", help=argparse.SUPPRESS)  # 앱이 부른다: 서버만 띄우고 주소를 낸다
+    p.add_argument("--web", action="store_true")
+    p.add_argument("--stop", action="store_true")
+    p.add_argument("--usage", action="store_true")
+    a = p.parse_args(argv)
+    if a.usage:
+        print(timeline_module().usage(TIMELINE_USAGE))
+        return
+    if a.serve:
+        timeline_serve(int(local_env("BRIEF_TIMELINE_PORT", "18765")))
+        return
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def running():
+        """떠 있는 시간표 서버의 상태. /alive 가 같은 지문을 돌려줄 때만 그 pid 를 우리 것으로 본다."""
+        try:
+            st = json.load(open(TIMELINE_STATE))
+            with opener.open(st["url"] + "alive", timeout=3) as r:
+                return st if r.read().decode() == st["code"] else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+    st = running()
+    if st and (a.stop or st["code"] != timeline_code()):
+        os.kill(st["pid"], signal.SIGTERM)
+        st = None
+        time.sleep(0.3)
+    if a.stop:
+        print("시간표 서버를 껐습니다")
+        return
+    if not st:
+        log = open(os.path.join(os.path.dirname(TIMELINE_STATE), "brief-timeline.log"), "w")
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), "timeline", "--serve"], stdin=subprocess.DEVNULL,
+                         stdout=log, stderr=log, start_new_session=True)
+        end = time.time() + 10
+        while not st and time.time() < end:
+            time.sleep(0.1)
+            st = running()
+        if not st:
+            sys.exit(f"시간표 서버가 뜨지 않았습니다: {log.name}")
+    if a.ensure:
+        print(st["url"], st["code"])
+        return
+    if os.environ.get("CLAUDECODE"):
+        with contextlib.suppress(OSError):
+            opener.open(st["url"] + "seen", data=b'{"what": "open", "by": "agent"}', timeout=3).close()
+    app = None if a.web else timeline_app()
+    subprocess.run(["open", app or st["url"]])
+    key = local_env("BRIEF_TIMELINE_KEY", "o").upper()
+    print(f"시간표를 열었습니다: {st['url']}" + (f"  (앱: {app}, 켜고 끄기: ⌥⌘{key})" if app else ""))
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else "show"
     if cmd == "task":
@@ -7580,6 +7864,8 @@ def main(argv):
         print(d)
     elif cmd == "tree":  # 에이전트 제어 구조: 사용자 → 데스크 → 영역 → 세션, 실시간 이벤트
         tree_cmd(argv[2:])
+    elif cmd == "timeline":  # 전체 일의 시간표(웹)
+        timeline_cmd(argv[2:])
     elif cmd == "teams":
         print(json.dumps(teams(), ensure_ascii=False, indent=1))
     elif cmd == "plan":

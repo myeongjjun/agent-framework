@@ -1,0 +1,225 @@
+"""The timeline page (`brief timeline`): one row per open session, what it did today, and what waits for the user.
+
+Pure functions plus an incremental transcript reader. `cmux/brief` gathers the live state and serves the page.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime
+
+WORK_GAP = 900  # a longer silence is not work
+USER_GAP = 60  # typing within a minute of the last line is not a wait
+AGENT_GAP = 300
+FROM_AGENT = re.compile(r"\A\s*(desk-message|Kind: \w+ Reply language|Reply language)|pane-msg/|\(from sib\)")
+
+# What the user must see first. Facts in the question's own words, not a model's judgment: the page shows the
+# label and the matched word, so a wrong hit is visible. Order matters, the first match wins. re.A keeps \b between
+# an English word and the Korean particle after it.
+NOW, TODAY, LATER = 0, 1, 2
+_PROD = re.compile(r"(?<![\w-])(prod|production)(?![\w])|운영 (환경|서버|반영|배포)", re.I | re.A)
+_CHANGE = re.compile(r"\b(sync|deploy|rollback|restart|apply|delete|migrate)\w*|배포|적용|재시작|롤백|삭제|반영", re.I | re.A)
+RULES = [
+    (NOW, "되돌릴 수 없음", re.compile(r"되돌릴 수 없|복구 불가|영구 삭제|irreversible|force[- ]push", re.I | re.A)),
+    (NOW, "오늘 깨짐", re.compile(r"장애|서비스 중단|outage|incident", re.I | re.A)),
+    (NOW, "보안", re.compile(r"보안|취약점|유출|vulnerabilit|credential|leaked", re.I | re.A)),
+    (TODAY, "동료가 기다림", re.compile(r"request(ed)? changes|변경 요청|리뷰 요청|request review", re.I | re.A)),
+    (TODAY, "내 이름으로 나감", re.compile(
+        r"approve|승인|게시|코멘트|댓글|답글|\bcomment|\bpost\b|\bpush\b|open (a )?PR|PR 을? ?(올|열)", re.I | re.A)),
+    (TODAY, "전에 정한 것을 바꿈", re.compile(r"전에 정한|번복|supersede", re.I | re.A)),
+]
+
+
+# Why a question without an open session sends the user to the desk, by whether it left a shelf card.
+NO_SESSION = {True: "물은 세션은 닫히고 카드로 남음. 데스크에 답하면 이어감", False: "맡은 세션이 없음. 데스크가 직접 묻는 것"}
+
+
+def urgency(text: str) -> tuple[int, str]:
+    """(level, reason) of one question."""
+    prod, change = _PROD.search(text), _CHANGE.search(text)
+    if prod and change:
+        return NOW, f"prod 를 바꿈 ({prod.group(0)} … {change.group(0)})"
+    for level, label, pattern in RULES:
+        if m := pattern.search(text):
+            return level, f"{label} ({m.group(0)})"
+    return LATER, ""
+
+
+def _text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    return " ".join(x.get("text") or "" for x in content if isinstance(x, dict)) if isinstance(content, list) else ""
+
+
+def event(line: bytes) -> tuple[float, str] | None:
+    """One transcript line as (time, kind). Kinds: a agent, ask selection dialog, tr tool result, hum the user, msg another agent."""
+    try:
+        o = json.loads(line)
+        at = datetime.fromisoformat(o["timestamp"].replace("Z", "+00:00")).timestamp()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+    kind = o.get("type")
+    if kind in ("response_item", "event_msg"):  # Codex
+        p = o.get("payload") or {}
+        if p.get("type") == "user_message":
+            return at, "msg" if FROM_AGENT.search(str(p.get("message"))[:400]) else "hum"
+        return at, "a"
+    if o.get("isSidechain") or o.get("isMeta") or kind not in ("user", "assistant"):
+        return None
+    content = (o.get("message") or {}).get("content")
+    parts = [x for x in content if isinstance(x, dict)] if isinstance(content, list) else []
+    if kind == "assistant":
+        return at, "ask" if any(x.get("name") == "AskUserQuestion" for x in parts) else "a"
+    if any(x.get("type") == "tool_result" for x in parts):
+        return at, "tr"
+    if (o.get("origin") or {}).get("kind") == "human" and not FROM_AGENT.search(_text(content)[:400]):
+        return at, "hum"
+    return at, "msg"
+
+
+class Reader:
+    """Today's events per transcript. The first read walks back from the end of the file; later reads take new lines only."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, dict] = {}
+
+    def events(self, path: str, since: float) -> list[tuple[float, str]]:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            return []
+        st = self.files.get(path)
+        if st is None or st["since"] != since or size < st["at"]:
+            back = 1 << 20
+            while True:
+                st = {"since": since, "at": max(0, size - back), "ev": []}
+                self._read(path, st, partial=st["at"] > 0)
+                if back >= size or (st["ev"] and st["ev"][0][0] < since):
+                    break
+                back *= 4
+            old = [e for e in st["ev"] if e[0] < since]
+            st["ev"] = old[-1:] + [e for e in st["ev"] if e[0] >= since]  # one older event: what the day began with
+            self.files[path] = st
+        elif size > st["at"]:
+            self._read(path, st)
+        return st["ev"]
+
+    @staticmethod
+    def _read(path: str, st: dict, partial: bool = False) -> None:
+        with open(path, "rb") as f:
+            f.seek(st["at"])
+            data = f.read()
+        end = data.rfind(b"\n") + 1  # a line still being written waits for the next read
+        st["at"] += end
+        lines = data[:end].split(b"\n")
+        st["ev"] += [e for e in map(event, lines[1:] if partial else lines) if e]
+        st["ev"].sort(key=lambda e: e[0])
+
+
+def segments(ev: list[tuple[float, str]], start: float, end: float, last: str) -> list[list]:
+    """[[from, to, kind]] with kind work, user, agent or open; `last` names the stretch after the last event."""
+    out: list[list] = []
+
+    def add(a: float, b: float, kind: str) -> None:
+        a, b = max(a, start), min(b, end)
+        if b <= a:
+            return
+        if out and out[-1][2] == kind and a - out[-1][1] < 1:
+            out[-1][1] = b
+        else:
+            out.append([a, b, kind])
+    for (a, ka), (b, kb) in zip(ev, ev[1:]):
+        gap = b - a
+        add(a, b, "user" if ka == "ask" or (kb == "hum" and gap > USER_GAP)
+            else "agent" if kb == "msg" and gap > AGENT_GAP else "work" if gap <= WORK_GAP else "open")
+    if ev:
+        add(ev[-1][0], end, last)
+    return [[round(a), round(b), k] for a, b, k in out]
+
+
+def short(title: str) -> str:
+    return re.sub(r"\s*(브리프( 작업)?|작업)$", "", title or "").strip() or "이름 없음"
+
+
+def day_start(now: float) -> float:
+    return datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+
+def build(now: float, nodes: list[dict], questions: list[dict], closed: list[dict], events, desk: str = "") -> dict:
+    """The page's data.
+
+    nodes: open sessions {panel, title, agent, state, who, question, recap, path}; who is user, desk or none.
+    questions: open decision records {panel, question, created, due, answered_at}.
+    closed: sessions closed today {title, at, path}. events(path, since) gives a transcript's events.
+    """
+    since = day_start(now)
+    evs = {x["path"]: events(x["path"], since) for x in nodes + closed if x.get("path")}
+    first = min((e[0] for ev in evs.values() for e in ev if e[0] >= since), default=now)
+    start = min(since + 8 * 3600, first // 3600 * 3600, now - 3600)
+    asked: dict[str, list[dict]] = {}
+    for q in questions:
+        asked.setdefault((q.get("panel") or "").lower(), []).append(q)
+
+    def top(qs: list[dict]) -> tuple[int, str, dict]:
+        ranked = [(*urgency(q["question"]), q) for q in qs]
+        return min(ranked, key=lambda r: (r[0], r[2]["created"]))
+
+    wait, work, rest = [], [], []
+    for x in nodes:
+        ev = evs.get(x.get("path")) or []
+        working = x["state"] == "working"
+        qs = asked.pop(x["panel"].lower(), [])
+        if not qs and x.get("question") and not working:
+            qs = [{"question": x["question"], "created": ev[-1][0] if ev else now}]
+        level, why, q = top(qs) if qs else (LATER, "", None)
+        waits = bool(q) and not (working and level == LATER)
+        kind = "work" if working else "user" if waits else "agent" if x.get("who") == "desk" else "open"
+        seg = segments(ev, start, now, kind)
+        row = {"panel": x["panel"], "title": short(x["title"]), "agent": x.get("agent"), "seg": seg,
+               "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60),
+               "text": q["question"] if q else x.get("recap") or "", "more": max(0, len(qs) - 1)}
+        if waits:
+            wait.append({**row, "level": level, "why": why, "since": q["created"], "due": q.get("due") or "",
+                         "answered": q.get("answered_at") or ""})
+        elif working:
+            work.append(row)
+        else:
+            rest.append({**row, "who": x.get("who") or "none", "since": ev[-1][0] if ev else 0})
+    loose = []
+    for q in (q for qs in asked.values() for q in qs):  # no open session holds these: the desk does
+        level, why = urgency(q["question"])
+        row = {"panel": desk, "title": q["question"], "text": NO_SESSION[bool(q.get("card"))], "level": level, "why": why, "more": 0,
+               "since": q["created"], "due": q.get("due") or "", "answered": "", "loose": True,
+               "seg": [[round(max(start, q["created"])), round(now), "user"]]}
+        (wait if level < LATER else loose).append(row)
+    order = lambda r: (r["level"], r["since"])
+    done = []
+    for x in closed:
+        ev = evs.get(x.get("path")) or []
+        seg = segments(ev, start, x["at"], "open")
+        done.append({"title": short(x["title"]), "from": seg[0][0] if seg else round(x["at"]), "to": round(x["at"]), "seg": seg,
+                     "worked": round(sum(b - a for a, b, k in seg if k == "work") / 60)})
+    return {"now": now, "start": start, "wait": sorted(wait, key=order), "work": work,
+            "rest": sorted(rest, key=lambda r: (r["who"] != "desk", -r["since"])),
+            "loose": sorted(loose, key=order), "done": sorted(done, key=lambda r: r["from"])}
+
+
+def usage(path: str) -> str:
+    """Opens, returns and jumps per day. An open by an agent's command is counted apart."""
+    days: dict[str, dict[str, int]] = {}
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            r = json.loads(line)
+            day = datetime.fromtimestamp(r["at"]).strftime("%Y-%m-%d")
+            key = "agent" if r["what"] == "open" and r.get("by") == "agent" else r["what"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        days.setdefault(day, {}).setdefault(key, 0)
+        days[day][key] += 1
+    return "\n".join(f"{d}  열기 {c.get('open', 0)} · 에이전트가 열어 줌 {c.get('agent', 0)} · 다시 봄 {c.get('look', 0)}"
+                     f" · pane 으로 감 {c.get('go', 0)}" for d, c in sorted(days.items())) or "기록 없음"

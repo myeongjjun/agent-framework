@@ -122,6 +122,15 @@ the three card depths, judgment counts, and uv test commands.
 decided, what was decided for the user, what nobody checked, and what waits for the
 user, with the evidence below. See [task pages](cmux/cases/TASKS.md).
 
+`brief timeline` shows all of today's work on one time axis: what waits for the user (must-see
+first, with the rule that put it there), what is working, and what finished. Each open row has a
+button that goes to its cmux pane, and the page refreshes by itself. On macOS with `swiftc` it opens
+as a small app that the command builds in `~/Applications/`: the Dock icon carries the must-see
+count, and ⌥⌘O shows and hides the window while the app runs (`BRIEF_TIMELINE_KEY` in `local.env`
+picks another letter). `--web` uses the browser, `--usage` counts opens and jumps per day, `--stop`
+ends the server. When the app starts the server, cmux must accept commands from outside its panes
+(`socketControlMode`: `automation`).
+
 `cmux/morning-brief.sh` starts `orch` through `sib spawn --agent orch`, with
 `cmux/brief-mod` loaded. It then runs local `morning-brief.d/*.sh` extensions.
 `brief sessions` and `brief tree` show the sessions; `brief send` delivers work.
