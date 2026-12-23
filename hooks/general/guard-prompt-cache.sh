@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# UserPromptSubmit. Local, read-only. Never run prompt text as shell input.
+# @hook event: UserPromptSubmit
+# @hook timeout: 5
+# Local, read-only. Never run prompt text as shell input.
 # Warns, never blocks (user's choice, 12-14): when a typed prompt reaches an idle Claude session whose large
 # context has an expired prompt cache, the turn re-writes that context. Most such prompts need the context,
 # so a block only added a step; warm compact (`brief warm-compact`) keeps the re-write small instead.
